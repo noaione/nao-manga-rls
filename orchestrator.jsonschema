@@ -996,7 +996,7 @@
         },
         "ActionOptimize": {
             "additionalProperties": false,
-            "description": "Optimize all images in a volume with pingo",
+            "description": "Optimize all PNG and JPEG images in a volume without touching their pixels",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -1059,6 +1059,25 @@
                         ".jpg"
                     ],
                     "title": "Limiter"
+                },
+                "level": {
+                    "anyOf": [
+                        {
+                            "maximum": 6,
+                            "minimum": 0,
+                            "type": "integer"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "oxipng Preset"
+                },
+                "threads": {
+                    "minimum": 1,
+                    "title": "Processing Threads",
+                    "type": "integer"
                 }
             },
             "title": "nmanga Orchestrator - Optimize Images Action",
