@@ -171,3 +171,14 @@ def test_optimize_files_keeps_going_when_one_page_fails(tmp_path: Path):
 
     assert summary.optimized == 1
     assert [failure.path.name for failure in summary.failures] == ["p01.png"]
+
+
+def test_recursive_collection_walks_the_nested_folders_only(tmp_path: Path):
+    from nmanga.cli.image_optimizer import _collect_candidates
+
+    (tmp_path / "v01").mkdir()
+    (tmp_path / "v02").mkdir()
+    (tmp_path / "loose.png").write_bytes(b"")
+
+    assert _collect_candidates(tmp_path, recursive=False) == [tmp_path]
+    assert sorted(path.name for path in _collect_candidates(tmp_path, recursive=True)) == ["v01", "v02"]

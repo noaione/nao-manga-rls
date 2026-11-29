@@ -68,6 +68,7 @@ console = term.get_console()
     help="oxipng preset for PNG files, higher values spend longer for smaller files",
 )
 @options.threads
+@options.recursive
 @check_config_first
 @time_program
 def image_optimizer(
@@ -75,6 +76,7 @@ def image_optimizer(
     aggresive_mode: bool,
     png_level: int,
     threads: int,
+    recursive: bool,
 ):  # pragma: no cover
     """
     Optimize PNG and JPEG images without touching their pixels
@@ -86,27 +88,34 @@ def image_optimizer(
             param_hint="path_or_archive",
         )
 
-    all_images = [img_path for img_path, _, _, _ in file_handler.collect_image_from_folder(path_or_archive)]
-    targets = [img_path for img_path in all_images if is_optimizable(img_path)]
-    if not targets:
-        console.warning(f"No PNG or JPEG images found in {path_or_archive}, skipping.")
-        return
-    if len(targets) < len(all_images):
-        console.info(f"Skipping {len(all_images) - len(targets)} images jixelli cannot optimize.")
-
-    progress = console.make_progress()
-    task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))
+    candidates = _collect_candidates(path_or_archive, recursive, action="optimize")
 
     console.info(f"Using {threads} CPU threads for processing.")
-    summary = optimize_files(
-        targets,
-        threads=threads,
-        aggressive=aggresive_mode,
-        level=png_level,
-        on_optimized=lambda _: progress.advance(task),
-    )
+    for path_real in candidates:
+        if recursive:
+            console.info(f"Processing: {path_real}")
+        all_images: list[Path] = [img_path for img_path, _, _, _ in file_handler.collect_image_from_folder(path_real)]
+        targets = [img_path for img_path in all_images if is_optimizable(img_path)]
+        if not targets:
+            console.warning(f"No PNG or JPEG images found in {path_real}, skipping.")
+            continue
+        if len(targets) < len(all_images):
+            console.info(f"Skipping {len(all_images) - len(targets)} images jixelli cannot optimize.")
 
-    console.stop_progress(progress, _optimize_message(summary), skip_total=True)
+        progress = console.make_progress()
+        task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))
+
+        summary = optimize_files(
+            targets,
+            threads=threads,
+            aggressive=aggresive_mode,
+            level=png_level,
+            on_optimized=lambda _, bar=progress, task_id=task: bar.advance(task_id),
+        )
+        console.stop_progress(progress, _optimize_message(summary), skip_total=True)
+
+    if recursive:
+        console.info(f"Finished processing {len(candidates)} folders.")
 
 
 def _optimize_message(summary: OptimizeSummary) -> str:
@@ -141,13 +150,14 @@ def _format_size(size: int) -> str:
     return f"{value:.2f} GB"
 
 
-def _collect_candidates(path_or_archive: Path, recursive: bool) -> list[Path]:
+def _collect_candidates(path_or_archive: Path, recursive: bool, *, action: str = "convert") -> list[Path]:
     """
-    Collect the folders to convert.
+    Collect the folders to process.
 
     :param path_or_archive: The root folder to process
     :param recursive: Whether to walk every nested comic folder
-    :return: The folders to convert
+    :param action: The verb to use when reporting the count
+    :return: The folders to process
     """
 
     if not recursive:
@@ -155,7 +165,7 @@ def _collect_candidates(path_or_archive: Path, recursive: bool) -> list[Path]:
 
     console.info(f"Recursively collecting folder in {path_or_archive}...")
     candidates = list(file_handler.collect_all_comics(path_or_archive, dir_only=True))
-    console.info(f"Found {len(candidates)} archives/folders to convert.")
+    console.info(f"Found {len(candidates)} archives/folders to {action}.")
     return candidates
 
 
