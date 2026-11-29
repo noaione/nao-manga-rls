@@ -135,7 +135,7 @@ class OptimizeSummary:
 def _png_options(level: int | None, aggressive: bool) -> jixelli.PngOptimizeOptions:
     preset = level if level is not None else (6 if aggressive else 2)
     if not aggressive:
-        return jixelli.PngOptimizeOptions(level=preset, strip="safe")
+        return jixelli.PngOptimizeOptions(level=preset, strip="safe", optimize_alpha=True)
     # Every reduction here only fires when the pixels already fit, so the file stays lossless.
     return jixelli.PngOptimizeOptions(
         level=preset,
