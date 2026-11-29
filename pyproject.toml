@@ -33,7 +33,7 @@ dependencies = [
     "Pillow==13.0.0",
     "wand==0.7.3",
     "cykooz.resizer==4.0.1",
-    "jixelli[pillow]==0.0.2",
+    "jixelli[pillow]==0.0.3",
     # Archive and files
     "ftfy==6.3.1",
     "natsort==8.4.0",
