@@ -23,26 +23,33 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "rich==15.0.0",
-    "inquirer==3.4.1",
+    # CLI slop
     "click==8.5.1",
-    "ftfy==6.3.1",
-    "pydantic==2.14.4",
-    "typing-extensions==4.16.0",
-    "Pillow==13.0.0",
-    "lxml==6.1.3",
-    "unrar2-cffi==0.5.0",
-    "py7zr==1.1.4",
-    "defusedxml==0.7.1",
-    "rich-click==1.9.9",
-    "cykooz.resizer==4.0.1",
-    "wand==0.7.3",
     "click-pwsh==0.9.7",
-    "beautifulsoup4>=4.15.0",
-    "pikepdf==10.18.2",
+    "rich==15.0.0",
+    "rich-click==1.9.9",
+    "inquirer==3.4.1",
+    # Images
+    "Pillow==13.0.0",
+    "wand==0.7.3",
+    "cykooz.resizer==4.0.1",
+    # Archive and files
+    "ftfy==6.3.1",
     "natsort==8.4.0",
+    "py7zr==1.1.4",
+    "unrar2-cffi==0.5.0",
+    # EPUB
+    "lxml==6.2.0",
+    "defusedxml==0.7.1",
+    "beautifulsoup4>=4.15.0",
+    # PDF
+    "pikepdf==10.18.3",
+    # Numbers
     "numpy>=2.5.5",
     "scipy>=1.18.1",
+    # Config+validation
+    "pydantic==2.14.4",
+    "typing-extensions==4.16.0",
 ]
 
 [project.optional-dependencies]
