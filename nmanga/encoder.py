@@ -26,6 +26,7 @@ SOFTWARE.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import jixelli.pillow
@@ -36,6 +37,7 @@ __all__ = (
     "encode_jpeg_bytes",
     "encode_jxl_bytes",
     "jxl_effort_to_speed",
+    "jxl_threads_per_page",
     "load_image",
 )
 
@@ -63,6 +65,22 @@ def jxl_effort_to_speed(effort: int) -> str:
     """
 
     return JXL_EFFORT_SPEEDS[max(1, min(10, effort))]
+
+
+def jxl_threads_per_page(workers: int, page_count: int) -> int:
+    """
+    Split the machine across the pages encoded at once.
+
+    A full volume keeps every page worker on one core each, while a short folder hands the
+    spare cores to the encoder so it still fills the machine.
+
+    :param workers: How many pages are encoded at once
+    :param page_count: How many pages there are in total
+    :return: The `num_threads` to give each encode
+    """
+
+    concurrent = max(1, min(workers, page_count))
+    return max(1, (os.process_cpu_count() or 1) // concurrent)
 
 
 def load_image(path: Path) -> Image.Image:
@@ -102,6 +120,7 @@ def encode_jxl_bytes(
     quality: int | None = None,
     distance: float = 1.0,
     effort: int = 9,
+    threads: int = 1,
 ) -> bytes:
     """
     Encode a PIL image into a JPEG XL codestream.
@@ -110,13 +129,14 @@ def encode_jxl_bytes(
     :param quality: The libjpeg-style quality, 1 to 100; takes priority over `distance`
     :param distance: The butteraugli distance, a distance of 0 encodes losslessly
     :param effort: The cjxl-style effort level, 1 to 10
+    :param threads: How many encoder threads one page may use
     :return: The encoded JPEG XL
     """
 
-    # Pages are already encoded in parallel, so every encode stays single threaded.
     speed = jxl_effort_to_speed(effort)
+    num_threads = max(1, threads)
     if quality is not None:
-        return jixelli.pillow.encode_jxl(image, quality=quality, speed=speed, num_threads=1)
+        return jixelli.pillow.encode_jxl(image, quality=quality, speed=speed, num_threads=num_threads)
     if distance <= 0:
-        return jixelli.pillow.encode_jxl(image, lossless=True, speed=speed, num_threads=1)
-    return jixelli.pillow.encode_jxl(image, distance=distance, speed=speed, num_threads=1)
+        return jixelli.pillow.encode_jxl(image, lossless=True, speed=speed, num_threads=num_threads)
+    return jixelli.pillow.encode_jxl(image, distance=distance, speed=speed, num_threads=num_threads)

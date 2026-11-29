@@ -35,7 +35,7 @@ from click.exceptions import Exit
 
 from .. import file_handler, term
 from ..common import AsyncImageWriter, optimize_images
-from ..encoder import encode_jpeg_bytes, encode_jxl_bytes, load_image
+from ..encoder import encode_jpeg_bytes, encode_jxl_bytes, jxl_threads_per_page, load_image
 from . import options
 from ._deco import check_config_first, time_program
 from .base import (
@@ -260,12 +260,6 @@ def image_jxlify(
         )
 
     candidates = _collect_candidates(path_or_archive, recursive)
-    encoder = partial(
-        encode_jxl_bytes,
-        quality=jxl_quality,
-        distance=jxl_distance,
-        effort=encoder_effort,
-    )
 
     for path_real in candidates:
         if recursive:
@@ -287,6 +281,13 @@ def image_jxlify(
         progress = console.make_progress()
         task = progress.add_task("Converting images...", finished_text="Converted images", total=total_images)
 
+        encoder = partial(
+            encode_jxl_bytes,
+            quality=jxl_quality,
+            distance=jxl_distance,
+            effort=encoder_effort,
+            threads=jxl_threads_per_page(threads, total_images),
+        )
         console.info(f"Using {threads} CPU threads for processing.")
         with AsyncImageWriter(workers=threads, encode=encoder, on_written=partial(progress.advance, task)) as writer:
             for img_path in image_candidates:

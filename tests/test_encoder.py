@@ -36,6 +36,7 @@ from nmanga.encoder import (
     encode_jpeg_bytes,
     encode_jxl_bytes,
     jxl_effort_to_speed,
+    jxl_threads_per_page,
     load_image,
 )
 
@@ -92,6 +93,34 @@ def test_encode_jxl_writes_a_codestream(options: dict[str, float]):
     data = encode_jxl_bytes(Image.new("RGB", (16, 16), (10, 20, 30)), **options)
 
     assert data.startswith(b"\xff\x0a")
+
+
+@pytest.mark.parametrize(
+    ("workers", "page_count", "threads"),
+    [
+        (1, 1, 10),
+        (1, 200, 10),
+        (2, 200, 5),
+        (4, 200, 2),
+        (6, 200, 1),
+        (10, 200, 1),
+        (16, 200, 1),
+        (6, 3, 3),
+        (6, 0, 10),
+    ],
+)
+def test_jxl_threads_split_the_machine_across_pages(
+    monkeypatch: pytest.MonkeyPatch, workers: int, page_count: int, threads: int
+):
+    monkeypatch.setattr("nmanga.encoder.os.process_cpu_count", lambda: 10)
+
+    assert jxl_threads_per_page(workers, page_count) == threads
+
+
+def test_encode_jxl_output_does_not_depend_on_the_encoder_threads():
+    image = Image.new("RGB", (64, 64), (10, 20, 30))
+
+    assert encode_jxl_bytes(image, distance=1.0, threads=1) == encode_jxl_bytes(image, distance=1.0, threads=4)
 
 
 def test_load_image_decodes_the_page(tmp_path: Path):

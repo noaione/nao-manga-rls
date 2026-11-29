@@ -37,7 +37,7 @@ from pydantic import ConfigDict, Field
 
 from ... import file_handler
 from ...common import AsyncImageWriter, default_cpu_threads
-from ...encoder import encode_jpeg_bytes, encode_jxl_bytes, load_image
+from ...encoder import encode_jpeg_bytes, encode_jxl_bytes, jxl_threads_per_page, load_image
 from ...lazy import get_vapoursynth
 from ...ogsov import DetectedColor, detect_image_color_ml_bulk
 from ...vapour import vs_analyze_ogsov_frame, vs_attach_logger, vs_iter_frames_async, vs_prepare_image_bulk_raw
@@ -401,11 +401,12 @@ class ActionColorConvert(BaseAction, ActionColorMixin, abc.ABC):
     """The number of threads to use for processing"""
 
     @abc.abstractmethod
-    def build_encoding(self) -> ColorEncoding:
+    def build_encoding(self, page_count: int = 0) -> ColorEncoding:
         """
         The output format and encoder of the action.
 
-        :return: The encoding every color page is written with
+        :param page_count: How many pages are going to be encoded, `0` when they are not counted yet
+        :return: The encoding every page is written with
         """
 
     def run(self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig") -> None:
@@ -417,8 +418,8 @@ class ActionColorConvert(BaseAction, ActionColorMixin, abc.ABC):
         :param orchestrator: The orchestrator configuration
         """
 
-        encoding = self.build_encoding()
         if context.dry_run:
+            encoding = self.build_encoding()
             context.terminal.info(f"- Source path: {self.source_path}")
             if self.base_path is not None:
                 context.terminal.info(f"- Output base path: {self.base_path}")
@@ -464,6 +465,7 @@ class ActionColorConvert(BaseAction, ActionColorMixin, abc.ABC):
             return
 
         total_images = len(image_candidates)
+        encoding = self.build_encoding(total_images)
 
         converted_count = 0
         copied_count = 0
@@ -531,10 +533,11 @@ class ActionJpegBase(ActionColorConvert):
     progressive_search: bool = Field(False, title="Progressive Scan Search")
     """Search the progressive scan scripts and keep the smallest output, slower to encode"""
 
-    def build_encoding(self) -> ColorEncoding:
+    def build_encoding(self, page_count: int = 0) -> ColorEncoding:
         """
         Encode the pages with jpegli.
 
+        :param page_count: How many pages are going to be encoded, unused here
         :return: The JPEG encoding
         """
 
@@ -600,17 +603,24 @@ class ActionJxlify(ActionColorConvert):
     effort: int = Field(9, ge=1, le=10, title="Encoder Effort")
     """How much work the encoder may spend, higher values give smaller output at the same quality"""
 
-    def build_encoding(self) -> ColorEncoding:
+    def build_encoding(self, page_count: int = 0) -> ColorEncoding:
         """
         Encode the pages with jixel.
 
+        :param page_count: How many pages are going to be encoded
         :return: The JPEG XL encoding
         """
 
         return ColorEncoding(
             extension=".jxl",
             name="JPEG XL",
-            encode=partial(encode_jxl_bytes, quality=self.quality, distance=self.distance, effort=self.effort),
+            encode=partial(
+                encode_jxl_bytes,
+                quality=self.quality,
+                distance=self.distance,
+                effort=self.effort,
+                threads=jxl_threads_per_page(self.threads, page_count),
+            ),
         )
 
 
