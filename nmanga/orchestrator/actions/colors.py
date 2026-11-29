@@ -26,20 +26,21 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess as sp
 from collections.abc import Iterator, Sequence
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import ConfigDict, Field
 
-from ... import file_handler, term
-from ...common import default_cpu_threads, lowest_or, threaded_worker
+from ... import file_handler
+from ...common import AsyncImageWriter, default_cpu_threads
+from ...encoder import encode_jpeg_bytes, load_image
 from ...lazy import get_vapoursynth
 from ...ogsov import DetectedColor, detect_image_color_ml_bulk
 from ...vapour import vs_analyze_ogsov_frame, vs_attach_logger, vs_iter_frames_async, vs_prepare_image_bulk_raw
 from ..common import ColorDetectionKind, SkipActionKind, perform_skip_action
-from ._base import ActionColorMixin, ActionKind, BaseAction, ThreadedResult, ToolsKind, WorkerContext
+from ._base import ActionColorMixin, ActionKind, BaseAction, ToolsKind, WorkerContext
 
 if TYPE_CHECKING:
     from ...ogsov import MangaColorInference
@@ -360,37 +361,9 @@ class ActionMoveColor(BaseAction, ActionColorMixin):
         return _color_kernel_tools(orchestrator)
 
 
-def _runner_jpegify_threaded(
-    log_q: term.MessageOrInterface,
-    img_path: Path,
-    output_dir: Path,
-    cjpegli: str,
-    quality: int,
-    skip_action: SkipActionKind | None = None,
-) -> ThreadedResult:
-    cnsl = term.with_thread_queue(log_q)
-    if skip_action is not None:
-        perform_skip_action(img_path, output_dir, skip_action, cnsl)
-        return ThreadedResult.COPIED if skip_action != SkipActionKind.IGNORE else ThreadedResult.IGNORED
-    dest_path = output_dir / f"{img_path.stem}.jpg"
-    if dest_path.exists():
-        cnsl.warning(f"Skipping existing file: {dest_path}")
-        return ThreadedResult.COPIED
-
-    cmd = [cjpegli, "-q", str(quality), str(img_path), str(dest_path)]
-    sp.run(cmd, check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-    return ThreadedResult.PROCESSED
-
-
-def _runner_jpegify_threaded_star(
-    args: tuple[term.MessageQueue, Path, Path, str, int, SkipActionKind | None],
-) -> ThreadedResult:
-    return _runner_jpegify_threaded(*args)
-
-
 class ActionColorJpegify(BaseAction, ActionColorMixin):
     """
-    Action to convert color images to JPEG format with cjpegli
+    Action to convert color images to JPEG format with jixelli (jpegli)
     """
 
     model_config = ConfigDict(
@@ -406,6 +379,8 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
     """The base path to save the JPEG images to, this would use the last used base path if not provided"""
     quality: int = Field(95, ge=1, le=100, title="JPEG Quality")
     """The quality of the output JPEG images"""
+    progressive_search: bool = Field(False, title="Progressive Scan Search")
+    """Search the progressive scan scripts and keep the smallest output, slower to encode"""
     source_path: str = Field("colors", title="Source Path")
     """The source path to look for images to convert"""
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
@@ -441,11 +416,6 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
         if not source_dir.is_dir():
             raise RuntimeError("Source path does not exist or is not a directory.")
 
-        cjpegli = context.toolsets.get("cjpegli")
-        if cjpegli is None:
-            context.terminal.error("cjpegli is required for JPEG conversion, but not found!")
-            raise RuntimeError("JPEG conversion failed due to missing cjpegli.")
-
         image_candidates: list[tuple[Path, SkipActionKind | None]] = []
         for img_path, _, _, _ in file_handler.collect_image_from_folder(source_dir):
             pg_num, is_color = self.is_color_page(img_path, context=context, volume=volume, orchestrator=orchestrator)
@@ -460,24 +430,39 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
             return
 
         total_images = len(image_candidates)
-        quality = max(0, min(100, self.quality))
+
+        jpegified_count = 0
+        copied_count = 0
+        ignored_count = 0
 
         progress = context.terminal.make_progress()
         task = progress.add_task("JPEGifying images...", finished_text="JPEGified images", total=total_images)
-        results: list[ThreadedResult] = []
         context.terminal.info(f"Using {self.threads} CPU threads for processing.")
-        with threaded_worker(context.terminal, lowest_or(self.threads, image_candidates)) as (pool, log_q):
-            for result in pool.imap_unordered(
-                _runner_jpegify_threaded_star,
-                [(log_q, image, output_dir, cjpegli, quality, skip_action) for image, skip_action in image_candidates],
-            ):
-                results.append(result)
-                progress.update(task, advance=1)
+        encoder = partial(encode_jpeg_bytes, quality=self.quality, progressive_search=self.progressive_search)
+        with AsyncImageWriter(
+            workers=self.threads, encode=encoder, on_written=partial(progress.advance, task)
+        ) as writer:
+            for img_path, skip_action in image_candidates:
+                if skip_action is not None:
+                    perform_skip_action(img_path, output_dir, skip_action, context.terminal)
+                    if skip_action == SkipActionKind.IGNORE:
+                        ignored_count += 1
+                    else:
+                        copied_count += 1
+                    progress.update(task, advance=1)
+                    continue
+
+                dest_path = output_dir / f"{img_path.stem}.jpg"
+                if dest_path.exists():
+                    context.terminal.warning(f"Skipping existing file: {dest_path}")
+                    copied_count += 1
+                    progress.update(task, advance=1)
+                    continue
+
+                writer.submit(load_image(img_path), dest_path)
+                jpegified_count += 1
 
         context.terminal.stop_progress(progress, f"Converted {total_images} images to JPEG.")
-        jpegified_count = sum(1 for result in results if result == ThreadedResult.PROCESSED)
-        copied_count = sum(1 for result in results if result == ThreadedResult.COPIED)
-        ignored_count = sum(1 for result in results if result == ThreadedResult.IGNORED)
         if copied_count > 0:
             context.terminal.info(f" Copied {copied_count} colored images without jpeg-ifying.")
         if jpegified_count > 0:
@@ -494,7 +479,7 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
         """
 
         return {
-            "cjpegli": ToolsKind.BINARY,
+            "jixelli": ToolsKind.PACKAGE,
             **_color_kernel_tools(orchestrator),
         }
 

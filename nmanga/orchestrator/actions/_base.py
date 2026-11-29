@@ -182,7 +182,7 @@ class ActionKind(str, Enum):
     MOVE_COLOR = "move_color"
     """Move the tagged color images to a separate folder"""
     COLOR_JPEGIFY = "color_jpegify"
-    """Convert color images to JPEG format with cjpegli"""
+    """Convert color images to JPEG format with jixelli"""
     COLOR_DETECT = "color_detect"
     """Detect color pages with ML-based model or Pillow"""
     PAUSE = "pause"

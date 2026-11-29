@@ -42,7 +42,6 @@ from . import options
 from ._deco import check_config_first, time_program
 from .base import (
     NMangaCommandHandler,
-    test_or_find_cjpegli,
     test_or_find_exiftool,
     test_or_find_magick,
     test_or_find_pingo,
@@ -58,7 +57,6 @@ def _detect_required_tools(
     magick_path: str,
     pingo_path: str,
     exiftool_path: str,
-    cjpegli_path: str,
 ) -> dict[str, str]:
     """
     Detect all the tools required by the given actions.
@@ -93,8 +91,6 @@ def _detect_required_tools(
                             tool_path = test_or_find_pingo(pingo_path)
                         case "exiftool":
                             tool_path = test_or_find_exiftool(exiftool_path)
-                        case "cjpegli":
-                            tool_path = test_or_find_cjpegli(cjpegli_path)
                         case _:
                             console.error(f"Unknown tool '{tool_name}' for action '{action_name}'!")
                             raise click.Abort()
@@ -328,7 +324,6 @@ def orchestrator_generate(
 @options.magick_path
 @options.pingo_path
 @options.exiftool_path
-@options.cjpegli_path
 @check_config_first
 @time_program
 def orchestrator_runner(
@@ -336,7 +331,6 @@ def orchestrator_runner(
     magick_path: str,
     pingo_path: str,
     exiftool_path: str,
-    cjpegli_path: str,
 ):
     if not input_file.exists():
         console.error(f"{input_file} does not exist, please provide a valid file")
@@ -354,7 +348,6 @@ def orchestrator_runner(
         magick_path=magick_path,
         pingo_path=pingo_path,
         exiftool_path=exiftool_path,
-        cjpegli_path=cjpegli_path,
     )
 
     input_dir = full_base / Path(config.base_path)
@@ -458,7 +451,6 @@ def orchestrator_runner(
 @options.magick_path
 @options.pingo_path
 @options.exiftool_path
-@options.cjpegli_path
 @check_config_first
 @time_program
 def orchestrator_run_target(
@@ -472,7 +464,6 @@ def orchestrator_run_target(
     magick_path: str,
     pingo_path: str,
     exiftool_path: str,
-    cjpegli_path: str,
 ):
     with config_file.open("r", encoding="utf-8") as f:
         config = OrchestratorConfig.model_validate_json(f.read(), strict=True)
@@ -503,7 +494,6 @@ def orchestrator_run_target(
         magick_path=magick_path,
         pingo_path=pingo_path,
         exiftool_path=exiftool_path,
-        cjpegli_path=cjpegli_path,
     )
 
     context = WorkerContext(

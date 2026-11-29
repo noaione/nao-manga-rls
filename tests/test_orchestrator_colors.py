@@ -33,6 +33,7 @@ import pytest
 from PIL import Image
 
 from nmanga.common import RegexCollection
+from nmanga.orchestrator import SkipActionConfig, SkipActionKind, VolumeConfig, WorkerContext
 from nmanga.orchestrator.actions._base import ToolsKind
 from nmanga.orchestrator.actions.colors import (
     ActionColorDetect,
@@ -65,7 +66,7 @@ def test_vapoursynth_mode_requests_the_mangacolor_plugins():
 def test_auto_mode_without_a_color_model_needs_nothing():
     assert ActionColorDetect().get_tools(NO_COLOR_MODEL) == {}
     assert ActionMoveColor().get_tools(NO_COLOR_MODEL) == {}
-    assert ActionColorJpegify().get_tools(NO_COLOR_MODEL) == {"cjpegli": ToolsKind.BINARY}
+    assert ActionColorJpegify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
 
 
 def test_ogsov_kernel_requires_torch_and_scipy():
@@ -77,7 +78,7 @@ def test_ogsov_kernel_requires_torch_and_scipy():
 
     assert ActionColorDetect().get_tools(OGSOV_MODEL) == kernel_tools
     assert ActionMoveColor().get_tools(OGSOV_MODEL) == kernel_tools
-    assert ActionColorJpegify().get_tools(OGSOV_MODEL) == {"cjpegli": ToolsKind.BINARY, **kernel_tools}
+    assert ActionColorJpegify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
 
 
 def test_ogsox_kernel_requires_onnxruntime():
@@ -88,7 +89,7 @@ def test_ogsox_kernel_requires_onnxruntime():
 
     assert ActionColorDetect().get_tools(OGSOX_MODEL) == kernel_tools
     assert ActionMoveColor().get_tools(OGSOX_MODEL) == kernel_tools
-    assert ActionColorJpegify().get_tools(OGSOX_MODEL) == {"cjpegli": ToolsKind.BINARY, **kernel_tools}
+    assert ActionColorJpegify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
 
 
 def test_threads_default_follows_the_machine_size(monkeypatch: pytest.MonkeyPatch):
@@ -148,3 +149,75 @@ def test_iter_ml_color_pages_maps_page_numbers(tmp_path: Path):
 
     assert set(results) == {1, 2}
     assert all(detected.is_color for detected in results.values())
+
+
+class _StubProgress:
+    def __init__(self) -> None:
+        self.completed = 0
+
+    def add_task(self, description: str, **kwargs: object) -> int:
+        return 0
+
+    def update(self, task: int, advance: int = 0, **kwargs: object) -> None:
+        self.completed += advance
+
+    def advance(self, task: int) -> None:
+        self.completed += 1
+
+
+class _StubTerminal:
+    def __init__(self) -> None:
+        self.progress = _StubProgress()
+        self.warnings: list[str] = []
+
+    def info(self, message: str) -> None:
+        pass
+
+    def warning(self, message: str) -> None:
+        self.warnings.append(message)
+
+    def make_progress(self) -> _StubProgress:
+        return self.progress
+
+    def stop_progress(self, progress: _StubProgress, text: str | None = None, **kwargs: object) -> None:
+        pass
+
+
+def _color_jpegify_setup(tmp_path: Path) -> tuple[WorkerContext, VolumeConfig, Path, _StubTerminal]:
+    colors_dir = tmp_path / "colors" / "v01"
+    colors_dir.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(colors_dir / "p02.png")
+    Image.new("RGB", (8, 8), (30, 20, 10)).save(colors_dir / "p03.png")
+
+    output_dir = tmp_path / "final" / "v01"
+    output_dir.mkdir(parents=True)
+
+    terminal = _StubTerminal()
+    context = WorkerContext(root_dir=tmp_path, current_dir=output_dir, terminal=terminal, toolsets={})
+    return context, VolumeConfig(path="v01", number=1, colors=[2, 3]), output_dir, terminal
+
+
+def test_color_jpegify_encodes_color_pages_without_a_cjpegli_toolset(tmp_path: Path):
+    context, volume, output_dir, terminal = _color_jpegify_setup(tmp_path)
+
+    ActionColorJpegify(base_path="final", threads=2, quality=90, progressive_search=True).run(
+        context, volume, SimpleNamespace(metafields=SimpleNamespace(color_model=None))
+    )
+
+    for page in ("p02.jpg", "p03.jpg"):
+        with Image.open(output_dir / page) as written:
+            assert written.format == "JPEG"
+    assert terminal.progress.completed == 2
+
+
+def test_color_jpegify_skips_pages_with_a_skip_action(tmp_path: Path):
+    context, volume, output_dir, terminal = _color_jpegify_setup(tmp_path)
+    context.set_skip_action(SkipActionConfig(action=SkipActionKind.IGNORE, step="color_jpegify-1", pages=[2]))
+
+    ActionColorJpegify(base_path="final", threads=2).run(
+        context, volume, SimpleNamespace(metafields=SimpleNamespace(color_model=None))
+    )
+
+    assert not (output_dir / "p02.jpg").exists()
+    assert (output_dir / "p03.jpg").is_file()
+    assert terminal.progress.completed == 2

@@ -64,16 +64,12 @@ class _ConfigExecutable:
     magick_path: str = field(default="magick")
     pingo_path: str = field(default="pingo")
     exiftool_path: str = field(default="exiftool")
-    cjpegli_path: str = field(default="cjpegli")
-    cjxl_path: str = field(default="cjxl")
 
     def to_dict(self) -> _ConfigExecutableT:
         return {
             "magick_path": self.magick_path,
             "pingo_path": self.pingo_path,
             "exiftool_path": self.exiftool_path,
-            "cjpegli_path": self.cjpegli_path,
-            "cjxl_path": self.cjxl_path,
         }
 
 

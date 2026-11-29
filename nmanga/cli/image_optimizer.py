@@ -27,22 +27,21 @@ SOFTWARE.
 from __future__ import annotations
 
 import shutil
-import subprocess as sp
+from functools import partial
 from pathlib import Path
 
 import rich_click as click
 from click.exceptions import Exit
 
 from .. import file_handler, term
-from ..common import lowest_or, optimize_images, threaded_worker
+from ..common import AsyncImageWriter, optimize_images
+from ..encoder import encode_jpeg_bytes, encode_jxl_bytes, load_image
 from . import options
 from ._deco import check_config_first, time_program
 from .base import (
     NMangaCommandHandler,
     WithMutuallyExclusiveOption,
     is_executeable_global_path,
-    test_or_find_cjpegli,
-    test_or_find_cjxl,
     test_or_find_pingo,
 )
 
@@ -91,28 +90,22 @@ def image_optimizer(
     optimize_images(pingo_exe, path_or_archive, aggresive_mode)
 
 
-def _wrapper_jpegify_threaded(
-    log_q: term.MessageOrInterface,
-    img_path: Path,
-    output_dir: Path,
-    cjpegli: str,
-    quality: int,
-    force: bool,
-) -> None:
-    dest_path = output_dir / f"{img_path.stem}.jpg"
-    if dest_path.exists() and not force:
-        cnsl = term.with_thread_queue(log_q)
-        cnsl.warning(f"Skipping existing file: {dest_path}")
-        return
+def _collect_candidates(path_or_archive: Path, recursive: bool) -> list[Path]:
+    """
+    Collect the folders to convert.
 
-    cmd = [cjpegli, "-q", str(quality), str(img_path), str(dest_path)]
-    sp.run(cmd, check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    :param path_or_archive: The root folder to process
+    :param recursive: Whether to walk every nested comic folder
+    :return: The folders to convert
+    """
 
+    if not recursive:
+        return [path_or_archive]
 
-def _wrapper_jpegify_threaded_star(
-    args: tuple[term.MessageQueue, Path, Path, str, int, bool],
-) -> None:
-    return _wrapper_jpegify_threaded(*args)
+    console.info(f"Recursively collecting folder in {path_or_archive}...")
+    candidates = list(file_handler.collect_all_comics(path_or_archive, dir_only=True))
+    console.info(f"Found {len(candidates)} archives/folders to convert.")
+    return candidates
 
 
 @click.command(
@@ -130,8 +123,16 @@ def _wrapper_jpegify_threaded_star(
     type=click.IntRange(1, 100),
     help="Quality of the output JPEG images (1-100)",
 )
+@click.option(
+    "-ps",
+    "--progressive-search",
+    "progressive_search",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Search the progressive scan scripts and keep the smallest output, slower to encode",
+)
 @options.dest_output(optional=False)
-@options.cjpegli_path
 @options.threads
 @options.recursive
 @options.force
@@ -140,8 +141,8 @@ def _wrapper_jpegify_threaded_star(
 def image_jpegify(
     path_or_archive: Path,
     jpeg_quality: int,
+    progressive_search: bool,
     dest_output: Path,
-    cjpegli_path: str,
     threads: int,
     recursive: bool,
     force: bool,
@@ -156,22 +157,8 @@ def image_jpegify(
             param_hint="path_or_archive",
         )
 
-    force_search = not is_executeable_global_path(cjpegli_path, "cjpegli")
-    cjpegli_exe = test_or_find_cjpegli(cjpegli_path, force_search)
-    if cjpegli_exe is None:
-        console.error("cjpegli not found, unable to convert images to JPEG!")
-        raise Exit(1)
-
-    console.info(f"Using cjpegli at {cjpegli_exe}")
-
-    candidates: list[Path] = []
-    if not recursive:
-        candidates.append(path_or_archive)
-    else:
-        console.info(f"Recursively collecting folder in {path_or_archive}...")
-        for comic in file_handler.collect_all_comics(path_or_archive, dir_only=True):
-            candidates.append(comic)
-        console.info(f"Found {len(candidates)} archives/folders to jpegify.")
+    candidates = _collect_candidates(path_or_archive, recursive)
+    encoder = partial(encode_jpeg_bytes, quality=jpeg_quality, progressive_search=progressive_search)
 
     for path_real in candidates:
         if recursive:
@@ -189,51 +176,28 @@ def image_jpegify(
             real_output = dest_output / path_real.name
 
         real_output.mkdir(parents=True, exist_ok=True)
-        quality = max(0, min(100, jpeg_quality))
 
         progress = console.make_progress()
         task = progress.add_task("Converting images...", finished_text="Converted images", total=total_images)
 
         console.info(f"Using {threads} CPU threads for processing.")
-        with threaded_worker(console, lowest_or(threads, image_candidates)) as (pool, log_q):
-            for _ in pool.imap_unordered(
-                _wrapper_jpegify_threaded_star,
-                ((log_q, image, real_output, cjpegli_exe, quality, force) for image in image_candidates),
-            ):
-                progress.update(task, advance=1)
+        with AsyncImageWriter(workers=threads, encode=encoder, on_written=partial(progress.advance, task)) as writer:
+            for img_path in image_candidates:
+                dest_path = real_output / f"{img_path.stem}.jpg"
+                if dest_path.exists() and not force:
+                    console.warning(f"Skipping existing file: {dest_path}")
+                    progress.update(task, advance=1)
+                    continue
+
+                writer.submit(load_image(img_path), dest_path)
         console.stop_progress(progress, f"Converted {total_images} images to JPEG.", skip_total=True)
     if recursive:
         console.info(f"Finished processing {len(candidates)} folders.")
 
 
-def _wrapper_jxlify_threaded(
-    log_q: term.MessageOrInterface,
-    img_path: Path,
-    output_dir: Path,
-    cjxl: str,
-    quality_params: list[str],
-    enc_effort: int,
-    force: bool,
-) -> None:
-    dest_path = output_dir / f"{img_path.stem}.jxl"
-    if dest_path.exists() and not force:
-        cnsl = term.with_thread_queue(log_q)
-        cnsl.warning(f"Skipping existing file: {dest_path}")
-        return
-
-    cmd = [cjxl, *quality_params, "-e", str(enc_effort), str(img_path), str(dest_path)]
-    sp.run(cmd, check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-
-
-def _wrapper_jxlify_threaded_star(
-    args: tuple[term.MessageQueue, Path, Path, str, list[str], int, bool],
-) -> None:
-    return _wrapper_jxlify_threaded(*args)
-
-
 @click.command(
     name="jxlify",
-    help="Convert images to JXL to save space",
+    help="Convert images to JXL to save space with jixel",
     cls=NMangaCommandHandler,
 )
 @options.path_or_archive(disable_archive=True)
@@ -256,7 +220,7 @@ def _wrapper_jxlify_threaded_star(
     show_default=True,
     type=click.FloatRange(0.0, 25.0),
     help="Target visual distance in JND units, range: 0.0 .. 25.0. 1.0 is visually lossless, "
-    "take priority compared to --quality",
+    "0.0 encodes losslessly, take priority compared to --quality",
     mutex_with=["jxl_distance", "jxl_quality"],
 )
 @click.option(
@@ -270,7 +234,6 @@ def _wrapper_jxlify_threaded_star(
     help="Higher values allow more computation, generally achieving smaller output at same quality.",
 )
 @options.dest_output(optional=False)
-@options.cjxl_path
 @options.threads
 @options.recursive
 @options.force
@@ -282,13 +245,12 @@ def image_jxlify(
     jxl_distance: float,
     encoder_effort: int,
     dest_output: Path,
-    cjxl_path: str,
     threads: int,
     recursive: bool,
     force: bool,
 ):  # pragma: no cover
     """
-    Convert images to JPEG to save space
+    Convert images to JPEG XL to save space
     """
 
     if not path_or_archive.is_dir():
@@ -297,27 +259,13 @@ def image_jxlify(
             param_hint="path_or_archive",
         )
 
-    force_search = not is_executeable_global_path(cjxl_path, "cjxl")
-    cjxl_exe = test_or_find_cjxl(cjxl_path, force_search)
-    if cjxl_exe is None:
-        console.error("cjxl not found, unable to convert images to JXL!")
-        raise Exit(1)
-
-    console.info(f"Using cjxl at {cjxl_exe}")
-
-    candidates: list[Path] = []
-    if not recursive:
-        candidates.append(path_or_archive)
-    else:
-        console.info(f"Recursively collecting folder in {path_or_archive}...")
-        for comic in file_handler.collect_all_comics(path_or_archive, dir_only=True):
-            candidates.append(comic)
-        console.info(f"Found {len(candidates)} archives/folders to jpegify.")
-
-    used_qualities = ["-d", str(jxl_distance)]
-    if jxl_quality is not None:
-        quality = max(1, min(100, jxl_quality))
-        used_qualities = ["-q", str(quality)]
+    candidates = _collect_candidates(path_or_archive, recursive)
+    encoder = partial(
+        encode_jxl_bytes,
+        quality=jxl_quality,
+        distance=jxl_distance,
+        effort=encoder_effort,
+    )
 
     for path_real in candidates:
         if recursive:
@@ -340,15 +288,15 @@ def image_jxlify(
         task = progress.add_task("Converting images...", finished_text="Converted images", total=total_images)
 
         console.info(f"Using {threads} CPU threads for processing.")
-        with threaded_worker(console, lowest_or(threads, image_candidates)) as (pool, log_q):
-            for _ in pool.imap_unordered(
-                _wrapper_jxlify_threaded_star,
-                (
-                    (log_q, image, real_output, cjxl_exe, used_qualities, encoder_effort, force)
-                    for image in image_candidates
-                ),
-            ):
-                progress.update(task, advance=1)
+        with AsyncImageWriter(workers=threads, encode=encoder, on_written=partial(progress.advance, task)) as writer:
+            for img_path in image_candidates:
+                dest_path = real_output / f"{img_path.stem}.jxl"
+                if dest_path.exists() and not force:
+                    console.warning(f"Skipping existing file: {dest_path}")
+                    progress.update(task, advance=1)
+                    continue
+
+                writer.submit(load_image(img_path), dest_path)
         console.stop_progress(progress, f"Converted {total_images} images to JXL.", skip_total=True)
     if recursive:
         console.info(f"Finished processing {len(candidates)} folders.")

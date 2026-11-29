@@ -415,24 +415,6 @@ pingo_path = click.option(
     panel="Executable Path",
     show_default=True,
 )
-cjpegli_path = click.option(
-    "-cje",
-    "--cjpegli-exec",
-    "cjpegli_path",
-    default=config.executables.cjpegli_path,
-    help="Path to the cjpegli executable",
-    panel="Executable Path",
-    show_default=True,
-)
-cjxl_path = click.option(
-    "-cjxe",
-    "--cjxl-exec",
-    "cjxl_path",
-    default=config.executables.cjxl_path,
-    help="Path to the cjxl executable",
-    panel="Executable Path",
-    show_default=True,
-)
 use_bracket_type = click.option(
     "-br",
     "--bracket-type",

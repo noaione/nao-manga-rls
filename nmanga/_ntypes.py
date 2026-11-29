@@ -31,8 +31,6 @@ class _ConfigExecutableT(TypedDict, total=False):
     magick_path: str
     pingo_path: str
     exiftool_path: str
-    cjpegli_path: str
-    cjxl_path: str
 
 
 class _ConfigExperimentsT(TypedDict, total=False):

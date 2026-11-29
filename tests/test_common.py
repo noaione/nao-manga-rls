@@ -1022,3 +1022,25 @@ class TestAsyncImageWriter:
                 writer.submit(_BrokenImage(), tmp_path / "broken.png")  # type: ignore[arg-type]
 
         assert closed == [True]
+
+    def test_encode_callable_writes_its_bytes_and_closes_the_image(self, tmp_path: Path):
+        closed: list[int] = []
+        written_callbacks: list[int] = []
+
+        class _TrackingImage:
+            def __init__(self, idx: int) -> None:
+                self.idx = idx
+
+            def close(self) -> None:
+                closed.append(self.idx)
+
+        def encode(image: _TrackingImage) -> bytes:
+            return f"page-{image.idx}".encode("utf-8")
+
+        with AsyncImageWriter(workers=2, encode=encode, on_written=lambda: written_callbacks.append(1)) as writer:  # type: ignore[arg-type]
+            for i in range(3):
+                writer.submit(_TrackingImage(i), tmp_path / f"page-{i}.jxl")  # type: ignore[arg-type]
+
+        assert written_callbacks == [1, 1, 1]
+        assert sorted(closed) == [0, 1, 2]
+        assert (tmp_path / "page-0.jxl").read_bytes() == b"page-0"

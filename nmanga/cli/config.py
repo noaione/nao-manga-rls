@@ -33,8 +33,6 @@ from .. import config, term
 from ..constants import MANGA_PUBLICATION_TYPES
 from .base import (
     NMangaCommandHandler,
-    test_or_find_cjpegli,
-    test_or_find_cjxl,
     test_or_find_exiftool,
     test_or_find_magick,
     test_or_find_pingo,
@@ -275,8 +273,6 @@ def _loop_executables_sections(config: config.Config):  # pragma: no cover
                 term.ConsoleChoice("pingo_path", "Configure `pingo` path"),
                 term.ConsoleChoice("exiftool_path", "Configure `exiftool` path"),
                 term.ConsoleChoice("magick_path", "Configure `magick` path"),
-                term.ConsoleChoice("cjpegli_path", "Configure `cjpegli` path"),
-                term.ConsoleChoice("cjxl_path", "Configure `cjxl` path"),
                 SAVE_CHOICE,
             ],
         )
@@ -296,14 +292,6 @@ def _loop_executables_sections(config: config.Config):  # pragma: no cover
             result = _loop_executables_check_single("magick", config.executables.magick_path, test_or_find_magick)
             if result is not None:
                 config.executables.magick_path = result
-        elif option == "cjpegli_path":
-            result = _loop_executables_check_single("cjpegli", config.executables.cjpegli_path, test_or_find_cjpegli)
-            if result is not None:
-                config.executables.cjpegli_path = result
-        elif option == "cjxl_path":
-            result = _loop_executables_check_single("cjxl", config.executables.cjxl_path, test_or_find_cjxl)
-            if result is not None:
-                config.executables.cjxl_path = result
         else:
             console.warning("Invalid option selected")
             console.sleep(2)

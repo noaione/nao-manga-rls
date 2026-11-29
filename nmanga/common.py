@@ -1187,10 +1187,18 @@ class BoundedWritePool:
         return False
 
 
-def _save_and_close_image(image: Image.Image, destination: Path, image_format: str) -> None:
-    """Save a PIL image to `destination` and always close it."""
+def _save_and_close_image(
+    image: Image.Image,
+    destination: Path,
+    image_format: str,
+    encode: Callable[[Image.Image], bytes] | None = None,
+) -> None:
+    """Save or encode a PIL image to `destination` and always close it."""
     try:
-        image.save(destination, format=image_format)
+        if encode is None:
+            image.save(destination, format=image_format)
+        else:
+            destination.write_bytes(encode(image))
     finally:
         image.close()
 
@@ -1199,6 +1207,8 @@ class AsyncImageWriter:
     """
     Write output PIL images on a bounded thread pool so encoding overlaps with inference.
 
+    By default Pillow saves the image; pass `encode` to hand the PIL image to a callable that
+    returns the file bytes instead, which is how jixelli writes JPEG and JPEG XL.
     Ownership of each submitted image transfers to the writer, which closes it after saving.
     """
 
@@ -1207,16 +1217,18 @@ class AsyncImageWriter:
         workers: int = 2,
         *,
         image_format: str = "PNG",
+        encode: Callable[[Image.Image], bytes] | None = None,
         on_written: Callable[[], None] | None = None,
     ) -> None:
         self._pool = BoundedWritePool(workers)
         self._image_format = image_format
+        self._encode = encode
         self._on_written = on_written
 
     def submit(self, image: Image.Image, destination: Path) -> None:
         """Queue `image` to be saved at `destination`, draining the oldest write when full."""
         try:
-            oldest = self._pool.submit(_save_and_close_image, image, destination, self._image_format)
+            oldest = self._pool.submit(_save_and_close_image, image, destination, self._image_format, self._encode)
         except Exception:
             image.close()
             raise

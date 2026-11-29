@@ -619,6 +619,31 @@ wheels = [
 ]
 
 [[package]]
+name = "jixelli"
+version = "0.0.2"
+source = { registry = "https://pypi.serik.at/simple/" }
+wheels = [
+    { url = "https://pypi.serik.at/files/def3be7297d6884f41867b8647ca198c2d58e9cb83b0e25c77131d4f91f093c4/jixelli-0.0.2-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:def3be7297d6884f41867b8647ca198c2d58e9cb83b0e25c77131d4f91f093c4", size = 4527702 },
+    { url = "https://pypi.serik.at/files/62431dc8f7ef12a15552e7279ef9cbf5d00cdf4d24746af1fbdb5827fe1c7b4e/jixelli-0.0.2-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:62431dc8f7ef12a15552e7279ef9cbf5d00cdf4d24746af1fbdb5827fe1c7b4e", size = 17168988 },
+    { url = "https://pypi.serik.at/files/6ae7422053b9700acd791c79c36519bfffb8a04fb81ccb0f27d14b488189786a/jixelli-0.0.2-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:6ae7422053b9700acd791c79c36519bfffb8a04fb81ccb0f27d14b488189786a", size = 21691521 },
+    { url = "https://pypi.serik.at/files/6b193cfd625bf273f9109dbe81e39d7390a266e82c727e97226ce0419881e62d/jixelli-0.0.2-cp312-abi3-win_amd64.whl", hash = "sha256:6b193cfd625bf273f9109dbe81e39d7390a266e82c727e97226ce0419881e62d", size = 5356407 },
+    { url = "https://pypi.serik.at/files/4317695397b2385af758db5993330cb366703c7214fd60c780589c458fe7fc30/jixelli-0.0.2-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:4317695397b2385af758db5993330cb366703c7214fd60c780589c458fe7fc30", size = 4529089 },
+    { url = "https://pypi.serik.at/files/cdf8b16a41ea170ce8c3affeb9b296e7c110e65edf27b23f350c3a4133f901e7/jixelli-0.0.2-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:cdf8b16a41ea170ce8c3affeb9b296e7c110e65edf27b23f350c3a4133f901e7", size = 17174803 },
+    { url = "https://pypi.serik.at/files/a671126339665da5467e96c4336af52325087da59700e38a7a62677525315155/jixelli-0.0.2-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:a671126339665da5467e96c4336af52325087da59700e38a7a62677525315155", size = 21693694 },
+    { url = "https://pypi.serik.at/files/b6ab19f98ccc4b12e5a3f2ee974b9a321b4ed71e2f4007c5692fdc6d80e4cb0b/jixelli-0.0.2-cp314-cp314t-win_amd64.whl", hash = "sha256:b6ab19f98ccc4b12e5a3f2ee974b9a321b4ed71e2f4007c5692fdc6d80e4cb0b", size = 5356021 },
+    { url = "https://pypi.serik.at/files/3e5f01b759aa7858b7bff51ced3c3e1120825a3d1665d5fe8828116cdde12534/jixelli-0.0.2-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:3e5f01b759aa7858b7bff51ced3c3e1120825a3d1665d5fe8828116cdde12534", size = 4529404 },
+    { url = "https://pypi.serik.at/files/a0a3a600cf6296ec3e7200107ed4e078fdb7588926c04ac8a1a341b67bcd8308/jixelli-0.0.2-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:a0a3a600cf6296ec3e7200107ed4e078fdb7588926c04ac8a1a341b67bcd8308", size = 17169233 },
+    { url = "https://pypi.serik.at/files/23bafb3c73fb5ddb07e33106d1390e5302781b9873af0027d23e315ae5b58445/jixelli-0.0.2-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:23bafb3c73fb5ddb07e33106d1390e5302781b9873af0027d23e315ae5b58445", size = 21693113 },
+    { url = "https://pypi.serik.at/files/110ca5118b01a0f7b94de82e74f81ed4c46abfa5ba86ea4e08c3224d8b60e49c/jixelli-0.0.2-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:110ca5118b01a0f7b94de82e74f81ed4c46abfa5ba86ea4e08c3224d8b60e49c", size = 5356034 },
+]
+
+[package.optional-dependencies]
+pillow = [
+    { name = "numpy" },
+    { name = "pillow" },
+]
+
+[[package]]
 name = "lxml"
 version = "6.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -831,6 +856,7 @@ dependencies = [
     { name = "defusedxml" },
     { name = "ftfy" },
     { name = "inquirer" },
+    { name = "jixelli", extra = ["pillow"] },
     { name = "lxml" },
     { name = "natsort" },
     { name = "numpy" },
@@ -909,6 +935,7 @@ requires-dist = [
     { name = "defusedxml", specifier = "==0.7.1" },
     { name = "ftfy", specifier = "==6.3.1" },
     { name = "inquirer", specifier = "==3.4.1" },
+    { name = "jixelli", extras = ["pillow"], specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
     { name = "lxml", specifier = "==6.2.0" },
     { name = "natsort", specifier = "==8.4.0" },
     { name = "numpy", specifier = ">=2.5.5" },

@@ -33,6 +33,7 @@ dependencies = [
     "Pillow==13.0.0",
     "wand==0.7.3",
     "cykooz.resizer==4.0.1",
+    "jixelli[pillow]==0.0.2",
     # Archive and files
     "ftfy==6.3.1",
     "natsort==8.4.0",
@@ -158,6 +159,7 @@ no-build-package = ["umzi-native"]
 torch = [
     { index = "pytorch-cu132", marker = "sys_platform == 'linux' or sys_platform == 'win32'", extra = "denoiser-nvidia" },
 ]
+jixelli = { index = "serikat-pypi" }
 umzi-native = { index = "serikat-pypi" }
 vapoursynth-nimages = { index = "serikat-pypi" }
 
