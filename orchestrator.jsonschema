@@ -280,7 +280,7 @@
         },
         "ActionColorJpegify": {
             "additionalProperties": false,
-            "description": "Action to convert color images to JPEG format with cjpegli",
+            "description": "Action to convert the color images to JPEG format with jixelli (jpegli)",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -317,12 +317,6 @@
                     "default": null,
                     "title": "Conditions to run the action"
                 },
-                "kind": {
-                    "const": "color_jpegify",
-                    "default": "color_jpegify",
-                    "title": "Jpegify Color Images Action",
-                    "type": "string"
-                },
                 "base_path": {
                     "anyOf": [
                         {
@@ -335,12 +329,10 @@
                     "default": null,
                     "title": "Output Base Path"
                 },
-                "quality": {
-                    "default": 95,
-                    "maximum": 100,
-                    "minimum": 1,
-                    "title": "JPEG Quality",
-                    "type": "integer"
+                "color_only": {
+                    "default": true,
+                    "title": "Color Pages Only",
+                    "type": "boolean"
                 },
                 "source_path": {
                     "default": "colors",
@@ -351,6 +343,24 @@
                     "minimum": 1,
                     "title": "Processing Threads",
                     "type": "integer"
+                },
+                "quality": {
+                    "default": 95,
+                    "maximum": 100,
+                    "minimum": 1,
+                    "title": "JPEG Quality",
+                    "type": "integer"
+                },
+                "progressive_search": {
+                    "default": false,
+                    "title": "Progressive Scan Search",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "const": "color_jpegify",
+                    "default": "color_jpegify",
+                    "title": "Jpegify Color Images Action",
+                    "type": "string"
                 }
             },
             "title": "nmanga Orchestrator - Jpegify Color Images Action",
@@ -636,6 +646,198 @@
                 }
             },
             "title": "nmanga Orchestrator - Interrupt Action",
+            "type": "object"
+        },
+        "ActionJpegify": {
+            "additionalProperties": false,
+            "description": "Action to convert images to JPEG format with jixelli (jpegli)",
+            "properties": {
+                "conditions": {
+                    "anyOf": [
+                        {
+                            "discriminator": {
+                                "mapping": {
+                                    "and": "#/$defs/AndModel",
+                                    "condition": "#/$defs/ConditionModel",
+                                    "not": "#/$defs/NotModel",
+                                    "or": "#/$defs/OrModel"
+                                },
+                                "propertyName": "op"
+                            },
+                            "oneOf": [
+                                {
+                                    "$ref": "#/$defs/ConditionModel"
+                                },
+                                {
+                                    "$ref": "#/$defs/AndModel"
+                                },
+                                {
+                                    "$ref": "#/$defs/OrModel"
+                                },
+                                {
+                                    "$ref": "#/$defs/NotModel"
+                                }
+                            ],
+                            "title": "Rule"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Conditions to run the action"
+                },
+                "base_path": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Output Base Path"
+                },
+                "color_only": {
+                    "default": false,
+                    "title": "Color Pages Only",
+                    "type": "boolean"
+                },
+                "source_path": {
+                    "default": "colors",
+                    "title": "Source Path",
+                    "type": "string"
+                },
+                "threads": {
+                    "minimum": 1,
+                    "title": "Processing Threads",
+                    "type": "integer"
+                },
+                "quality": {
+                    "default": 95,
+                    "maximum": 100,
+                    "minimum": 1,
+                    "title": "JPEG Quality",
+                    "type": "integer"
+                },
+                "progressive_search": {
+                    "default": false,
+                    "title": "Progressive Scan Search",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "const": "jpegify",
+                    "default": "jpegify",
+                    "title": "Jpegify Images Action",
+                    "type": "string"
+                }
+            },
+            "title": "nmanga Orchestrator - Jpegify Images Action",
+            "type": "object"
+        },
+        "ActionJxlify": {
+            "additionalProperties": false,
+            "description": "Action to convert color images to JPEG XL format with jixelli (jixel)",
+            "properties": {
+                "conditions": {
+                    "anyOf": [
+                        {
+                            "discriminator": {
+                                "mapping": {
+                                    "and": "#/$defs/AndModel",
+                                    "condition": "#/$defs/ConditionModel",
+                                    "not": "#/$defs/NotModel",
+                                    "or": "#/$defs/OrModel"
+                                },
+                                "propertyName": "op"
+                            },
+                            "oneOf": [
+                                {
+                                    "$ref": "#/$defs/ConditionModel"
+                                },
+                                {
+                                    "$ref": "#/$defs/AndModel"
+                                },
+                                {
+                                    "$ref": "#/$defs/OrModel"
+                                },
+                                {
+                                    "$ref": "#/$defs/NotModel"
+                                }
+                            ],
+                            "title": "Rule"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Conditions to run the action"
+                },
+                "base_path": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Output Base Path"
+                },
+                "color_only": {
+                    "default": false,
+                    "title": "Color Pages Only",
+                    "type": "boolean"
+                },
+                "source_path": {
+                    "default": "colors",
+                    "title": "Source Path",
+                    "type": "string"
+                },
+                "threads": {
+                    "minimum": 1,
+                    "title": "Processing Threads",
+                    "type": "integer"
+                },
+                "kind": {
+                    "const": "jxlify",
+                    "default": "jxlify",
+                    "title": "Jxlify Color Images Action",
+                    "type": "string"
+                },
+                "quality": {
+                    "anyOf": [
+                        {
+                            "maximum": 100,
+                            "minimum": 1,
+                            "type": "integer"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "JPEG XL Quality"
+                },
+                "distance": {
+                    "default": 1.0,
+                    "maximum": 25.0,
+                    "minimum": 0.0,
+                    "title": "JPEG XL Distance",
+                    "type": "number"
+                },
+                "effort": {
+                    "default": 9,
+                    "maximum": 10,
+                    "minimum": 1,
+                    "title": "Encoder Effort",
+                    "type": "integer"
+                }
+            },
+            "title": "nmanga Orchestrator - Jxlify Color Images Action",
             "type": "object"
         },
         "ActionLevel": {
@@ -2853,6 +3055,8 @@
                         "color_jpegify": "#/$defs/ActionColorJpegify",
                         "denoise": "#/$defs/ActionDenoise",
                         "interrupt": "#/$defs/ActionInterrupt",
+                        "jpegify": "#/$defs/ActionJpegify",
+                        "jxlify": "#/$defs/ActionJxlify",
                         "level": "#/$defs/ActionLevel",
                         "move_color": "#/$defs/ActionMoveColor",
                         "optimize": "#/$defs/ActionOptimize",
@@ -2907,6 +3111,12 @@
                     },
                     {
                         "$ref": "#/$defs/ActionColorJpegify"
+                    },
+                    {
+                        "$ref": "#/$defs/ActionJpegify"
+                    },
+                    {
+                        "$ref": "#/$defs/ActionJxlify"
                     },
                     {
                         "$ref": "#/$defs/ActionColorDetect"

@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+**New Features**
+- Orchestrator `jpegify` and `jxlify` actions - Convert every image of a volume to JPEG or JPEG XL with jixelli, with `threads`, the usual skip actions, a dry-run summary, and `color_only` (default `false`) to restrict them to the detected color pages
+- Orchestrator `color_jpegify` - Still converts only the color pages; it is now the `jpegify` action with `color_only` on by default
+
 **Changes**
-- `nmanga jpegify`, `nmanga jxlify` and the orchestrator `color_jpegify` action - Encode in-process with `jixelli` instead of spawning `cjpegli`/`cjxl` for every page; pages still decode one at a time, but the encode and the write now run on a bounded thread pool, and `jxlify --distance 0.0` really is lossless instead of being rejected
-- `nmanga jpegify` and the orchestrator `color_jpegify` action - Add `--progressive-search` (`progressive_search`) to search the progressive scan scripts and keep the smallest output
+- `nmanga jpegify`, `nmanga jxlify` and the orchestrator `jpegify`/`color_jpegify`/`jxlify` actions - Encode in-process with `jixelli` instead of spawning `cjpegli`/`cjxl` for every page; pages still decode one at a time, but the encode and the write now run on a bounded thread pool, and `jxlify --distance 0.0` really is lossless instead of being rejected
+- `nmanga jpegify` and the orchestrator `jpegify`/`color_jpegify` actions - Add `--progressive-search` (`progressive_search`) to search the progressive scan scripts and keep the smallest output
 - **Breaking:** `--cjpegli-exec`/`--cjxl-exec` and the `cjpegli_path`/`cjxl_path` configuration entries are gone, since no external JPEG or JPEG XL encoder is needed anymore
 
 ## [0.33.0] (2026-11-28)

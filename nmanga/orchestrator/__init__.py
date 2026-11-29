@@ -19,6 +19,8 @@ __all__ = (
     "ActionColorMixin",
     "ActionDenoise",
     "ActionInterrupt",
+    "ActionJpegify",
+    "ActionJxlify",
     "ActionKind",
     "ActionLevel",
     "ActionMoveColor",

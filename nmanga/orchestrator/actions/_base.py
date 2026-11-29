@@ -182,7 +182,11 @@ class ActionKind(str, Enum):
     MOVE_COLOR = "move_color"
     """Move the tagged color images to a separate folder"""
     COLOR_JPEGIFY = "color_jpegify"
-    """Convert color images to JPEG format with jixelli"""
+    """Convert the color images to JPEG format with jixelli"""
+    JPEGIFY = "jpegify"
+    """Convert images to JPEG format with jixelli (jpegli)"""
+    JXLIFY = "jxlify"
+    """Convert images to JPEG XL format with jixelli (jixel)"""
     COLOR_DETECT = "color_detect"
     """Detect color pages with ML-based model or Pillow"""
     PAUSE = "pause"
@@ -252,6 +256,19 @@ class ActionColorMixin:
 
     _page_re = RegexCollection.page_re()
 
+    def page_number(self, path: Path) -> int | None:
+        """
+        Read the page number out of an image name.
+
+        :param path: The image path
+        :return: The page number, or `None` when the stem carries none
+        """
+
+        title_match = self._page_re.match(path.stem)
+        if title_match is None:
+            return None
+        return int(title_match.group("a"))
+
     def is_color_page(
         self, path: Path, *, context: WorkerContext, volume: VolumeConfig, orchestrator: "OrchestratorConfig"
     ) -> tuple[int | None, bool]:
@@ -266,11 +283,10 @@ class ActionColorMixin:
                  if the page number cannot be determined
         """
 
-        title_match = self._page_re.match(path.stem)
-        if title_match is None:
+        p01 = self.page_number(path)
+        if p01 is None:
             return None, False
 
-        p01 = int(title_match.group("a"))
         if isinstance(volume.colors, list):
             return p01, p01 in volume.colors
         if isinstance(context.detected_colors, list):

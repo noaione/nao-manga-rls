@@ -24,9 +24,11 @@ SOFTWARE.
 
 from __future__ import annotations
 
+import abc
 import re
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -35,7 +37,7 @@ from pydantic import ConfigDict, Field
 
 from ... import file_handler
 from ...common import AsyncImageWriter, default_cpu_threads
-from ...encoder import encode_jpeg_bytes, load_image
+from ...encoder import encode_jpeg_bytes, encode_jxl_bytes, load_image
 from ...lazy import get_vapoursynth
 from ...ogsov import DetectedColor, detect_image_color_ml_bulk
 from ...vapour import vs_analyze_ogsov_frame, vs_attach_logger, vs_iter_frames_async, vs_prepare_image_bulk_raw
@@ -43,12 +45,16 @@ from ..common import ColorDetectionKind, SkipActionKind, perform_skip_action
 from ._base import ActionColorMixin, ActionKind, BaseAction, ToolsKind, WorkerContext
 
 if TYPE_CHECKING:
+    from PIL import Image
+
     from ...ogsov import MangaColorInference
     from ..models import OrchestratorConfig, VolumeConfig
 
 __all__ = (
     "ActionColorDetect",
     "ActionColorJpegify",
+    "ActionJpegify",
+    "ActionJxlify",
     "ActionMoveColor",
 )
 
@@ -361,30 +367,46 @@ class ActionMoveColor(BaseAction, ActionColorMixin):
         return _color_kernel_tools(orchestrator)
 
 
-class ActionColorJpegify(BaseAction, ActionColorMixin):
+@dataclass(frozen=True)
+class ColorEncoding:
+    """The output format of a color conversion action."""
+
+    extension: str
+    """The output extension, including the leading dot"""
+    name: str
+    """The format name used in progress messages"""
+    encode: Callable[["Image.Image"], bytes]
+    """Encode one loaded page into the output bytes"""
+
+
+class ActionColorConvert(BaseAction, ActionColorMixin, abc.ABC):
     """
-    Action to convert color images to JPEG format with jixelli (jpegli)
+    Shared implementation for the actions that re-encode images into another format.
     """
 
     model_config = ConfigDict(
-        title="nmanga Orchestrator - Jpegify Color Images Action",
+        title="nmanga Orchestrator - Color Conversion Action",
         strict=True,
         extra="forbid",
         validate_default=True,
     )
 
-    kind: Literal[ActionKind.COLOR_JPEGIFY] = Field(ActionKind.COLOR_JPEGIFY, title="Jpegify Color Images Action")
-    """The kind of action"""
     base_path: str | None = Field(None, title="Output Base Path")
-    """The base path to save the JPEG images to, this would use the last used base path if not provided"""
-    quality: int = Field(95, ge=1, le=100, title="JPEG Quality")
-    """The quality of the output JPEG images"""
-    progressive_search: bool = Field(False, title="Progressive Scan Search")
-    """Search the progressive scan scripts and keep the smallest output, slower to encode"""
+    """The base path to save the converted images to, this would use the last used base path if not provided"""
+    color_only: bool = Field(False, title="Color Pages Only")
+    """Only convert the pages detected as color, otherwise every image in the source path is converted"""
     source_path: str = Field("colors", title="Source Path")
     """The source path to look for images to convert"""
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
     """The number of threads to use for processing"""
+
+    @abc.abstractmethod
+    def build_encoding(self) -> ColorEncoding:
+        """
+        The output format and encoder of the action.
+
+        :return: The encoding every color page is written with
+        """
 
     def run(self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig") -> None:
         """
@@ -395,12 +417,16 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
         :param orchestrator: The orchestrator configuration
         """
 
+        encoding = self.build_encoding()
         if context.dry_run:
             context.terminal.info(f"- Source path: {self.source_path}")
             if self.base_path is not None:
                 context.terminal.info(f"- Output base path: {self.base_path}")
-            if isinstance(volume.colors, list):
-                context.terminal.info(f"- Total {len(volume.colors)} would be converted to JPEG.")
+            context.terminal.info(f"- Color pages only: {'Yes' if self.color_only else 'No'}")
+            if not self.color_only:
+                context.terminal.info(f"- Every image would be converted to {encoding.name}.")
+            elif isinstance(volume.colors, list):
+                context.terminal.info(f"- Total {len(volume.colors)} would be converted to {encoding.name}.")
             else:
                 context.terminal.info("- Color pages would be detected on the fly")
             return
@@ -418,29 +444,40 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
 
         image_candidates: list[tuple[Path, SkipActionKind | None]] = []
         for img_path, _, _, _ in file_handler.collect_image_from_folder(source_dir):
-            pg_num, is_color = self.is_color_page(img_path, context=context, volume=volume, orchestrator=orchestrator)
-            if is_color and pg_num is not None:
-                skip_action = None
-                if context.skip_action is not None and pg_num in context.skip_action.pages:
-                    skip_action = context.skip_action.action
-                image_candidates.append((img_path, skip_action))
+            if self.color_only:
+                pg_num, is_color = self.is_color_page(
+                    img_path, context=context, volume=volume, orchestrator=orchestrator
+                )
+                if not is_color or pg_num is None:
+                    continue
+            else:
+                pg_num = self.page_number(img_path)
+
+            skip_action = None
+            if pg_num is not None and context.skip_action is not None and pg_num in context.skip_action.pages:
+                skip_action = context.skip_action.action
+            image_candidates.append((img_path, skip_action))
 
         if not image_candidates:
-            context.terminal.warning(f"No color images found in {source_dir}, skipping...")
+            kind = "color images" if self.color_only else "images"
+            context.terminal.warning(f"No {kind} found in {source_dir}, skipping...")
             return
 
         total_images = len(image_candidates)
 
-        jpegified_count = 0
+        converted_count = 0
         copied_count = 0
         ignored_count = 0
 
         progress = context.terminal.make_progress()
-        task = progress.add_task("JPEGifying images...", finished_text="JPEGified images", total=total_images)
+        task = progress.add_task(
+            f"Converting images to {encoding.name}...",
+            finished_text=f"Converted images to {encoding.name}",
+            total=total_images,
+        )
         context.terminal.info(f"Using {self.threads} CPU threads for processing.")
-        encoder = partial(encode_jpeg_bytes, quality=self.quality, progressive_search=self.progressive_search)
         with AsyncImageWriter(
-            workers=self.threads, encode=encoder, on_written=partial(progress.advance, task)
+            workers=self.threads, encode=encoding.encode, on_written=partial(progress.advance, task)
         ) as writer:
             for img_path, skip_action in image_candidates:
                 if skip_action is not None:
@@ -452,7 +489,7 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
                     progress.update(task, advance=1)
                     continue
 
-                dest_path = output_dir / f"{img_path.stem}.jpg"
+                dest_path = output_dir / f"{img_path.stem}{encoding.extension}"
                 if dest_path.exists():
                     context.terminal.warning(f"Skipping existing file: {dest_path}")
                     copied_count += 1
@@ -460,15 +497,15 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
                     continue
 
                 writer.submit(load_image(img_path), dest_path)
-                jpegified_count += 1
+                converted_count += 1
 
-        context.terminal.stop_progress(progress, f"Converted {total_images} images to JPEG.")
+        context.terminal.stop_progress(progress, f"Converted {total_images} images to {encoding.name}.")
         if copied_count > 0:
-            context.terminal.info(f" Copied {copied_count} colored images without jpeg-ifying.")
-        if jpegified_count > 0:
-            context.terminal.info(f" JPEG-ified {jpegified_count} color images.")
+            context.terminal.info(f" Copied {copied_count} images without converting.")
+        if converted_count > 0:
+            context.terminal.info(f" Converted {converted_count} images to {encoding.name}.")
         if ignored_count > 0:
-            context.terminal.info(f" Ignored {ignored_count} colored images.")
+            context.terminal.info(f" Ignored {ignored_count} images.")
 
     def get_tools(self, orchestrator: "OrchestratorConfig"):
         """
@@ -482,6 +519,99 @@ class ActionColorJpegify(BaseAction, ActionColorMixin):
             "jixelli": ToolsKind.PACKAGE,
             **_color_kernel_tools(orchestrator),
         }
+
+
+class ActionJpegBase(ActionColorConvert):
+    """
+    Shared JPEG encoding for the jpegify actions.
+    """
+
+    quality: int = Field(95, ge=1, le=100, title="JPEG Quality")
+    """The quality of the output JPEG images"""
+    progressive_search: bool = Field(False, title="Progressive Scan Search")
+    """Search the progressive scan scripts and keep the smallest output, slower to encode"""
+
+    def build_encoding(self) -> ColorEncoding:
+        """
+        Encode the pages with jpegli.
+
+        :return: The JPEG encoding
+        """
+
+        return ColorEncoding(
+            extension=".jpg",
+            name="JPEG",
+            encode=partial(encode_jpeg_bytes, quality=self.quality, progressive_search=self.progressive_search),
+        )
+
+
+class ActionJpegify(ActionJpegBase):
+    """
+    Action to convert images to JPEG format with jixelli (jpegli)
+    """
+
+    model_config = ConfigDict(
+        title="nmanga Orchestrator - Jpegify Images Action",
+        strict=True,
+        extra="forbid",
+        validate_default=True,
+    )
+
+    kind: Literal[ActionKind.JPEGIFY] = Field(ActionKind.JPEGIFY, title="Jpegify Images Action")
+    """The kind of action"""
+
+
+class ActionColorJpegify(ActionJpegBase):
+    """
+    Action to convert the color images to JPEG format with jixelli (jpegli)
+    """
+
+    model_config = ConfigDict(
+        title="nmanga Orchestrator - Jpegify Color Images Action",
+        strict=True,
+        extra="forbid",
+        validate_default=True,
+    )
+
+    kind: Literal[ActionKind.COLOR_JPEGIFY] = Field(ActionKind.COLOR_JPEGIFY, title="Jpegify Color Images Action")
+    """The kind of action"""
+    color_only: bool = Field(True, title="Color Pages Only")
+    """Only convert the pages detected as color"""
+
+
+class ActionJxlify(ActionColorConvert):
+    """
+    Action to convert color images to JPEG XL format with jixelli (jixel)
+    """
+
+    model_config = ConfigDict(
+        title="nmanga Orchestrator - Jxlify Color Images Action",
+        strict=True,
+        extra="forbid",
+        validate_default=True,
+    )
+
+    kind: Literal[ActionKind.JXLIFY] = Field(ActionKind.JXLIFY, title="Jxlify Color Images Action")
+    """The kind of action"""
+    quality: int | None = Field(None, ge=1, le=100, title="JPEG XL Quality")
+    """The libjpeg-style quality of the output images, takes priority over `distance`"""
+    distance: float = Field(1.0, ge=0.0, le=25.0, title="JPEG XL Distance")
+    """The butteraugli distance, a distance of 0 encodes losslessly"""
+    effort: int = Field(9, ge=1, le=10, title="Encoder Effort")
+    """How much work the encoder may spend, higher values give smaller output at the same quality"""
+
+    def build_encoding(self) -> ColorEncoding:
+        """
+        Encode the pages with jixel.
+
+        :return: The JPEG XL encoding
+        """
+
+        return ColorEncoding(
+            extension=".jxl",
+            name="JPEG XL",
+            encode=partial(encode_jxl_bytes, quality=self.quality, distance=self.distance, effort=self.effort),
+        )
 
 
 class ActionColorDetect(BaseAction, ActionColorMixin):

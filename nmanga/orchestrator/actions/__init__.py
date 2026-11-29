@@ -32,6 +32,8 @@ __all__ = (
     "ActionColorMixin",
     "ActionDenoise",
     "ActionInterrupt",
+    "ActionJpegify",
+    "ActionJxlify",
     "ActionKind",
     "ActionLevel",
     "ActionMoveColor",
@@ -68,6 +70,8 @@ ActionType: TypeAlias = (  # ruff: ignore[non-empty-init-module]
     | ActionTagging
     | ActionMoveColor
     | ActionColorJpegify
+    | ActionJpegify
+    | ActionJxlify
     | ActionColorDetect
     | ActionPack
     | ActionPause

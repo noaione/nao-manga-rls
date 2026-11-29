@@ -38,6 +38,8 @@ from nmanga.orchestrator.actions._base import ToolsKind
 from nmanga.orchestrator.actions.colors import (
     ActionColorDetect,
     ActionColorJpegify,
+    ActionJpegify,
+    ActionJxlify,
     ActionMoveColor,
     _iter_ml_color_pages,
     _known_color_pages,
@@ -67,6 +69,8 @@ def test_auto_mode_without_a_color_model_needs_nothing():
     assert ActionColorDetect().get_tools(NO_COLOR_MODEL) == {}
     assert ActionMoveColor().get_tools(NO_COLOR_MODEL) == {}
     assert ActionColorJpegify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
+    assert ActionJpegify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
+    assert ActionJxlify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
 
 
 def test_ogsov_kernel_requires_torch_and_scipy():
@@ -79,6 +83,8 @@ def test_ogsov_kernel_requires_torch_and_scipy():
     assert ActionColorDetect().get_tools(OGSOV_MODEL) == kernel_tools
     assert ActionMoveColor().get_tools(OGSOV_MODEL) == kernel_tools
     assert ActionColorJpegify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJpegify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJxlify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
 
 
 def test_ogsox_kernel_requires_onnxruntime():
@@ -90,6 +96,8 @@ def test_ogsox_kernel_requires_onnxruntime():
     assert ActionColorDetect().get_tools(OGSOX_MODEL) == kernel_tools
     assert ActionMoveColor().get_tools(OGSOX_MODEL) == kernel_tools
     assert ActionColorJpegify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJpegify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJxlify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
 
 
 def test_threads_default_follows_the_machine_size(monkeypatch: pytest.MonkeyPatch):
@@ -183,11 +191,12 @@ class _StubTerminal:
         pass
 
 
-def _color_jpegify_setup(tmp_path: Path) -> tuple[WorkerContext, VolumeConfig, Path, _StubTerminal]:
+def _color_convert_setup(tmp_path: Path) -> tuple[WorkerContext, VolumeConfig, Path, _StubTerminal]:
     colors_dir = tmp_path / "colors" / "v01"
     colors_dir.mkdir(parents=True)
     Image.new("RGB", (8, 8), (10, 20, 30)).save(colors_dir / "p02.png")
     Image.new("RGB", (8, 8), (30, 20, 10)).save(colors_dir / "p03.png")
+    Image.new("RGB", (8, 8), (90, 90, 90)).save(colors_dir / "cover.png")
 
     output_dir = tmp_path / "final" / "v01"
     output_dir.mkdir(parents=True)
@@ -198,7 +207,7 @@ def _color_jpegify_setup(tmp_path: Path) -> tuple[WorkerContext, VolumeConfig, P
 
 
 def test_color_jpegify_encodes_color_pages_without_a_cjpegli_toolset(tmp_path: Path):
-    context, volume, output_dir, terminal = _color_jpegify_setup(tmp_path)
+    context, volume, output_dir, terminal = _color_convert_setup(tmp_path)
 
     ActionColorJpegify(base_path="final", threads=2, quality=90, progressive_search=True).run(
         context, volume, SimpleNamespace(metafields=SimpleNamespace(color_model=None))
@@ -210,8 +219,39 @@ def test_color_jpegify_encodes_color_pages_without_a_cjpegli_toolset(tmp_path: P
     assert terminal.progress.completed == 2
 
 
+def test_jpegify_converts_every_image_without_a_color_check(tmp_path: Path):
+    context, volume, output_dir, terminal = _color_convert_setup(tmp_path)
+
+    ActionJpegify(base_path="final", threads=2, quality=90).run(
+        context, volume, SimpleNamespace(metafields=SimpleNamespace(color_model=None))
+    )
+
+    for page in ("p02.jpg", "p03.jpg", "cover.jpg"):
+        with Image.open(output_dir / page) as written:
+            assert written.format == "JPEG"
+    assert terminal.progress.completed == 3
+
+
+def test_jxlify_converts_every_image_into_a_jxl_codestream(tmp_path: Path):
+    context, volume, output_dir, terminal = _color_convert_setup(tmp_path)
+
+    ActionJxlify(base_path="final", threads=2, distance=0.0).run(
+        context, volume, SimpleNamespace(metafields=SimpleNamespace(color_model=None))
+    )
+
+    for page in ("p02.jxl", "p03.jxl", "cover.jxl"):
+        assert (output_dir / page).read_bytes().startswith(b"\xff\x0a")
+    assert terminal.progress.completed == 3
+
+
+def test_color_only_defaults_follow_the_action_kind():
+    assert ActionColorJpegify().color_only is True
+    assert ActionJpegify().color_only is False
+    assert ActionJxlify().color_only is False
+
+
 def test_color_jpegify_skips_pages_with_a_skip_action(tmp_path: Path):
-    context, volume, output_dir, terminal = _color_jpegify_setup(tmp_path)
+    context, volume, output_dir, terminal = _color_convert_setup(tmp_path)
     context.set_skip_action(SkipActionConfig(action=SkipActionKind.IGNORE, step="color_jpegify-1", pages=[2]))
 
     ActionColorJpegify(base_path="final", threads=2).run(
