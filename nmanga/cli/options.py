@@ -406,15 +406,6 @@ exiftool_path = click.option(
     panel="Executable Path",
     show_default=True,
 )
-pingo_path = click.option(
-    "-pe",
-    "--pingo-exec",
-    "pingo_path",
-    default=config.executables.pingo_path,
-    help="Path to the pingo executable",
-    panel="Executable Path",
-    show_default=True,
-)
 use_bracket_type = click.option(
     "-br",
     "--bracket-type",

@@ -31,26 +31,21 @@ from functools import partial
 from pathlib import Path
 
 import rich_click as click
-from click.exceptions import Exit
 
 from .. import file_handler, term
-from ..common import AsyncImageWriter, optimize_images
+from ..common import AsyncImageWriter
 from ..encoder import encode_jpeg_bytes, encode_jxl_bytes, jxl_threads_per_page, load_image
+from ..optimizer import OptimizeSummary, is_optimizable, optimize_files
 from . import options
 from ._deco import check_config_first, time_program
-from .base import (
-    NMangaCommandHandler,
-    WithMutuallyExclusiveOption,
-    is_executeable_global_path,
-    test_or_find_pingo,
-)
+from .base import NMangaCommandHandler, WithMutuallyExclusiveOption
 
 console = term.get_console()
 
 
 @click.command(
     name="optimize",
-    help="Optimize images with pingo",
+    help="Optimize PNG and JPEG images without touching their pixels",
     cls=NMangaCommandHandler,
 )
 @options.path_or_archive(disable_archive=True)
@@ -58,19 +53,31 @@ console = term.get_console()
     "-ax",
     "--aggressive",
     "aggresive_mode",
+    is_flag=True,
     default=False,
     show_default=True,
+    help="Spend more effort on PNG, and re-encode a JPEG at quality 97 when that is smaller",
 )
-@options.pingo_path
+@click.option(
+    "-l",
+    "--level",
+    "png_level",
+    default=2,
+    show_default=True,
+    type=click.IntRange(0, 6),
+    help="oxipng preset for PNG files, higher values spend longer for smaller files",
+)
+@options.threads
 @check_config_first
 @time_program
 def image_optimizer(
     path_or_archive: Path,
     aggresive_mode: bool,
-    pingo_path: str,
+    png_level: int,
+    threads: int,
 ):  # pragma: no cover
     """
-    Optimize images with pingo
+    Optimize PNG and JPEG images without touching their pixels
     """
 
     if not path_or_archive.is_dir():
@@ -79,15 +86,59 @@ def image_optimizer(
             param_hint="path_or_archive",
         )
 
-    force_search = not is_executeable_global_path(pingo_path, "exiftool")
-    pingo_exe = test_or_find_pingo(pingo_path, force_search)
-    if pingo_exe is None:
-        console.error("pingo not found, unable to optimize images!")
-        raise Exit(1)
+    all_images = [img_path for img_path, _, _, _ in file_handler.collect_image_from_folder(path_or_archive)]
+    targets = [img_path for img_path in all_images if is_optimizable(img_path)]
+    if not targets:
+        console.warning(f"No PNG or JPEG images found in {path_or_archive}, skipping.")
+        return
+    if len(targets) < len(all_images):
+        console.info(f"Skipping {len(all_images) - len(targets)} images jixelli cannot optimize.")
 
-    console.info(f"Using pingo at {pingo_exe}")
-    console.info("Optimizing images...")
-    optimize_images(pingo_exe, path_or_archive, aggresive_mode)
+    progress = console.make_progress()
+    task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))
+
+    console.info(f"Using {threads} CPU threads for processing.")
+    summary = optimize_files(
+        targets,
+        threads=threads,
+        aggressive=aggresive_mode,
+        level=png_level,
+        on_optimized=lambda _: progress.advance(task),
+    )
+
+    console.stop_progress(progress, _optimize_message(summary), skip_total=True)
+
+
+def _optimize_message(summary: OptimizeSummary) -> str:
+    """
+    Summarize a batch of optimizations.
+
+    :param summary: The batch totals
+    :return: The message to print
+    """
+
+    message = f"Optimized {summary.optimized} of {summary.optimized + summary.unchanged} images"
+    if summary.before > 0:
+        message += f", saved {_format_size(summary.saved)} ({summary.saved_percent:.2f}%)"
+    if summary.skipped > 0:
+        message += f", skipped {summary.skipped} unsupported"
+    return message
+
+
+def _format_size(size: int) -> str:
+    """
+    Render a byte count with a binary unit.
+
+    :param size: The size in bytes
+    :return: The human readable size
+    """
+
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.2f} {unit}"
+        value /= 1024
+    return f"{value:.2f} GB"
 
 
 def _collect_candidates(path_or_archive: Path, recursive: bool) -> list[Path]:

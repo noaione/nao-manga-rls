@@ -35,7 +35,6 @@ from .base import (
     NMangaCommandHandler,
     test_or_find_exiftool,
     test_or_find_magick,
-    test_or_find_pingo,
 )
 
 __all__ = ("cli_config",)
@@ -270,7 +269,6 @@ def _loop_executables_sections(config: config.Config):  # pragma: no cover
         select_option = console.choice(
             "Select what you want to do for executables section",
             choices=[
-                term.ConsoleChoice("pingo_path", "Configure `pingo` path"),
                 term.ConsoleChoice("exiftool_path", "Configure `exiftool` path"),
                 term.ConsoleChoice("magick_path", "Configure `magick` path"),
                 SAVE_CHOICE,
@@ -280,10 +278,6 @@ def _loop_executables_sections(config: config.Config):  # pragma: no cover
         option = select_option.name
         if option == SAVE_CHOICE.name:
             return config
-        elif option == "pingo_path":
-            result = _loop_executables_check_single("pingo", config.executables.pingo_path, test_or_find_pingo)
-            if result is not None:
-                config.executables.pingo_path = result
         elif option == "exiftool_path":
             result = _loop_executables_check_single("exiftool", config.executables.exiftool_path, test_or_find_exiftool)
             if result is not None:

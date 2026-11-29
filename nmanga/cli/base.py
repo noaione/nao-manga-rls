@@ -53,7 +53,6 @@ __all__ = (
     "is_executeable_global_path",
     "test_or_find_exiftool",
     "test_or_find_magick",
-    "test_or_find_pingo",
 )
 
 
@@ -128,28 +127,6 @@ def test_or_find_exiftool(exiftool_path: str, force_search: bool = True) -> str 
         return exiftool_path or (None if not force_search else _find_exec_path("exiftool", ["-ver"]))
     except OSError:
         return None if not force_search else _find_exec_path("exiftool", ["-ver"])
-
-
-def _is_pingo_validity_check(stdout: str, stderr: str) -> bool:
-    if "bad command. type 'pingo'" in (stdout := stdout.strip().lower()):
-        return True
-    if "bad command. type 'pingo'" in (stderr := stderr.strip().lower()):
-        return True
-    return False
-
-
-def test_or_find_pingo(pingo_path: str, force_search: bool = True) -> str | None:
-    try:
-        success = _test_exec([pingo_path, "-help"], extra_check=_is_pingo_validity_check)
-        if not success:
-            return (
-                None if not force_search else _find_exec_path("pingo", ["-help"], extra_check=_is_pingo_validity_check)
-            )
-        return pingo_path or (
-            None if not force_search else _find_exec_path("pingo", ["-help"], extra_check=_is_pingo_validity_check)
-        )
-    except OSError:
-        return None if not force_search else _find_exec_path("pingo", ["-help"], extra_check=_is_pingo_validity_check)
 
 
 def is_executeable_global_path(path: str, executable: str) -> bool:

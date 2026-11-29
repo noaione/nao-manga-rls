@@ -16,7 +16,6 @@ Every release uses one of these tags:
 - Python 3.13 or 3.14
 - imagemagick (for `spreads join`)
 - exiftool (for `releases` and `tag`, optional)
-- pingo (for `releases` and `optimize`, optional)
 
 ## Scripts
 This repo also has modules you can call directly instead of going through the CLI.
@@ -24,7 +23,7 @@ This repo also has modules you can call directly instead of going through the CL
 Installing needs git, since this is not published to PyPI:
 
 ```sh
-pip install -U git+https://github.com/noaione/nao-manga-rls.git
+pip install -U git+https://github.com/noaione/nao-manga-rls.git --extra-index-url https://pypi.serik.at/simple/
 ```
 
 That puts the `nmanga` command on your PATH.
@@ -87,7 +86,7 @@ uv sync --extra denoiser --extra denoiser-ort --extra denoiser-mlx
 `pip` works the same way, but the CUDA torch wheel has to come from the PyTorch index.
 
 ```sh
-pip install "nmanga[denoiser,denoiser-nvidia]" --extra-index-url https://download.pytorch.org/whl/cu132
+pip install "nmanga[denoiser,denoiser-nvidia]" --extra-index-url https://download.pytorch.org/whl/cu132 --extra-index-url https://pypi.serik.at/simple/
 ```
 
 ## Configuration
@@ -107,13 +106,14 @@ For example, optimizing images in a folder:
 ```py
 from pathlib import Path
 
-from nmanga.common import optimize_images
+from nmanga.optimizer import optimize_files
 
 target_dir = Path("target")
-pingo_path = "pingo"
+images = sorted(target_dir.glob("*"))
 
-optimize_images(pingo_path, target_dir)
-# Or aggresive: optimize_images(pingo_path, target_dir, True)
+summary = optimize_files(images, threads=4)
+# Or aggresive: optimize_files(images, threads=4, aggressive=True)
+print(f"Saved {summary.saved_percent:.2f}%")
 ```
 
 Creating Daiz-like filename formatting for archive/image filename

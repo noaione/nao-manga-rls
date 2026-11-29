@@ -63,13 +63,10 @@ __all__ = (
     "format_volume_text",
     "inject_metadata",
     "inquire_chapter_ranges",
-    "is_pingo_alpha",
     "lowest_or",
     "make_metadata_command",
     "make_strip_metadata_command",
-    "optimize_images",
     "parse_volume_number",
-    "run_pingo_and_verify",
     "safe_int",
     "threaded_worker",
     "validate_volume_number",
@@ -739,107 +736,6 @@ def inject_metadata(exiftool_dir: str, current_directory: Path, image_title: str
         console.info("Injecting metadata into PNG files...")
         proc = sp.Popen(base_cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
         proc.communicate()
-
-
-def run_pingo_and_verify(pingo_cmd: list[str]):  # pragma: no cover
-    proc = sp.Popen(pingo_cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
-    # `communicate()` drains both pipes; calling `wait()` first can deadlock once the
-    # child fills the OS pipe buffer (pingo prints one line per optimized file).
-    stdout_b, stderr_b = proc.communicate()
-    stdout = stdout_b.decode("utf-8")
-    stderr = stderr_b.decode("utf-8")
-    # Merge both stdout and stderr
-    output = stdout + stderr
-
-    # The pingo output is formatted like this:
-    # pingo - (87.76s):
-    # -----------------------------------------------------------------
-    # 188 files => 12.32 MB - (5.39%) saved
-    # -----------------------------------------------------------------
-    # We want to extract the last line, which contains the percentage
-    for line in output.splitlines():
-        line = line.strip()
-        if line.endswith("\n"):
-            line = line[:-1]
-        if line.casefold().endswith("saved"):
-            return line
-    return None  # unknown result
-
-
-def is_pingo_alpha(pingo_path: str) -> bool:  # pragma: no cover
-    console.info("Checking if pingo is alpha version...")
-    proc = sp.Popen([pingo_path, "-help"], stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
-    stdout_b, stderr_b = proc.communicate()
-    stdout = stdout_b.decode("utf-8")
-    stderr = stderr_b.decode("utf-8")
-    # Merge both stdout and stderr
-    output = stdout + stderr
-
-    # The output for help format is like this:
-    # -----------------------------------------------------------------
-    # pingo aXX (v1) - experimental web image optimizer (64-bit)
-    # -----------------------------------------------------------------
-
-    is_alpha_ver = "bad command. type 'pingo' for help" in output.casefold()
-    console.info(f"Using {'alpha' if is_alpha_ver else 'stable'} version of pingo")
-    return is_alpha_ver
-
-
-def optimize_images(pingo_path: str, target_directory: Path, aggresive: bool = False):  # pragma: no cover
-    alpha_ver = is_pingo_alpha(pingo_path)
-    resolve_dir = target_directory.resolve()
-    any_jpg = len(list(resolve_dir.glob("*.jpg"))) > 0
-    any_png = len(list(resolve_dir.glob("*.png"))) > 0
-    any_webp = len(list(resolve_dir.glob("*.webp"))) > 0
-
-    base_cmd = [pingo_path, "-strip"] if alpha_ver else [pingo_path, "-notime", "-lossless", "-s4"]
-    if any_jpg:
-        pingo_cmd = base_cmd[:]
-        if alpha_ver:
-            pingo_cmd.append("-s0")
-        if aggresive:
-            if alpha_ver:
-                pingo_cmd.append("-jpgtype=1")
-            else:
-                pingo_cmd.remove("-lossless")
-                pingo_cmd.append("-q=97")
-        pingo_cmd.append(str(resolve_dir / "*.jpg"))
-        console.status("Optimizing JP(e)G files...")
-        proc = run_pingo_and_verify(pingo_cmd)
-        end_msg = "Optimized JPG files!"
-        if proc is not None:
-            end_msg += f" [{proc}]"
-        console.stop_status(end_msg)
-        console.enter()
-
-    if any_png:
-        pingo_cmd = base_cmd[:]
-        if alpha_ver:
-            pingo_cmd.append("-sb")
-        pingo_cmd.append(str(resolve_dir / "*.png"))
-        console.status("Optimizing PNG files...")
-        proc = run_pingo_and_verify(pingo_cmd)
-        end_msg = "Optimized PNG files!"
-        if proc is not None:
-            end_msg += f" [{proc}]"
-        console.stop_status(end_msg)
-        console.enter()
-
-    if any_webp:
-        pingo_cmd = base_cmd[:]
-        if alpha_ver:
-            pingo_cmd.append("-s9")
-        if aggresive and not alpha_ver:
-            pingo_cmd.remove("-lossless")
-            pingo_cmd.append("-webp")
-        pingo_cmd.append(str(resolve_dir / "*.webp"))
-        console.status("Optimizing WEBP files...")
-        proc = run_pingo_and_verify(pingo_cmd)
-        end_msg = "Optimized WEBP files!"
-        if proc is not None:
-            end_msg += f" [{proc}]"
-        console.stop_status(end_msg)
-        console.enter()
 
 
 def format_archive_filename(

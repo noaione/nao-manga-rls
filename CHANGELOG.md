@@ -11,6 +11,10 @@
 - `nmanga jpegify` and the orchestrator `jpegify`/`color_jpegify` actions - Add `--progressive-search` (`progressive_search`) to search the progressive scan scripts and keep the smallest output
 - `nmanga jpegify`, `nmanga jxlify` and the ML image writers - Resume the next page as soon as any worker finishes instead of waiting for the oldest page, so one slow page no longer idles the rest of the pool
 - `nmanga jxlify` and the orchestrator `jxlify` action - Split the CPU count between the page workers and jixel's own encoder threads, so `-t 4` lets each page use the cores the other workers leave idle and a short folder still fills the machine
+- `nmanga optimize`, the orchestrator `optimize` action and `nmanga releases --optimize` - Rewrite PNG with oxipng and JPEG with jixelli's coefficient transcoder, both from `jixelli` and both off-thread, and report the bytes saved
+  - `optimize` gains `-t`/`--threads` and `-l`/`--level` (oxipng preset 0-6); the action gains `threads` and `level`
+  - `--aggressive`/`aggresive` now means "spend more effort": PNG gets the highest oxipng preset plus every lossless reduction, and a JPEG is re-encoded at quality 97 when that comes out smaller
+- **Breaking:** `--pingo-exec` and the `pingo_path` configuration entry are gone, and `optimize` no longer rewrites WebP files, since pingo is no longer used
 - **Breaking:** `--cjpegli-exec`/`--cjxl-exec` and the `cjpegli_path`/`cjxl_path` configuration entries are gone, since no external JPEG or JPEG XL encoder is needed anymore
 
 ## [0.33.0] (2026-11-28)

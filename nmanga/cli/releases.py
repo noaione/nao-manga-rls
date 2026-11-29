@@ -43,11 +43,11 @@ from ..common import (
     format_volume_text,
     inquire_chapter_ranges,
     lowest_or,
-    optimize_images,
     safe_int,
     threaded_worker,
 )
 from ..constants import MangaPublication
+from ..optimizer import is_optimizable, optimize_files
 from ..renamer import QualityMapping, determine_quality_suffix
 from . import options
 from ._deco import check_config_first, time_program
@@ -56,12 +56,47 @@ from .base import (
     WithDeprecatedOption,
     is_executeable_global_path,
     test_or_find_exiftool,
-    test_or_find_pingo,
 )
 from .image_tagging import _threaded_tagging_star
 
 console = term.get_console()
 conf = config.get_config()
+
+
+def _optimize_release_images(path_or_archive: Path, threads: int) -> None:
+    """
+    Optimize the images in a prepared release in place.
+
+    :param path_or_archive: The folder holding the release pages
+    :param threads: How many files to optimize at once
+    """
+
+    console.info("Optimizing images...")
+    images = [img_path for img_path, _, _, _ in file_handler.collect_image_from_folder(path_or_archive)]
+    targets = [img_path for img_path in images if is_optimizable(img_path)]
+    if not targets:
+        console.warning(f"No PNG or JPEG images found in {path_or_archive}, skipping optimization.")
+        return
+
+    progress = console.make_progress()
+    task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))
+
+    console.info(f"Using {threads} CPU threads for processing.")
+    summary = optimize_files(
+        targets,
+        threads=threads,
+        on_optimized=lambda _: progress.advance(task),
+    )
+
+    message = f"Optimized {summary.optimized} of {summary.optimized + summary.unchanged} images"
+    if summary.before > 0:
+        message += f", saved {summary.saved_percent:.2f}%"
+    if summary.skipped > 0:
+        message += f", skipped {summary.skipped} unsupported"
+    console.stop_progress(progress, message, skip_total=True)
+    for failure in summary.failures:
+        console.warning(f"Could not optimize {failure.path.name}: {failure.error}")
+
 
 __all__ = (
     "prepare_releases",
@@ -123,7 +158,7 @@ class SpecialNaming:
     "do_img_optimize",
     default=False,
     show_default=True,
-    help="Optimize the images using pingo.",
+    help="Optimize the images losslessly with oxipng and jpegtran-style JPEG rewriting.",
 )
 @click.option(
     "--omni",
@@ -136,7 +171,6 @@ class SpecialNaming:
     panel="Release Options",
 )
 @options.exiftool_path
-@options.pingo_path
 @options.use_bracket_type
 @options.threads_alt
 @check_config_first
@@ -158,7 +192,6 @@ def prepare_releases(
     do_img_optimize: bool,
     use_omnibus: bool,
     exiftool_path: str,
-    pingo_path: str,
     bracket_type: Literal["square", "round", "curly"],
     threads: int,
 ):  # pragma: no cover
@@ -179,10 +212,6 @@ def prepare_releases(
     exiftool_exe = test_or_find_exiftool(exiftool_path, force_search_exif)
     if exiftool_exe is None and do_exif_tagging:
         console.warning("Exiftool not found, will skip tagging image with exif metadata!")
-    force_search_pingo = not is_executeable_global_path(pingo_path, "pingo")
-    pingo_exe = test_or_find_pingo(pingo_path, force_search_pingo)
-    if pingo_exe is None and do_img_optimize:
-        console.warning("Pingo not found, will skip optimizing image!")
 
     cmx_re = RegexCollection.cmx_re()
     console.status("Checking folder contents...")
@@ -346,9 +375,8 @@ def prepare_releases(
         else:
             console.warning("--omni was given but fewer than 2 volumes were detected, ignoring!")
 
-    if pingo_exe is not None and do_img_optimize:
-        console.info("Optimizing images...")
-        optimize_images(pingo_exe, path_or_archive)
+    if do_img_optimize:
+        _optimize_release_images(path_or_archive, threads)
     if exiftool_exe is not None and do_exif_tagging:
         console.info("Tagging images with exif metadata...")
         progress = console.make_progress()
@@ -426,10 +454,9 @@ def prepare_releases(
     "do_img_optimize",
     default=False,
     show_default=True,
-    help="Optimize the images using pingo.",
+    help="Optimize the images losslessly with oxipng and jpegtran-style JPEG rewriting.",
 )
 @options.exiftool_path
-@options.pingo_path
 @options.use_bracket_type
 @options.threads_alt
 @check_config_first
@@ -452,7 +479,6 @@ def prepare_releases_chapter(
     do_exif_tagging: bool,
     do_img_optimize: bool,
     exiftool_path: str,
-    pingo_path: str,
     bracket_type: Literal["square", "round", "curly"],
     threads: int,
 ):  # pragma: no cover
@@ -484,10 +510,6 @@ def prepare_releases_chapter(
     exiftool_exe = test_or_find_exiftool(exiftool_path, force_search_exif)
     if exiftool_exe is None and do_exif_tagging:
         console.warning("Exiftool not found, will skip tagging image with exif metadata!")
-    force_search_pingo = not is_executeable_global_path(pingo_path, "pingo")
-    pingo_exe = test_or_find_pingo(pingo_path, force_search_pingo)
-    if pingo_exe is None and do_img_optimize:
-        console.warning("Pingo not found, will skip optimizing image!")
 
     page_re = RegexCollection.page_re()
     console.status("Checking folder contents...")
@@ -563,9 +585,8 @@ def prepare_releases_chapter(
     if image_titling is None:
         raise RuntimeError("No image titling generated, this is unexpected!")
 
-    if pingo_exe is not None and do_img_optimize:
-        console.info("Optimizing images...")
-        optimize_images(pingo_exe, path_or_archive)
+    if do_img_optimize:
+        _optimize_release_images(path_or_archive, threads)
     if exiftool_exe is not None and do_exif_tagging:
         console.info("Tagging images with exif metadata...")
         progress = console.make_progress()

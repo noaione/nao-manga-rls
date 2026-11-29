@@ -29,7 +29,6 @@ class _ConfigDefaultsT(TypedDict, total=False):
 
 class _ConfigExecutableT(TypedDict, total=False):
     magick_path: str
-    pingo_path: str
     exiftool_path: str
 
 

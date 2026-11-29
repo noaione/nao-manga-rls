@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import ConfigDict, Field
 
 from ... import file_handler
-from ...common import is_pingo_alpha, run_pingo_and_verify
+from ...common import default_cpu_threads
+from ...optimizer import OptimizeSummary, is_optimizable, optimize_files
 from ._base import ActionKind, BaseAction, ToolsKind, WorkerContext
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ __all__ = ("ActionOptimize",)
 
 class ActionOptimize(BaseAction):
     """
-    Optimize all images in a volume with pingo
+    Optimize all PNG and JPEG images in a volume without touching their pixels
     """
 
     model_config = ConfigDict(
@@ -53,9 +54,16 @@ class ActionOptimize(BaseAction):
     kind: Literal[ActionKind.OPTIMIZE] = Field(ActionKind.OPTIMIZE, title="Optimize Images Action")
     """The kind of action"""
     aggresive: bool = Field(False, title="Aggressive Mode")
-    """Whether to use the aggressive mode of pingo, which would force grayscale conversion for all images"""
+    """
+    Whether to spend more effort: PNG gets the lossless grayscale/bit-depth reductions at the
+    highest oxipng preset, and a JPEG is re-encoded at quality 97 when that comes out smaller
+    """
     limiter: str | None = Field(None, title="Limiter", examples=[".png", ".jpg"])
     """Limit the optimization to certain image types, e.g. .png"""
+    level: int | None = Field(None, ge=0, le=6, title="oxipng Preset")
+    """oxipng preset for PNG files, `None` picks one from the aggressive mode"""
+    threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
+    """The number of threads to use for processing"""
 
     def run(self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig") -> None:
         """
@@ -69,37 +77,54 @@ class ActionOptimize(BaseAction):
         if context.dry_run:
             context.terminal.info(f"- Aggressive Mode: {'Yes' if self.aggresive else 'No'}")
             context.terminal.info(f"- Limiter: {self.limiter if self.limiter else 'None'}")
+            context.terminal.info(f"- Threads: {self.threads}")
             return
-
-        pingo = context.toolsets.get("pingo")
-        if pingo is None:
-            context.terminal.error("Pingo is required for image optimization, but not found!")
-            raise RuntimeError("Pingo not found in toolsets")
 
         if not context.current_dir.exists():
             context.terminal.warning(f"Current directory {context.current_dir} does not exist, skipping optimize.")
             return
 
         all_images = [img for img, _, _, _ in file_handler.collect_image_from_folder(context.current_dir)]
-        total_images = len(all_images)
-        context.terminal.status(f"Optimizing {total_images} images with pingo...")
-
-        alpha_ver = is_pingo_alpha(pingo)
-        base_cmd = [pingo, "-strip", "-sb"] if alpha_ver else [pingo, "-notime", "-lossless", "-notrans", "-s4"]
-        full_dir = context.current_dir.resolve()
-        folder_text = str(full_dir / "*")
         if self.limiter:
-            folder_text += self.limiter
-        if self.aggresive and not alpha_ver:
-            base_cmd.append("-grayscale")
+            limiter = self.limiter.lower()
+            all_images = [img for img in all_images if img.suffix.lower() == limiter]
+        targets = [img for img in all_images if is_optimizable(img)]
+        if not targets:
+            context.terminal.warning(f"No PNG or JPEG images to optimize in {context.current_dir}, skipping.")
+            return
+        if len(targets) < len(all_images):
+            context.terminal.info(f"Skipping {len(all_images) - len(targets)} images jixelli cannot optimize.")
 
-        cmd = [*base_cmd, folder_text]
-        context.terminal.status(f"Optimizing images in: {folder_text}...")
-        proc = run_pingo_and_verify(cmd)
-        end_msg = f"Optimized images files in {folder_text}!"
-        if proc is not None:
-            end_msg += f" [{proc}]"
-        context.terminal.stop_status(end_msg)
+        progress = context.terminal.make_progress()
+        task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))
+
+        context.terminal.info(f"Using {self.threads} CPU threads for processing.")
+        summary = optimize_files(
+            targets,
+            threads=self.threads,
+            aggressive=self.aggresive,
+            level=self.level,
+            on_optimized=lambda _: progress.advance(task),
+        )
+
+        context.terminal.stop_progress(progress, self._report(summary), skip_total=True)
+        for failure in summary.failures:
+            context.terminal.warning(f"Could not optimize {failure.path.name}: {failure.error}")
+
+    def _report(self, summary: OptimizeSummary) -> str:
+        """
+        Describe what the batch achieved.
+
+        :param summary: The batch totals
+        :return: The message to log
+        """
+
+        message = f"Optimized {summary.optimized} of {summary.optimized + summary.unchanged} images"
+        if summary.before > 0:
+            message += f", saved {summary.saved / 1024:.2f} KB ({summary.saved_percent:.2f}%)"
+        if summary.skipped > 0:
+            message += f", skipped {summary.skipped} unsupported"
+        return message
 
     def get_tools(self, orchestrator: "OrchestratorConfig"):
         """
@@ -110,5 +135,5 @@ class ActionOptimize(BaseAction):
         """
 
         return {
-            "pingo": ToolsKind.BINARY,
+            "jixelli": ToolsKind.PACKAGE,
         }

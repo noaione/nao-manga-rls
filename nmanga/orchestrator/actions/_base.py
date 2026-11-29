@@ -174,7 +174,7 @@ class ActionKind(str, Enum):
     POSTERIZE = "posterize"
     """Posterize all images with imagemagick or Pillow"""
     OPTIMIZE = "optimize"
-    """Optimize all images with pingo"""
+    """Optimize the PNG and JPEG images without touching their pixels"""
     TAGGING = "tagging"
     """Add metadata tags to the images with exiftool"""
     PACK = "pack"
