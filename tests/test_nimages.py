@@ -26,6 +26,8 @@ SOFTWARE.
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1903,34 +1905,40 @@ class TestBoundedWritePool:
         seen: list[int] = []
         with BoundedWritePool(4) as pool:
             for index in range(20):
-                oldest = pool.submit(seen.append, index)
-                if oldest is not None:
-                    oldest.result()
+                for future in pool.submit(seen.append, index):
+                    future.result()
             for future in pool.pending():
                 future.result()
         assert sorted(seen) == list(range(20))
 
-    def test_hands_back_the_oldest_page_once_full(self):
-        from nmanga.common import BoundedWritePool
-
-        with BoundedWritePool(3) as pool:
-            assert pool.submit(lambda: None) is None
-            assert pool.submit(lambda: None) is None
-            # The third page fills the pool, so the first one comes back to be waited on, and
-            # the pool stays at its bound from there on.
-            assert pool.submit(lambda: None) is not None
-            assert pool.submit(lambda: None) is not None
-            assert len(pool.pending()) == 2
-
-    def test_hands_pages_back_in_order(self):
-        """The bound is only a memory bound if the oldest page is the one returned."""
+    def test_only_waits_once_every_worker_is_busy(self):
         from nmanga.common import BoundedWritePool
 
         with BoundedWritePool(2) as pool:
-            assert pool.submit(int, 1) is None
-            second = pool.submit(int, 2)
-            assert second is not None
-            assert second.result() == 1
+            assert pool.submit(lambda: None) == []
+            assert pool.submit(lambda: None) == []
+            # Both workers are busy, so the third page waits for one of them to finish.
+            assert len(pool.submit(lambda: None)) >= 1
+
+    def test_resumes_on_the_first_finished_page_not_the_oldest(self):
+        from nmanga.common import BoundedWritePool
+
+        release = threading.Event()
+        pool = BoundedWritePool(2)
+        try:
+            assert pool.submit(release.wait) == []
+            assert pool.submit(lambda: "fast") == []
+
+            started = time.monotonic()
+            finished = pool.submit(int, 3)
+            elapsed = time.monotonic() - started
+
+            # The blocked first page must not hold up the page behind it.
+            assert [future.result() for future in finished] == ["fast"]
+            assert elapsed < 0.5
+        finally:
+            release.set()
+            pool.__exit__(None, None, None)
 
     def test_a_failing_write_is_raised_on_result(self):
         from nmanga.common import BoundedWritePool
@@ -1939,18 +1947,21 @@ class TestBoundedWritePool:
             raise ValueError("write failed")
 
         with pytest.raises(ValueError, match="write failed"):
-            # One worker, so the first page is already handed back to be waited on.
+            # One worker, so the second page waits on the failing first one.
             with BoundedWritePool(1) as pool:
-                oldest = pool.submit(boom)
-                assert oldest is not None
-                oldest.result()
+                assert pool.submit(boom) == []
+                finished = pool.submit(int, 2)
+                assert len(finished) == 1
+                finished[0].result()
 
     def test_workers_is_at_least_one(self):
         from nmanga.common import BoundedWritePool
 
         # Zero workers would mean no write ever completes, so it is clamped to one.
         with BoundedWritePool(0) as pool:
-            assert pool.submit(int, 7) is not None
+            assert pool.submit(int, 7) == []
+            finished = pool.submit(int, 8)
+            assert [future.result() for future in finished] == [7]
 
 
 def _staging_leftovers(root: Path) -> list[Path]:

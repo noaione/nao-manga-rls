@@ -32,7 +32,7 @@ import signal
 import subprocess as sp
 import threading
 import traceback
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from multiprocessing.pool import Pool as MpPool
 from pathlib import Path
@@ -1152,8 +1152,8 @@ class BoundedWritePool:
     decoder readahead useful and the plugin's per frame log in order.
 
     At most `workers` pages are held, so the pool cannot outrun the loop and pile up decoded
-    images in memory. `submit` returns a future once that limit is passed so the caller can
-    wait on the oldest one instead of blocking inside here.
+    images in memory. `submit` waits as soon as every worker is busy and returns whichever
+    pages finished while it waited, so a slow page never holds back the next one.
     """
 
     def __init__(self, workers: int):
@@ -1161,12 +1161,15 @@ class BoundedWritePool:
         self._pool = ThreadPoolExecutor(max_workers=self._workers, thread_name_prefix="nmanga-write")
         self._pending: list[Future] = []
 
-    def submit(self, fn, *args) -> Future | None:
-        """Queue one page, returning the oldest queued page if the pool is now full."""
+    def submit(self, fn, *args) -> list[Future]:
+        """Queue one page, returning the pages that finished while waiting for a free worker."""
+        finished: list[Future] = []
+        while len(self._pending) >= self._workers:
+            done, not_done = wait(self._pending, return_when=FIRST_COMPLETED)
+            finished.extend(done)
+            self._pending = list(not_done)
         self._pending.append(self._pool.submit(fn, *args))
-        if len(self._pending) >= self._workers:
-            return self._pending.pop(0)
-        return None
+        return finished
 
     def pending(self) -> list[Future]:
         """Take the queued futures, oldest first, leaving the pool empty."""
@@ -1226,14 +1229,14 @@ class AsyncImageWriter:
         self._on_written = on_written
 
     def submit(self, image: Image.Image, destination: Path) -> None:
-        """Queue `image` to be saved at `destination`, draining the oldest write when full."""
+        """Queue `image` to be saved at `destination`, draining finished writes when every worker is busy."""
         try:
-            oldest = self._pool.submit(_save_and_close_image, image, destination, self._image_format, self._encode)
+            finished = self._pool.submit(_save_and_close_image, image, destination, self._image_format, self._encode)
         except Exception:
             image.close()
             raise
-        if oldest is not None:
-            oldest.result()
+        for future in finished:
+            future.result()
             if self._on_written is not None:
                 self._on_written()
 

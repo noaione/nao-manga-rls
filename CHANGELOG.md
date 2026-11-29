@@ -9,6 +9,7 @@
 **Changes**
 - `nmanga jpegify`, `nmanga jxlify` and the orchestrator `jpegify`/`color_jpegify`/`jxlify` actions - Encode in-process with `jixelli` instead of spawning `cjpegli`/`cjxl` for every page; pages still decode one at a time, but the encode and the write now run on a bounded thread pool, and `jxlify --distance 0.0` really is lossless instead of being rejected
 - `nmanga jpegify` and the orchestrator `jpegify`/`color_jpegify` actions - Add `--progressive-search` (`progressive_search`) to search the progressive scan scripts and keep the smallest output
+- `nmanga jpegify`, `nmanga jxlify` and the ML image writers - Resume the next page as soon as any worker finishes instead of waiting for the oldest page, so one slow page no longer idles the rest of the pool
 - **Breaking:** `--cjpegli-exec`/`--cjxl-exec` and the `cjpegli_path`/`cjxl_path` configuration entries are gone, since no external JPEG or JPEG XL encoder is needed anymore
 
 ## [0.33.0] (2026-11-28)
