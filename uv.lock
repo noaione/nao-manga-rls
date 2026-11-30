@@ -620,21 +620,21 @@ wheels = [
 
 [[package]]
 name = "jixelli"
-version = "0.0.3"
+version = "0.0.4"
 source = { registry = "https://pypi.serik.at/simple/" }
 wheels = [
-    { url = "https://pypi.serik.at/files/e492d8874b65586757fd1856e1adb543ca534b0b96a6ca681c319461597273d5/jixelli-0.0.3-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:e492d8874b65586757fd1856e1adb543ca534b0b96a6ca681c319461597273d5", size = 4773506 },
-    { url = "https://pypi.serik.at/files/dbbf4ef94fb57e436ba6e67316a42af1b050d17b39d45810efcff8af663ce532/jixelli-0.0.3-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:dbbf4ef94fb57e436ba6e67316a42af1b050d17b39d45810efcff8af663ce532", size = 18345819 },
-    { url = "https://pypi.serik.at/files/7dc8bfd78911a734f49ba51684cf1929e1ebed7e623a15c48321b4d287a2a302/jixelli-0.0.3-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:7dc8bfd78911a734f49ba51684cf1929e1ebed7e623a15c48321b4d287a2a302", size = 22737097 },
-    { url = "https://pypi.serik.at/files/1fcf0b8bdd27ddb7403eee249255f26f0f9429efe43f57e6c357a25ba98049b6/jixelli-0.0.3-cp312-abi3-win_amd64.whl", hash = "sha256:1fcf0b8bdd27ddb7403eee249255f26f0f9429efe43f57e6c357a25ba98049b6", size = 5616524 },
-    { url = "https://pypi.serik.at/files/33555303c3d31f8489b86c05cc03848472a012d4446787ab0db00d6b35601f75/jixelli-0.0.3-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:33555303c3d31f8489b86c05cc03848472a012d4446787ab0db00d6b35601f75", size = 4772921 },
-    { url = "https://pypi.serik.at/files/cb02f790b58109aff349a7877de2353fc82f0fd5082d585d32abf741952b8d34/jixelli-0.0.3-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:cb02f790b58109aff349a7877de2353fc82f0fd5082d585d32abf741952b8d34", size = 18350079 },
-    { url = "https://pypi.serik.at/files/e46ca81f8eeaf40882b86841f7e8d2389a7dd8993115a8d750a6a3d4fa39d0b5/jixelli-0.0.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:e46ca81f8eeaf40882b86841f7e8d2389a7dd8993115a8d750a6a3d4fa39d0b5", size = 22741582 },
-    { url = "https://pypi.serik.at/files/e0a610d61240e1387d29f8d7a0ad95993890bac95e0219eafd399aa22930ba29/jixelli-0.0.3-cp314-cp314t-win_amd64.whl", hash = "sha256:e0a610d61240e1387d29f8d7a0ad95993890bac95e0219eafd399aa22930ba29", size = 5616142 },
-    { url = "https://pypi.serik.at/files/ad8b98a42578e5178fd1688c452cf2979ed4e46595146a10ff75341cbe6c3a5f/jixelli-0.0.3-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:ad8b98a42578e5178fd1688c452cf2979ed4e46595146a10ff75341cbe6c3a5f", size = 4773813 },
-    { url = "https://pypi.serik.at/files/4f44cb1b4fa81358d69cfbcfba3cec75b52220366f31c5787063f9cf93438237/jixelli-0.0.3-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:4f44cb1b4fa81358d69cfbcfba3cec75b52220366f31c5787063f9cf93438237", size = 18345898 },
-    { url = "https://pypi.serik.at/files/f28291d53be03d408f8d5f560eaf2a923b16b102261f19c57dfb2dd96925294d/jixelli-0.0.3-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:f28291d53be03d408f8d5f560eaf2a923b16b102261f19c57dfb2dd96925294d", size = 22737605 },
-    { url = "https://pypi.serik.at/files/ee93feb38e9b6a4876cd4e6883b8d23b1f52eb2b02ffb588507897d67efd21ee/jixelli-0.0.3-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:ee93feb38e9b6a4876cd4e6883b8d23b1f52eb2b02ffb588507897d67efd21ee", size = 5616283 },
+    { url = "https://pypi.serik.at/files/ec5ac1d7cfd3863ebe4ebf9c5fb21e8cc4f29e961a615dba77afe25433ad2fd1/jixelli-0.0.4-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:ec5ac1d7cfd3863ebe4ebf9c5fb21e8cc4f29e961a615dba77afe25433ad2fd1", size = 9240201 },
+    { url = "https://pypi.serik.at/files/f3ff53287d0d8e4eda07df4038bddd68f6ab1fa86ed926ef2cca256fb30b7bf6/jixelli-0.0.4-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f3ff53287d0d8e4eda07df4038bddd68f6ab1fa86ed926ef2cca256fb30b7bf6", size = 28880181 },
+    { url = "https://pypi.serik.at/files/b5e83ca775afd1674ae18f1b77700cd10feb9164ee7c9292be6e396a668816dd/jixelli-0.0.4-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b5e83ca775afd1674ae18f1b77700cd10feb9164ee7c9292be6e396a668816dd", size = 32487473 },
+    { url = "https://pypi.serik.at/files/c9abe1a96f7647f2f4978376316ae3f741cc07ec9103dbf3c64d48a9e5c74120/jixelli-0.0.4-cp312-abi3-win_amd64.whl", hash = "sha256:c9abe1a96f7647f2f4978376316ae3f741cc07ec9103dbf3c64d48a9e5c74120", size = 12354685 },
+    { url = "https://pypi.serik.at/files/379bb2b296bf2167e51325824f15c2901c5a54224a7cac7648de8adda42c69c9/jixelli-0.0.4-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:379bb2b296bf2167e51325824f15c2901c5a54224a7cac7648de8adda42c69c9", size = 9240718 },
+    { url = "https://pypi.serik.at/files/4fe33a4b4ac8ea5b7314d9c4e7c3401b4276c881c8cec707e1242fc047aa2fce/jixelli-0.0.4-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:4fe33a4b4ac8ea5b7314d9c4e7c3401b4276c881c8cec707e1242fc047aa2fce", size = 28884133 },
+    { url = "https://pypi.serik.at/files/e7327d03290b176a8d67321a50cb94921b44b019b91a6758187669ce63e5bc1b/jixelli-0.0.4-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:e7327d03290b176a8d67321a50cb94921b44b019b91a6758187669ce63e5bc1b", size = 32489195 },
+    { url = "https://pypi.serik.at/files/4597f4db8f1a17121341137ab0b7a5eaffdc2f9691fa6543c97c4933b10eec56/jixelli-0.0.4-cp314-cp314t-win_amd64.whl", hash = "sha256:4597f4db8f1a17121341137ab0b7a5eaffdc2f9691fa6543c97c4933b10eec56", size = 12356320 },
+    { url = "https://pypi.serik.at/files/c5e3e6b24ea1b24b4c4bd98d26e73a74b16b0d68594761a8d13cb3edf44c1c4f/jixelli-0.0.4-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:c5e3e6b24ea1b24b4c4bd98d26e73a74b16b0d68594761a8d13cb3edf44c1c4f", size = 9240407 },
+    { url = "https://pypi.serik.at/files/b4d3aa45a9dacb2ccc2b98d5dcd9a70230ca6107e0046a91d0d5f4a2277c2243/jixelli-0.0.4-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:b4d3aa45a9dacb2ccc2b98d5dcd9a70230ca6107e0046a91d0d5f4a2277c2243", size = 28881117 },
+    { url = "https://pypi.serik.at/files/ccc5bf7bfb4be6ad290585c365d209b1892982b6f3d9b101f3fbb8390f676289/jixelli-0.0.4-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:ccc5bf7bfb4be6ad290585c365d209b1892982b6f3d9b101f3fbb8390f676289", size = 32486616 },
+    { url = "https://pypi.serik.at/files/79726b124ad09ffcfcb0de2315eabd452e5737e84b562e743466fcb5e9c50d19/jixelli-0.0.4-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:79726b124ad09ffcfcb0de2315eabd452e5737e84b562e743466fcb5e9c50d19", size = 12355549 },
 ]
 
 [package.optional-dependencies]
@@ -935,7 +935,7 @@ requires-dist = [
     { name = "defusedxml", specifier = "==0.7.1" },
     { name = "ftfy", specifier = "==6.3.1" },
     { name = "inquirer", specifier = "==3.4.1" },
-    { name = "jixelli", extras = ["pillow"], specifier = "==0.0.3", index = "https://pypi.serik.at/simple/" },
+    { name = "jixelli", extras = ["pillow"], specifier = "==0.0.4", index = "https://pypi.serik.at/simple/" },
     { name = "lxml", specifier = "==6.2.0" },
     { name = "natsort", specifier = "==8.4.0" },
     { name = "numpy", specifier = ">=2.5.5" },
