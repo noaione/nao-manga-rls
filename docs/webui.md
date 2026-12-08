@@ -26,7 +26,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 
 | Panel | Commands | What the WebUI adds |
 | --- | --- | --- |
-| Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Read-only report views (tables/charts); `lookup`'s subcommands are tabs; nothing is mutated. |
+| Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray and broken-page reports for the selected folder; `colorama` needs a model file, so it stays CLI-only for now. |
 | Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The pipeline editor, plus one-card presets for the autolevel/posterize batch runs. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
 | Archive Processing | `epub`, `pdf` | Archive-in/archive-out: EPUB `extract`/`merge-images`/`diff`/`render`, PDF `expand`/`wide`. |
@@ -54,6 +54,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/ops/__init__.py` | Re-exports the registry and runner. |
 | `nmanga/web/ops/registry.py` | The usable action catalog and client action validation. |
 | `nmanga/web/ops/pipeline.py` | Normalises folder fields and runs the action chain over `output/`. |
+| `nmanga/web/ops/analyze.py` | Read-only page sizes, non-gray and broken-page reports. |
 | `nmanga/web/static/` | `index.html`, `app.css`, `app.js`, `pipeline.js` (the drag chain), `preview.js`, `preview-resize.js` (worker). |
 
 The other feature adapters (`split`, `release`, `pack`, `archive`, `ml`, `analyze`) are planned

@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 from starlette.requests import Request
 
+from nmanga.encoder import save_image
 from nmanga.web.auth import client_ip
 from nmanga.web.db import Db
 from nmanga.web.maintenance import cleanup_expired, dir_usage
+from nmanga.web.ops.analyze import broken_pages, non_gray_pages, page_sizes
 from nmanga.web.paths import BadPathError, check_name, resolve_within
 
 
@@ -101,3 +103,29 @@ def test_cleanup_expired_is_disabled_at_zero(tmp_path: Path):
 
     assert cleanup_expired(db, data, ttl_seconds=0) == []
     assert db.get_workspace(ws_id) is not None
+
+
+def _page(path: Path, mode: str = "RGB") -> None:
+    import gambaran
+
+    color = (10, 20, 30) if mode == "RGB" else 128
+    save_image(gambaran.new(mode, (32, 48), color), path, "png")
+
+
+def test_page_sizes_and_non_gray(tmp_path: Path):
+    _page(tmp_path / "gray.png", "L")
+    _page(tmp_path / "color.png", "RGB")
+
+    rows = page_sizes(tmp_path)
+    assert [(row["name"], row["width"], row["height"]) for row in rows] == [
+        ("color.png", 32, 48),
+        ("gray.png", 32, 48),
+    ]
+    assert non_gray_pages(tmp_path) == ["color.png"]
+
+
+def test_broken_pages_flags_undecodable(tmp_path: Path):
+    _page(tmp_path / "good.png")
+    (tmp_path / "bad.png").write_bytes(b"not a png")
+
+    assert broken_pages(tmp_path) == ["bad.png"]

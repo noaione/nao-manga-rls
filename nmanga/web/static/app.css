@@ -514,6 +514,60 @@ pre,
   }
 }
 
+/* Analyze */
+.analyze {
+  grid-column: 1 / -1;
+}
+.analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+
+  & .btn.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
+.analysis {
+  max-height: 20rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+
+  & p {
+    margin: 0.75rem;
+  }
+  & ul {
+    margin: 0;
+    padding: 0.5rem 1.5rem;
+    font-size: 0.8rem;
+  }
+  & table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+  & th,
+  & td {
+    text-align: left;
+    padding: 0.3rem 0.55rem;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  & th {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  & td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 /* Preview */
 .preview {
   position: fixed;

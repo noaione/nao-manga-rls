@@ -27,6 +27,7 @@ const el = {
   runProgress: document.getElementById("run-progress"),
   log: document.getElementById("log"),
   pages: document.getElementById("pages"),
+  analysis: document.getElementById("analysis"),
   toast: document.getElementById("toast"),
 };
 
@@ -200,6 +201,81 @@ function renderPages() {
   el.pages.replaceChildren(...cards);
 }
 
+function analysisNote(text) {
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = text;
+  return note;
+}
+
+function resetAnalysis() {
+  for (const button of document.querySelectorAll("[data-analysis]")) button.classList.remove("on");
+  el.analysis.replaceChildren(analysisNote("Pick a report for the current folder."));
+}
+
+function renderAnalysis(kind, rows) {
+  if (!rows.length) {
+    el.analysis.replaceChildren(
+      analysisNote(kind === "nongray" ? "Every page is grayscale." : kind === "broken" ? "No broken pages." : "No pages."),
+    );
+    return;
+  }
+  if (kind !== "sizes") {
+    const list = document.createElement("ul");
+    for (const name of rows) {
+      const item = document.createElement("li");
+      item.textContent = name;
+      list.append(item);
+    }
+    el.analysis.replaceChildren(list);
+    return;
+  }
+  const table = document.createElement("table");
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const label of ["Page", "Size", "Mode", "Bits", "Bytes"]) {
+    const cell = document.createElement("th");
+    cell.textContent = label;
+    headRow.append(cell);
+  }
+  head.append(headRow);
+  const body = document.createElement("tbody");
+  for (const row of rows) {
+    const line = document.createElement("tr");
+    const name = document.createElement("td");
+    name.textContent = row.name;
+    const size = document.createElement("td");
+    size.className = "num";
+    size.textContent = row.error ? "—" : `${row.width}×${row.height}`;
+    const mode = document.createElement("td");
+    mode.textContent = row.error || row.mode;
+    const bits = document.createElement("td");
+    bits.className = "num";
+    bits.textContent = row.bits ?? "—";
+    const bytes = document.createElement("td");
+    bytes.className = "num";
+    bytes.textContent = row.bytes == null ? "—" : row.bytes.toLocaleString();
+    line.append(name, size, mode, bits, bytes);
+    body.append(line);
+  }
+  table.append(head, body);
+  el.analysis.replaceChildren(table);
+}
+
+async function runAnalysis(kind) {
+  if (!state.current) return;
+  for (const button of document.querySelectorAll("[data-analysis]")) {
+    button.classList.toggle("on", button.dataset.analysis === kind);
+  }
+  el.analysis.replaceChildren(analysisNote("Running…"));
+  try {
+    const data = await api(`/api/ws/${state.current.id}/analyze?kind=${kind}&folder=${state.kind}`);
+    renderAnalysis(kind, data.rows);
+  } catch (error) {
+    el.analysis.replaceChildren(analysisNote(error.message));
+  }
+}
+
 function appendLine(message, level) {
   const line = document.createElement("span");
   if (level === "error") line.className = "err";
@@ -321,6 +397,7 @@ async function selectWorkspace(id) {
   renderWorkspaces();
   renderPages();
   renderRuns();
+  resetAnalysis();
 }
 
 async function reloadWorkspaces() {
@@ -482,7 +559,12 @@ for (const button of document.querySelectorAll(".seg button")) {
     state.kind = button.dataset.kind;
     for (const peer of document.querySelectorAll(".seg button")) peer.classList.toggle("on", peer === button);
     renderPages();
+    resetAnalysis();
   });
+}
+
+for (const button of document.querySelectorAll("[data-analysis]")) {
+  button.addEventListener("click", () => runAnalysis(button.dataset.analysis));
 }
 
 async function boot() {

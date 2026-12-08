@@ -49,6 +49,7 @@ from .auth import COOKIE, CSRF_HEADER, LoginLimiter, User, client_ip
 from .db import Db
 from .maintenance import cleanup_expired, dir_usage
 from .ops import action_catalog, parse_actions
+from .ops.analyze import broken_pages, non_gray_pages, page_sizes
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .runs import RunManager
 from .settings import WebSettings
@@ -441,6 +442,24 @@ def create_app(
     ) -> dict[str, Any]:
         workspace = _workspace(request, user, ws_id)
         return {"files": _list_pages(_folder(_ws_dir(request, workspace), kind))}
+
+    @app.get("/api/ws/{ws_id}/analyze")
+    async def analyze(
+        ws_id: str,
+        request: Request,
+        user: User,
+        kind: Annotated[str, Query()],
+        folder: Annotated[str, Query()] = "upload",
+    ) -> dict[str, Any]:
+        workspace = _workspace(request, user, ws_id)
+        target = _folder(_ws_dir(request, workspace), folder)
+        if kind == "sizes":
+            return {"kind": kind, "rows": await asyncio.to_thread(page_sizes, target)}
+        if kind == "nongray":
+            return {"kind": kind, "rows": await asyncio.to_thread(non_gray_pages, target)}
+        if kind == "broken":
+            return {"kind": kind, "rows": await asyncio.to_thread(broken_pages, target)}
+        raise HTTPException(400, "unknown analysis")
 
     @app.get("/api/ws/{ws_id}/thumb")
     def thumb(
