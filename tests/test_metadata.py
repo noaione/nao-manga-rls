@@ -7,6 +7,7 @@ from pathlib import Path
 import gambaran
 import numpy as np
 import prasasti_gambar as pg
+import pytest
 
 from nmanga.encoder import save_image
 from nmanga.metadata import COLOR_SPACE_TAGS, strip_image_metadata, tag_image
@@ -25,6 +26,29 @@ def test_tag_image_writes_the_title_and_address(tmp_path: Path):
     metadata = pg.read_path(page)
     assert metadata.get("XMP:Title").display_value == "Series v01"  # type: ignore[union-attr]
     assert metadata.get("IFD0:Artist").display_value == "me@example.com"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("suffix", [".jpg", ".png", ".webp"])
+def test_tag_image_writes_the_windows_explorer_tags(tmp_path: Path, suffix: str):
+    page = tmp_path / f"page{suffix}"
+    _write_page(page)
+
+    assert tag_image(page, title="Series v01", email="me@example.com") is True
+
+    metadata = pg.read_path(page)
+    assert metadata.get("IFD0:XPTitle").display_value == "Series v01"  # type: ignore[union-attr]
+    assert metadata.get("IFD0:XPAuthor").display_value == "me@example.com"  # type: ignore[union-attr]
+    assert metadata.get("IFD0:XPComment").display_value == "me@example.com"  # type: ignore[union-attr]
+
+
+def test_tag_image_round_trips_unicode_through_the_xp_tags(tmp_path: Path):
+    page = tmp_path / "page.jpg"
+    _write_page(page)
+
+    tag_image(page, title="漫画 v01 — Café", email="me@example.com")
+
+    # The XP tags are UCS-2, which used to be where non-ASCII text got mangled.
+    assert pg.read_path(page).get("IFD0:XPTitle").display_value == "漫画 v01 — Café"  # type: ignore[union-attr]
 
 
 def test_strip_image_metadata_removes_the_tags(tmp_path: Path):

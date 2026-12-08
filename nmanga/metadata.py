@@ -42,11 +42,20 @@ __all__ = (
 ALLOWED_TAG_EXTENSIONS = frozenset({"jpg", "jpeg", "png", "webp", "tiff", "avif", "jxl"})
 """The formats prasasti-gambar can rewrite metadata in."""
 
-TAG_EDITS = ("IFD0:Artist", "XMP:Creator", "XMP:Title", "XMP:Description", "IFD0:ImageDescription")
+TAG_EDITS = (
+    "IFD0:Artist",
+    "IFD0:ImageDescription",
+    "IFD0:XPTitle",
+    "IFD0:XPAuthor",
+    "IFD0:XPComment",
+    "XMP:Creator",
+    "XMP:Title",
+    "XMP:Description",
+)
 """The tags a tagged page carries.
 
-exiftool also wrote the Windows Explorer ``XP*`` tags; prasasti-gambar can write them, but the
-released build cannot yet, so they are left out for now.
+The ``XP*`` trio is what Windows Explorer shows as title/author/comment, and it is what exiftool
+wrote before; the XMP and IFD0 tags are the ones non-Windows readers look at.
 """
 
 COLOR_SPACE_TAGS = ("ExifIFD:ColorSpace", "ExifIFD:Gamma", "InteropIFD:InteropIndex")
@@ -63,10 +72,13 @@ _WRAP_JXL = {"wrap_jxl_codestream": True}
 def _edits(title: str, email: str) -> dict[pg.TagSelector | str, Any]:
     return {
         "IFD0:Artist": email,
+        "IFD0:XPAuthor": email,
+        "IFD0:XPComment": email,
         "XMP:Creator": email,
+        "IFD0:ImageDescription": title,
+        "IFD0:XPTitle": title,
         "XMP:Title": title,
         "XMP:Description": title,
-        "IFD0:ImageDescription": title,
     }
 
 

@@ -33,7 +33,7 @@ dependencies = [
     "gambaran==0.0.2",
     "lukisan==0.0.6",
     "goresan==0.0.2",
-    "prasasti-gambar==0.0.1",
+    "prasasti-gambar==0.0.2",
     # Archive and files
     "ftfy==6.3.1",
     "natsort==8.4.0",

@@ -965,7 +965,7 @@ requires-dist = [
     { name = "onnxscript", marker = "extra == 'denoiser'", specifier = ">=0.7.2" },
     { name = "pikepdf", specifier = "==10.18.4" },
     { name = "playwright", marker = "extra == 'epub-render'", specifier = "~=1.65.2" },
-    { name = "prasasti-gambar", specifier = "==0.0.1", index = "https://pypi.serik.at/simple/" },
+    { name = "prasasti-gambar", specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
     { name = "py7zr", specifier = "==1.1.4" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pyrefly", marker = "extra == 'dev'", specifier = "==1.5.2" },
@@ -1471,21 +1471,21 @@ wheels = [
 
 [[package]]
 name = "prasasti-gambar"
-version = "0.0.1"
+version = "0.0.2"
 source = { registry = "https://pypi.serik.at/simple/" }
 wheels = [
-    { url = "https://pypi.serik.at/files/00335cfbbd522dfca71b21405f8884c52a879cbc8fc1e0bf189dfcce5a241e26/prasasti_gambar-0.0.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:00335cfbbd522dfca71b21405f8884c52a879cbc8fc1e0bf189dfcce5a241e26", size = 5688289 },
-    { url = "https://pypi.serik.at/files/4ca114b74b5c9bdd09c309cffb1ebf626fd70e757b63069414822476d0d6d6ef/prasasti_gambar-0.0.1-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:4ca114b74b5c9bdd09c309cffb1ebf626fd70e757b63069414822476d0d6d6ef", size = 19797335 },
-    { url = "https://pypi.serik.at/files/44e130984dd0ca3ae52c7f3b4b44c4ba314508dd5405c09ef1f208ca82d88343/prasasti_gambar-0.0.1-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:44e130984dd0ca3ae52c7f3b4b44c4ba314508dd5405c09ef1f208ca82d88343", size = 18432059 },
-    { url = "https://pypi.serik.at/files/d9b1037cee420cdef196212d02db1186e54b189256cb6a5b3ba11745e8d539db/prasasti_gambar-0.0.1-cp312-abi3-win_amd64.whl", hash = "sha256:d9b1037cee420cdef196212d02db1186e54b189256cb6a5b3ba11745e8d539db", size = 6596713 },
-    { url = "https://pypi.serik.at/files/34e6791357ba2e6317c25d7c84c319087da4df0ac165c0b48a6ad23aecbd4917/prasasti_gambar-0.0.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:34e6791357ba2e6317c25d7c84c319087da4df0ac165c0b48a6ad23aecbd4917", size = 5689231 },
-    { url = "https://pypi.serik.at/files/6cb385d819341b7aadace11bcaa55e7770a0722d8b9eed641e1591a3d8460c39/prasasti_gambar-0.0.1-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:6cb385d819341b7aadace11bcaa55e7770a0722d8b9eed641e1591a3d8460c39", size = 19805607 },
-    { url = "https://pypi.serik.at/files/f5f414bfb4171562e2d0b32c4f14c44b0fb4751aea82dfa91783b4ef7dbe00bd/prasasti_gambar-0.0.1-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:f5f414bfb4171562e2d0b32c4f14c44b0fb4751aea82dfa91783b4ef7dbe00bd", size = 18439116 },
-    { url = "https://pypi.serik.at/files/3418b4c4dcf1d7d79473b53508a09a8be2bee3b84bdb8fe18f76b6ec55c4307f/prasasti_gambar-0.0.1-cp314-cp314t-win_amd64.whl", hash = "sha256:3418b4c4dcf1d7d79473b53508a09a8be2bee3b84bdb8fe18f76b6ec55c4307f", size = 6595966 },
-    { url = "https://pypi.serik.at/files/4d87f35591a21b3cf439b561083da949dc41642ff72f6ec1a349f88d1b3ccdf5/prasasti_gambar-0.0.1-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:4d87f35591a21b3cf439b561083da949dc41642ff72f6ec1a349f88d1b3ccdf5", size = 5702876 },
-    { url = "https://pypi.serik.at/files/953c1280232777edd6d02532d6f2c9a9884525942ee051bfda84e49f27e1171a/prasasti_gambar-0.0.1-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:953c1280232777edd6d02532d6f2c9a9884525942ee051bfda84e49f27e1171a", size = 19899403 },
-    { url = "https://pypi.serik.at/files/8e3ae1e97b36e2631258a6775c5e2fed6770341e99b1c3bcff513ee92ac61cc4/prasasti_gambar-0.0.1-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:8e3ae1e97b36e2631258a6775c5e2fed6770341e99b1c3bcff513ee92ac61cc4", size = 18518765 },
-    { url = "https://pypi.serik.at/files/a9a970bd96c40f7d19466f9d2515730e4a9b20b315d12f94ca8febe50306d691/prasasti_gambar-0.0.1-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:a9a970bd96c40f7d19466f9d2515730e4a9b20b315d12f94ca8febe50306d691", size = 6621938 },
+    { url = "https://pypi.serik.at/files/ac280156ab2928ae651e753e36693277661ab35e8969d1e24f2dce15aaa471cf/prasasti_gambar-0.0.2-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:ac280156ab2928ae651e753e36693277661ab35e8969d1e24f2dce15aaa471cf", size = 5701875 },
+    { url = "https://pypi.serik.at/files/bfc2878b578ffd48b825497f991fa9e510e528544e5c8e87527db1a390a484f8/prasasti_gambar-0.0.2-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:bfc2878b578ffd48b825497f991fa9e510e528544e5c8e87527db1a390a484f8", size = 19833836 },
+    { url = "https://pypi.serik.at/files/aa98813fd53f7c1d8653ecfc519b63ada023a5ae77d4528e0ef80696a4f52e5b/prasasti_gambar-0.0.2-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:aa98813fd53f7c1d8653ecfc519b63ada023a5ae77d4528e0ef80696a4f52e5b", size = 18486879 },
+    { url = "https://pypi.serik.at/files/5bde3145b94e23a15a5528d9c7a8af86f53e6b5abcd5806a8e740bd75f498592/prasasti_gambar-0.0.2-cp312-abi3-win_amd64.whl", hash = "sha256:5bde3145b94e23a15a5528d9c7a8af86f53e6b5abcd5806a8e740bd75f498592", size = 6615026 },
+    { url = "https://pypi.serik.at/files/9040ea2ad1dae347e7c05c2e53b300725bc443ea9d73aa313cdca334db3c50e4/prasasti_gambar-0.0.2-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:9040ea2ad1dae347e7c05c2e53b300725bc443ea9d73aa313cdca334db3c50e4", size = 5702394 },
+    { url = "https://pypi.serik.at/files/440db289a8d12ce9473a6c47d3597b6abafdff9541bf74f181d5b29789dbee06/prasasti_gambar-0.0.2-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:440db289a8d12ce9473a6c47d3597b6abafdff9541bf74f181d5b29789dbee06", size = 19845389 },
+    { url = "https://pypi.serik.at/files/85f00bb592662bb1238b340ee023c4e6395306156ee350042665bfeabfde12a9/prasasti_gambar-0.0.2-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:85f00bb592662bb1238b340ee023c4e6395306156ee350042665bfeabfde12a9", size = 18493509 },
+    { url = "https://pypi.serik.at/files/2946b76fca8aebee62a70efe841cf6b55b1e306620f1da3d7ca1e740dfa5faad/prasasti_gambar-0.0.2-cp314-cp314t-win_amd64.whl", hash = "sha256:2946b76fca8aebee62a70efe841cf6b55b1e306620f1da3d7ca1e740dfa5faad", size = 6615639 },
+    { url = "https://pypi.serik.at/files/58982a6f6be75979a62af20146e53a71870857b55d09c9a2fde1e8dbb17befda/prasasti_gambar-0.0.2-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:58982a6f6be75979a62af20146e53a71870857b55d09c9a2fde1e8dbb17befda", size = 5723026 },
+    { url = "https://pypi.serik.at/files/2cb93cb74d1e35620050c3f1b499ca34f5d0bc4c24746f8697959c715ca6ab67/prasasti_gambar-0.0.2-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:2cb93cb74d1e35620050c3f1b499ca34f5d0bc4c24746f8697959c715ca6ab67", size = 19937062 },
+    { url = "https://pypi.serik.at/files/f2ba93e32c72be784c80565eb6b330ca1a2941d9b623a7643d4a962386540d6e/prasasti_gambar-0.0.2-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:f2ba93e32c72be784c80565eb6b330ca1a2941d9b623a7643d4a962386540d6e", size = 18570092 },
+    { url = "https://pypi.serik.at/files/e8459e8ab381263fec32d338d4000a99b3edd92a75fde32faf24bd65a9ba06c6/prasasti_gambar-0.0.2-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:e8459e8ab381263fec32d338d4000a99b3edd92a75fde32faf24bd65a9ba06c6", size = 6638517 },
 ]
 
 [[package]]
