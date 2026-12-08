@@ -24,8 +24,7 @@ SOFTWARE.
 
 from __future__ import annotations
 
-import functools
-from typing import Callable, Literal, cast
+from typing import Literal, cast
 
 import rich_click as click
 
@@ -33,8 +32,6 @@ from .. import config, term
 from ..constants import MANGA_PUBLICATION_TYPES
 from .base import (
     NMangaCommandHandler,
-    test_or_find_exiftool,
-    test_or_find_magick,
 )
 
 __all__ = ("cli_config",)
@@ -227,71 +224,6 @@ def _loop_defaults_sections(config: config.Config) -> config.Config:  # pragma: 
         console.enter()
 
 
-# MARK: Executables
-
-
-def _check_executables_inquire_validation(
-    text: str, validator_func: Callable[[str, bool], str | None]
-):  # pragma: no cover
-    if not _check_defaults_inquire_validator(text):
-        return False
-
-    if text.lower() == "skip this":
-        return True
-
-    validate_res = validator_func(text, False)
-
-    return validate_res is not None
-
-
-def _loop_executables_check_single(
-    executable: str,
-    default: str,
-    validator_func: Callable[[str, bool], str | None],
-) -> str | None:  # pragma: no cover
-    console.info(f"Configuring executable `{executable}`")
-    console.info("You can skip or cancel this by typing `skip this` (without the backticks)")
-    console.info("This section will check if the executable is valid or not")
-
-    validation_wrap = functools.partial(_check_executables_inquire_validation, validator_func=validator_func)
-
-    executable_path = console.inquire(
-        f"Executable path for `{executable}`",
-        validation=validation_wrap,
-        default=default,
-    )
-
-    return executable_path if executable_path.lower() != "skip this" else None
-
-
-def _loop_executables_sections(config: config.Config):  # pragma: no cover
-    while True:
-        select_option = console.choice(
-            "Select what you want to do for executables section",
-            choices=[
-                term.ConsoleChoice("exiftool_path", "Configure `exiftool` path"),
-                term.ConsoleChoice("magick_path", "Configure `magick` path"),
-                SAVE_CHOICE,
-            ],
-        )
-
-        option = select_option.name
-        if option == SAVE_CHOICE.name:
-            return config
-        elif option == "exiftool_path":
-            result = _loop_executables_check_single("exiftool", config.executables.exiftool_path, test_or_find_exiftool)
-            if result is not None:
-                config.executables.exiftool_path = result
-        elif option == "magick_path":
-            result = _loop_executables_check_single("magick", config.executables.magick_path, test_or_find_magick)
-            if result is not None:
-                config.executables.magick_path = result
-        else:
-            console.warning("Invalid option selected")
-            console.sleep(2)
-        console.enter()
-
-
 # MARK: Experimentals
 
 
@@ -344,7 +276,6 @@ def _loop_main_sections(config: config.Config) -> tuple[bool, config.Config]:  #
             "Select what you want to configure",
             choices=[
                 term.ConsoleChoice("defaults", "Configure defaults"),
-                term.ConsoleChoice("executables", "Configure executables"),
                 term.ConsoleChoice("experimentals", "Configure experimentals"),
                 SAVE_CHOICE,
                 CANCEL_CHOICE,
@@ -359,9 +290,6 @@ def _loop_main_sections(config: config.Config) -> tuple[bool, config.Config]:  #
         elif option == "defaults":
             console.enter()
             config = _loop_defaults_sections(config)
-        elif option == "executables":
-            console.enter()
-            config = _loop_executables_sections(config)
         elif option == "experimentals":
             console.enter()
             config = _loop_experimental_sections(config)

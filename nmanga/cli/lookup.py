@@ -27,15 +27,14 @@ SOFTWARE.
 from __future__ import annotations
 
 import shutil
-from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 import rich_click as click
-from PIL import Image
 
 from .. import file_handler, term
 from ..common import lowest_or, threaded_worker
+from ..encoder import load_image, open_image, save_image
 from ..lazy import get_vapoursynth
 from ..ogsov import detect_image_color_ml_bulk, register_ogsov_instance, register_ogsox_instance
 from ..vapour import (
@@ -49,8 +48,6 @@ from . import options
 from ._deco import time_program
 from .base import NMangaCommandHandler
 
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 console = term.get_console()
 
 
@@ -101,11 +98,11 @@ def lookup_imagesize(path_or_archive: Path, recursive: bool):
         with file_handler.MangaArchive(candidate) as archive:
             for image, _ in archive:
                 img_read = archive.read(image)
-                with Image.open(BytesIO(img_read)) as img:
-                    img_size = f"{img.width}x{img.height}"
-                    if img_size not in grouped_size:
-                        grouped_size[img_size] = []
-                    grouped_size[img_size].append(image.filename)
+                img = open_image(img_read)
+                img_size = f"{img.width}x{img.height}"
+                if img_size not in grouped_size:
+                    grouped_size[img_size] = []
+                grouped_size[img_size].append(image.filename)
 
         console.info("Found the following image sizes:")
         for img_size, image_list in grouped_size.items():
@@ -116,9 +113,8 @@ def lookup_imagesize(path_or_archive: Path, recursive: bool):
 
 
 def _batch_lookup_nongray(img_path: Path) -> tuple[bool, Path]:
-    with Image.open(img_path) as img:
-        if img.mode not in ("L", "LA"):
-            return True, img_path
+    if open_image(img_path).mode not in ("L", "LA"):
+        return True, img_path
     return False, img_path
 
 
@@ -388,9 +384,7 @@ def lookup_color_images(
                     # Check if this lossless image
                     if img_path.suffix.lower() in (".png", ".bmp", ".tiff", ".tif"):
                         # Convert to grayscale and save back to the same path
-                        with Image.open(img_path) as img:
-                            gray_img = img.convert("L")
-                            gray_img.save(img_path)
+                        save_image(open_image(img_path).load().convert("L"), img_path, "png")
                         grayscaled_img += 1
                 progress.update(task_moving, advance=1)
             del clip
@@ -417,9 +411,7 @@ def lookup_color_images(
                     # Check if this lossless image
                     if img_path.suffix.lower() in (".png", ".bmp", ".tiff", ".tif"):
                         # Convert to grayscale and save back to the same path
-                        with Image.open(img_path) as img:
-                            gray_img = img.convert("L")
-                            gray_img.save(img_path)
+                        save_image(open_image(img_path).load().convert("L"), img_path, "png")
                         grayscaled_img += 1
                 progress.update(task_moving, advance=1)
 
@@ -438,8 +430,7 @@ def lookup_color_images(
 def _batch_lookup_broken(img_path: Path, interface: term.MessageQueue) -> tuple[bool, Path]:
     cnsl = term.with_thread_queue(interface)
     try:
-        with Image.open(img_path) as img:
-            img.load()
+        load_image(img_path)
         return False, img_path
     except Exception as exc:
         cnsl.log(f"Image {img_path} is broken: {exc}")

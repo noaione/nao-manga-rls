@@ -30,7 +30,7 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING, Any, Literal
 
-from PIL import Image
+import gambaran
 
 from ..lazy import get_numpy
 from .onnx_session import resolve_model_input_sizes
@@ -99,22 +99,12 @@ def _quantize_tile_to_uint8(tile_chw: "np.ndarray") -> "np.ndarray":
     return scaled.astype(np.uint8)
 
 
-def _chw_uint8_to_image(chw: "np.ndarray") -> Image.Image:
-    """Build a PIL Image from a contiguous ``(C, H, W)`` uint8 array without a NumPy transpose."""
+def _chw_uint8_to_image(chw: "np.ndarray") -> gambaran.Image:
+    """Build an image from a contiguous ``(C, H, W)`` uint8 array."""
     np = get_numpy()
-    channels = chw.shape[0]
-    if channels == 1:
-        return Image.fromarray(chw[0], mode="L")
-    if channels == 3:
-        return Image.merge(
-            "RGB",
-            (
-                Image.fromarray(chw[0], mode="L"),
-                Image.fromarray(chw[1], mode="L"),
-                Image.fromarray(chw[2], mode="L"),
-            ),
-        )
-    return Image.fromarray(np.ascontiguousarray(chw.transpose(1, 2, 0)))
+    if chw.shape[0] == 1:
+        return gambaran.from_array(np.ascontiguousarray(chw[0]))
+    return gambaran.from_array(np.ascontiguousarray(chw.transpose(1, 2, 0)))
 
 
 def _build_tile_batch(
@@ -148,7 +138,7 @@ def _build_tile_batch(
 
 
 def _denoise_image(
-    input_image: Image.Image,
+    input_image: gambaran.Image,
     model: "InferenceSessionWithScale",
     *,
     batch_size: int,
@@ -161,7 +151,7 @@ def _denoise_image(
     tta: bool,
     pad_final_batch: bool,
     tiling_policy: TilingPolicy | None = None,
-) -> Image.Image:
+) -> gambaran.Image:
     np = get_numpy()
 
     if context is None:
@@ -199,16 +189,7 @@ def _denoise_image(
     model_dtype = _resolve_model_dtype(model, use_fp32=use_fp32)
 
     orig_img_mode = input_image.mode
-    has_alpha = "A" in input_image.getbands() or (
-        input_image.mode == "P" and input_image.info.get("transparency") is not None
-    )
-    alpha = None
-    if has_alpha:
-        if "A" in input_image.getbands():
-            alpha = input_image.getchannel("A")
-        else:
-            with input_image.convert("RGBA") as rgba:
-                alpha = rgba.getchannel("A")
+    alpha = input_image.channel("A") if input_image.hasalpha() else None
 
     img = input_image.convert("L" if is_grayscale else "RGB")
     image_width, image_height = img.size
@@ -390,17 +371,18 @@ def _denoise_image(
     output_image = _chw_uint8_to_image(postprocessed_array)
     if alpha is not None:
         alpha_mode = "LA" if is_grayscale or orig_img_mode == "LA" else "RGBA"
-        output_image = output_image.convert(mode="L" if alpha_mode == "LA" else "RGB")
-        output_image = output_image.convert(mode=alpha_mode)
-        resized_alpha = alpha.resize(output_image.size, Image.Resampling.BICUBIC)
-        output_image.putalpha(resized_alpha)
-        resized_alpha.close()
-        alpha.close()
+        resized_alpha = alpha.resize(output_image.size, kernel="bicubic")
+        if alpha_mode == "LA":
+            output_image = gambaran.from_array(
+                np.dstack([np.asarray(output_image.convert("L")), np.asarray(resized_alpha)]), "LA"
+            )
+        else:
+            output_image = gambaran.from_array(
+                np.dstack([np.asarray(output_image.convert("RGB")), np.asarray(resized_alpha)]), "RGBA"
+            )
     elif not is_grayscale:
-        if input_image.palette:
-            palette_image = Image.new("P", (1, 1))
-            palette_image.putpalette(input_image.palette)
-            output_image = output_image.convert(mode="RGB").quantize(palette=palette_image, dither=Image.Dither.NONE)
+        if input_image.mode == "P":
+            output_image = output_image.convert(mode="RGB").quantize(palette=input_image, dither=None)
         else:
             output_image = output_image.convert(mode=orig_img_mode)
     else:
@@ -410,7 +392,7 @@ def _denoise_image(
 
 
 def denoise_single_image(
-    input_image: Image.Image,
+    input_image: gambaran.Image,
     model: "InferenceSessionWithScale",
     *,
     batch_size: int = 64,
@@ -422,7 +404,7 @@ def denoise_single_image(
     tta: bool = False,
     pad_final_batch: bool = False,
     tiling_policy: TilingPolicy | None = None,
-) -> Image.Image:
+) -> gambaran.Image:
     """Process an image tile by tile, without blending neighbouring tiles.
 
     A x1 model removes noise; anything bigger enlarges the page.
@@ -458,7 +440,7 @@ def denoise_single_image(
 
 
 def denoise_single_image_with_overlap(
-    input_image: Image.Image,
+    input_image: gambaran.Image,
     model: "InferenceSessionWithScale",
     *,
     batch_size: int = 64,
@@ -471,7 +453,7 @@ def denoise_single_image_with_overlap(
     tta: bool = False,
     pad_final_batch: bool = False,
     tiling_policy: TilingPolicy | None = None,
-) -> Image.Image:
+) -> gambaran.Image:
     """Process an image with overlapping tiles and feathered seams.
 
     Neighbouring tiles share `tile_overlap` output pixels, blended with complementary linear ramps

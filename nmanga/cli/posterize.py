@@ -34,18 +34,19 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 import rich_click as click
-from PIL import Image
 
 from .. import file_handler, term
 from ..autolevel import (
     PosterizePointMethod,
     analyze_gray_shades,
+    analyze_gray_shades_raw,
     detect_nearest_bpc,
-    pad_shades_to_bpc,
+    npow2,
     posterize_image_by_bits,
     posterize_image_by_shades,
 )
 from ..common import lowest_or, threaded_worker
+from ..encoder import open_image, save_image
 from ..lazy import get_vapoursynth
 from ..vapour import (
     METRIC_DEFAULT_MINIMUM,
@@ -236,23 +237,19 @@ def _posterize_simple_wrapper(
     method: PosterizePointMethod,
     ssim: SsimOption,
 ) -> PosterizedResult:
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
 
     posterized = posterize_image_by_bits(img, num_bits, method=method)
 
     dest_path = dest_output / img_path.with_suffix(".png").name
     if ssim.enabled:
         cnsl = term.with_thread_queue(log_q)
-        is_diff = False
         if img.mode != posterized.mode:
-            is_diff = True
             distorted_test = posterized.convert(img.mode)  # convert to same mode
         else:
             distorted_test = posterized
         img_reference = vs_prepare_image(img)
         img_distorted = vs_prepare_image(distorted_test)
-        if is_diff:
-            distorted_test.close()
         cnsl.log(f"Reference ({img.mode}): {img_reference!r}")
         cnsl.log(f"Distorted ({posterized.mode}): {img_distorted!r}")
         score = vs_ssimulacra2(img_reference, img_distorted)
@@ -260,16 +257,13 @@ def _posterize_simple_wrapper(
         del img_reference, img_distorted
         # if score is lower than minimum, copy file
         if score < ssim.minimum:
-            img.close()
             if dest_path.exists():
                 cnsl.warning(f"Skipping existing file: {dest_path}")
                 return PosterizedResult.COPIED
             shutil.copy2(img_path, dest_path)
             return PosterizedResult.COPIED
 
-    posterized.save(dest_path, format="PNG")
-    posterized.close()
-    img.close()
+    save_image(posterized, dest_path, "png")
     return PosterizedResult.PROCESSED
 
 
@@ -279,7 +273,7 @@ def _posterize_simple_wrapper_star(args: tuple[term.MessageQueue, Path, Path, in
 
 @click.command(
     name="posterize",
-    help="Force posterize images to a specific bit depth using Pillow",
+    help="Force posterize images to a specific bit depth",
     cls=NMangaCommandHandler,
 )
 @options.path_or_archive(disable_archive=True)
@@ -841,7 +835,7 @@ def posterize2(
                 metric_names=metric_names,
                 minimums=minimums,
                 order=order,
-                method=post_method.to_nimages(),
+                method=post_method.to_int(),
                 chunk=chunk,
                 prefetch=prefetch,
                 cache_mb=cache_mb,
@@ -857,7 +851,7 @@ def posterize2(
                 all_files,
                 real_output,
                 num_bits=bit_candidates[0],
-                method=post_method.to_nimages(),
+                method=post_method.to_int(),
                 prefetch=prefetch,
                 cache_mb=cache_mb,
                 threads=threads,
@@ -885,17 +879,14 @@ def posterize2(
 def _autoposterize_wrapper(
     log_q: term.MessageOrInterface, img_path: Path, dest_output: Path, threshold: float, use_palette_mode: bool
 ) -> PosterizedResult:
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
     dest_path = dest_output / img_path.with_suffix(".png").name
 
-    shades = analyze_gray_shades(img, threshold)
-
-    # Pad the shades to the nearest bpc value
-    shades_nums = pad_shades_to_bpc(shades)
-    bpc_count = max(len(shades_nums).bit_length() - 1, 1)
+    shades = analyze_gray_shades_raw(img, threshold)
+    shade_count = len(shades.shades)
+    bpc_count = npow2(max(math.ceil(math.log2(shade_count)), 1)) if shade_count > 1 else 1
     if bpc_count >= 8:
         # same 8bpc, just copy the image
-        img.close()
         if dest_path.exists():
             cnsl = term.with_thread_queue(log_q)
             cnsl.warning(f"Skipping existing file: {dest_path}")
@@ -906,11 +897,9 @@ def _autoposterize_wrapper(
     if use_palette_mode:
         posterized = posterize_image_by_bits(img, bpc_count)
     else:
-        posterized = posterize_image_by_shades(img, shades_nums)
+        posterized = posterize_image_by_shades(img, shades)
 
-    posterized.save(dest_path, format="PNG")
-    posterized.close()
-    img.close()
+    save_image(posterized, dest_path, "png")
     return PosterizedResult.PROCESSED
 
 
@@ -920,7 +909,7 @@ def _autoposterize_wrapper_star(args: tuple[term.MessageQueue, Path, Path, float
 
 @click.command(
     name="autoposterize",
-    help="(Experimental) Analyze and posterize images to optimal bit depth using Pillow",
+    help="(Experimental) Analyze and posterize images to optimal bit depth",
     cls=NMangaCommandHandler,
 )
 @options.path_or_archive(disable_archive=True)
@@ -1069,7 +1058,7 @@ def analyze_shades(
     progress = console.make_progress()
     task = progress.add_task("Analyzing images...", finished_text="Analyzed images", total=total_files)
     for image_path in all_files:
-        shades = analyze_gray_shades(Image.open(image_path), threshold_pct)
+        shades = analyze_gray_shades(open_image(image_path).load(), threshold_pct)
         if len(shades) == 0:
             console.info(f"No significant shades found in {image_path}")
             continue

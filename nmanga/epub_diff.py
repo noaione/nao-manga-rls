@@ -30,13 +30,13 @@ import hashlib
 import zipfile
 from dataclasses import dataclass, field
 from difflib import unified_diff
-from io import BytesIO
 from pathlib import Path
 
+import gambaran
 from defusedxml import ElementTree as ET  # ruff: ignore[camelcase-imported-as-acronym]
-from PIL import Image, ImageChops
 
 from .epub_render import find_root_file_path, map_spine_to_xhtml_path, resolve_epub_href
+from .lazy import get_numpy
 
 __all__ = (
     "EpubDiffEntry",
@@ -101,7 +101,7 @@ BINARY_EXTENSIONS = frozenset({
     "zip",
 })
 
-# Extensions we attempt to load with PIL for a perceptual pixel comparison.
+# Extensions we attempt to decode for a perceptual pixel comparison.
 IMAGE_EXTENSIONS = frozenset({
     "avif",
     "bmp",
@@ -140,7 +140,7 @@ def is_text_entry(name: str, data: bytes) -> bool:
 
 
 def is_image_entry(name: str) -> bool:
-    """Return ``True`` when the entry looks like a raster image (PIL-decodable)."""
+    """Return ``True`` when the entry looks like a raster image (decodable)."""
     return Path(name).suffix.lower().lstrip(".") in IMAGE_EXTENSIONS
 
 
@@ -152,7 +152,7 @@ class ImagePixelComparison:
 
 
 def compare_image_pixels(old_data: bytes, new_data: bytes) -> ImagePixelComparison | None:
-    """Load two images with PIL and compare their actual color data.
+    """Load two images and compare their actual color data.
 
     Returns the percentage of differing pixels and the mean absolute channel
     difference. Images with different dimensions are resized to the smaller
@@ -160,34 +160,25 @@ def compare_image_pixels(old_data: bytes, new_data: bytes) -> ImagePixelComparis
     when either payload cannot be decoded as an image.
     """
     try:
-        with Image.open(BytesIO(old_data)) as old_img, Image.open(BytesIO(new_data)) as new_img:
-            if old_img.width == new_img.width and old_img.height == new_img.height:
-                image_a = old_img.convert("RGB")
-                image_b = new_img.convert("RGB")
-                resized = False
-            else:
-                width = min(old_img.width, new_img.width)
-                height = min(old_img.height, new_img.height)
-                image_a = old_img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
-                image_b = new_img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
-                resized = True
+        old_img = gambaran.open(old_data).load().convert("RGB")
+        new_img = gambaran.open(new_data).load().convert("RGB")
+        resized = old_img.size != new_img.size
+        if resized:
+            width = min(old_img.width, new_img.width)
+            height = min(old_img.height, new_img.height)
+            old_img = old_img.resize((width, height), kernel="lanczos3")
+            new_img = new_img.resize((width, height), kernel="lanczos3")
     except Exception:
         return None
 
-    diff = ImageChops.difference(image_a, image_b)
-    total = image_a.width * image_a.height
+    np = get_numpy()
+    diff = np.abs(np.asarray(old_img, dtype=np.int16) - np.asarray(new_img, dtype=np.int16))
+    total = old_img.width * old_img.height
 
-    # Count pixels where any channel differs (luminance > 0 means a channel changed).
-    gray_diff = diff.convert("L")
-    histogram = gray_diff.histogram()
-    differing = sum(histogram[1:])
+    # A pixel differs when any of its channels changed.
+    differing = int(np.count_nonzero(diff.max(axis=2)))
     differing_pct = (differing / total) * 100.0 if total else 0.0
-
-    # Mean absolute difference across all channels.
-    diff_hist = diff.histogram()
-    channels = len(diff.getbands())
-    per_channel = [diff_hist[band * 256 : (band + 1) * 256] for band in range(channels)]
-    mean_diff = sum(sum(level * count for level, count in enumerate(hist)) for hist in per_channel) / (total * channels)
+    mean_diff = float(diff.mean()) if total else 0.0
 
     return ImagePixelComparison(differing_pct=differing_pct, mean_diff=mean_diff, resized=resized)
 

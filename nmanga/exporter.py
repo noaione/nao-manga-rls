@@ -30,11 +30,12 @@ from mimetypes import guess_type
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
+import gambaran
 import lxml.etree as ET  # ruff: ignore[lowercase-imported-as-non-lowercase]
 import py7zr
 from defusedxml.minidom import parseString as xml_dom_parse  # ruff: ignore[camelcase-imported-as-lowercase]
-from PIL import Image
 
+from .encoder import open_image
 from .templates.epub import EPUB_CONTAINER, EPUB_CONTENT, EPUB_PAGE, EPUB_STYLES
 from .utils import encode_or
 
@@ -46,9 +47,6 @@ __all__ = (
     "MangaExporter",
     "exporter_factory",
 )
-
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 
 
 class ExporterType(str, Enum):
@@ -336,14 +334,15 @@ class EPUBMangaExporter(ArchiveMangaExporter):
             self._target_epub.writestr(image, image_data)
         else:
             self._target_epub.write(str(image_data), image)
-        im = Image.open(image_data)
-        width, height = im.size
+        if isinstance(image_data, bytes):
+            width, height = gambaran.open(image_data).size
+        else:
+            width, height = open_image(image_data).size
         if self._base_img_size is None:
             self._base_img_size = (width, height)
             # Inject the size properties
             self.__inject_size_metadata(width, height)
         base_target = (self._base_img_size[0] * 2) - 80
-        im.close()
         # If base target are smaller than base, just set it to + 150
         if base_target < self._base_img_size[0]:
             base_target = self._base_img_size[0] + 150

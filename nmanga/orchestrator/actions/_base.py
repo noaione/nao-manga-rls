@@ -29,10 +29,10 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from PIL import Image
 from pydantic import BaseModel, Field
 
 from ...common import RegexCollection
+from ...encoder import open_image
 from ...ogsov import detect_image_color, detect_image_color_ml
 from ..dsl import Context
 from ..rules import RuleModel
@@ -166,29 +166,29 @@ class ActionKind(str, Enum):
     UPSCALE = "upscale"
     """Upscale all images in a volume with `nmanga ort infer`"""
     RESCALE = "rescale"
-    """Rescale all images in a volume with Pillow and cykooz.resizer"""
+    """Rescale all images in a volume with gambaran"""
     AUTOLEVEL = "autolevel"
-    """Auto level all images with Pillow"""
+    """Auto level all images with goresan"""
     LEVEL = "level"
-    """Level all images with Pillow, use this if you want to provide single level values"""
+    """Level all images with goresan, use this if you want to provide single level values"""
     POSTERIZE = "posterize"
-    """Posterize all images with imagemagick or Pillow"""
+    """Posterize all images with goresan"""
     OPTIMIZE = "optimize"
     """Optimize the PNG and JPEG images without touching their pixels"""
     TAGGING = "tagging"
-    """Add metadata tags to the images with exiftool"""
+    """Add metadata tags to the images with prasasti-gambar"""
     PACK = "pack"
     """Pack the volume into an archive"""
     MOVE_COLOR = "move_color"
     """Move the tagged color images to a separate folder"""
     COLOR_JPEGIFY = "color_jpegify"
-    """Convert the color images to JPEG format with jixelli"""
+    """Convert the color images to JPEG format with jpegli"""
     JPEGIFY = "jpegify"
-    """Convert images to JPEG format with jixelli (jpegli)"""
+    """Convert images to JPEG format with jpegli"""
     JXLIFY = "jxlify"
-    """Convert images to JPEG XL format with jixelli (jixel)"""
+    """Convert images to JPEG XL format with jixel"""
     COLOR_DETECT = "color_detect"
-    """Detect color pages with ML-based model or Pillow"""
+    """Detect color pages with a ML-based model or a quick channel check"""
     PAUSE = "pause"
     """Pause the action chain until the user confirms to continue"""
     INTERRUPT = "interrupt"
@@ -305,9 +305,7 @@ class ActionColorMixin:
             return p01, is_color
 
         # Fall back to normal
-        img_data = Image.open(path)
-        detected = detect_image_color(img_data)
-        img_data.close()
+        detected = detect_image_color(open_image(path).load())
         if detected.is_color:
             context.push_detected_colors(p01)  # push for caching
         return p01, detected.is_color

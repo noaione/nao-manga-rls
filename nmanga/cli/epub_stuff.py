@@ -29,17 +29,17 @@ SOFTWARE.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
+import gambaran
 import rich_click as click
 from defusedxml import ElementTree as ET  # ruff: ignore[camelcase-imported-as-acronym]
-from PIL import Image
 from rich.table import Table
 
 from .. import term
 from ..autolevel import apply_levels, find_local_peak, find_local_peak_legacy, gamma_correction
+from ..encoder import open_image, save_image
 from ..epub_diff import EpubDiffEntry, PageDiffEntry, diff_epub_files
 from ..epub_merge import merge_images_into_extracted_epub
 from ..epub_render import (
@@ -64,8 +64,6 @@ from .base import NMangaCommandHandler
 
 __all__ = ("epub_group",)
 
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 console = term.get_console()
 
 
@@ -166,10 +164,8 @@ def try_extract_images_from_xhtml(
 def make_blank_image(original_img: Path, target_path: Path) -> None:
     """Create a blank (1x1 transparent) image with the same format as the original image"""
 
-    with Image.open(original_img) as img:
-        blank_img = Image.new("L", (img.width, img.height), color=255)  # white for L mode
-        blank_img.save(target_path, format="PNG")
-        blank_img.close()
+    size = open_image(original_img).size
+    save_image(gambaran.new("L", size, 255), target_path, "png")
 
 
 @epub_group.command(
@@ -429,16 +425,15 @@ def epub_diff(
 
 
 def overlay_level_image(
-    overlay_img: Image.Image,
+    overlay_img: gambaran.Image,
     *,
     upper_limit: int,
     peak_min_pct: float | None,
     peak_prom_pct: float | None,
     peak_offset: int,
     is_legacy: bool,
-) -> Image.Image:
-    comp_image = Image.new(overlay_img.mode, (overlay_img.width, overlay_img.height), color=255)
-    comp_image.paste(overlay_img, (0, 0), overlay_img)
+) -> gambaran.Image:
+    comp_image = overlay_img.flatten(255)
 
     if not is_legacy:
         black_level, _, _ = find_local_peak(
@@ -454,7 +449,7 @@ def overlay_level_image(
     is_black_bad = black_level <= 0
 
     if is_black_bad or black_level > upper_limit:
-        return overlay_img.copy()
+        return overlay_img
 
     gamma_correct = gamma_correction(black_level)
     adjusted_img = apply_levels(
@@ -620,9 +615,7 @@ def epub_render(
             if img_scale is None:
                 # Make blank white image?
                 console.warning(f"No image found in {xhtml_path}, making blank page")
-                blank_img = Image.new("L", (default_w, default_h), color=255)  # white for L mode
-                blank_img.save(dest_image_path, format="PNG")
-                blank_img.close()
+                save_image(gambaran.new("L", (default_w, default_h), 255), dest_image_path, "png")
                 img_counters += 1
                 blank_page += 1
                 progress.update(task, advance=1)
@@ -642,9 +635,9 @@ def epub_render(
             box = get_image_bounding_box_and_hide(page)
             src_image_path = get_src_image_path(box)
 
-            src_img = Image.open(src_image_path)
+            src_img = open_image(src_image_path).load()
             overlay_pg = screenshot_overlay_page(page, box)
-            overlay_img = Image.open(BytesIO(overlay_pg)).convert("RGBA")
+            overlay_img = gambaran.open(overlay_pg).load().convert("RGBA")
 
             # level the image
             if has_numpy and not no_autolevel:
@@ -657,8 +650,8 @@ def epub_render(
                     is_legacy=legacy,
                 )
 
-            src_img.paste(overlay_img, (round(box["x"]), round(box["y"])), overlay_img.getchannel("A"))
-            src_img.save(dest_image_path, format="PNG")
+            composited = src_img.paste(overlay_img, (round(box["x"]), round(box["y"])), mask=overlay_img)
+            save_image(composited, dest_image_path, "png")
 
             img_counters += 1
             rendered_page += 1

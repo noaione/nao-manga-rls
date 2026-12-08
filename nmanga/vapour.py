@@ -34,7 +34,7 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, cast
 
-from PIL import Image
+import gambaran
 
 from .lazy import get_numpy, get_vapoursynth
 from .ogsov import DetectedColor
@@ -102,7 +102,7 @@ def fill_frame_gray8(n: int, f: "VideoFrame | list[VideoFrame]", *, array: "np.n
     return fout
 
 
-def get_pil_image_with_callback(img: Image.Image) -> tuple[partial["VideoFrame"], "PresetVideoFormat"]:
+def get_image_with_callback(img: "gambaran.Image") -> tuple[partial["VideoFrame"], "PresetVideoFormat"]:
     vs = get_vapoursynth()
 
     np = get_numpy()
@@ -111,9 +111,9 @@ def get_pil_image_with_callback(img: Image.Image) -> tuple[partial["VideoFrame"]
         case "RGB":
             # use partial function with array pre-allocated
             return partial(fill_frame_rgb24, array=np.asarray(img)), vs.RGB24
-        case "L":
+        case "L" | "F":
             # use partial function with array pre-allocated
-            return partial(fill_frame_gray8, array=np.asarray(img)), vs.GRAY8
+            return partial(fill_frame_gray8, array=np.asarray(img.convert("L"))), vs.GRAY8
         case "P":
             # palette!, use RGB
             return partial(fill_frame_rgb24, array=np.asarray(img.convert("RGB"))), vs.RGB24
@@ -140,12 +140,12 @@ def vs_attach_logger(console: "Console"):
     vs.core.add_log_handler(_log_message)
 
 
-def vs_prepare_image(img: str | PathLike | Image.Image) -> "VideoNode":
+def vs_prepare_image(img: str | PathLike | "gambaran.Image") -> "VideoNode":
     vs = get_vapoursynth()
     core = vs.core
 
-    if isinstance(img, Image.Image):
-        callback, vs_fmt = get_pil_image_with_callback(img)
+    if not isinstance(img, (str, PathLike)):
+        callback, vs_fmt = get_image_with_callback(img)
         clip = core.std.BlankClip(width=img.width, height=img.height, format=vs_fmt, length=1)  # type: ignore
         clip = core.std.ModifyFrame(clip=clip, clips=clip, selector=callback)  # type: ignore
 
@@ -610,7 +610,7 @@ def vs_autolevel_clip(
     return AutolevelChain(source=source, analysis=analysis, stats=stats, leveled=leveled)
 
 
-def vs_frame_to_image(frame: "VideoFrame") -> Image.Image:
+def vs_frame_to_image(frame: "VideoFrame") -> "gambaran.Image":
     """
     Return one frame as a Pillow image.
 
@@ -625,9 +625,9 @@ def vs_frame_to_image(frame: "VideoFrame") -> Image.Image:
     """
     np = get_numpy()
     if frame.format.num_planes == 1:
-        return Image.fromarray(np.asarray(frame[0]).copy())
+        return gambaran.from_array(np.asarray(frame[0]).copy())
     planes = [np.asarray(frame[plane]) for plane in range(3)]
-    return Image.fromarray(np.stack(planes, axis=-1), "RGB")
+    return gambaran.from_array(np.stack(planes, axis=-1), "RGB")
 
 
 @dataclass
@@ -702,7 +702,7 @@ def vs_deblur_clip(
     Read `files` and sharpen them in place, keeping the clip at the source's own colour.
 
     This is the one chain here that does not normalise to gray. `Deblur` moves the luma alone and
-    carries the change onto R, G and B as an equal offset, which is what `deblur_deconv` does;
+    carries the change onto R, G and B as an equal offset, which is what `goresan.deblur` does;
     converting first would discard the colour the filter exists to preserve.
 
     `strength` is left off the argument list when it is `None`, because the plugin resolves the
@@ -812,7 +812,7 @@ def vs_clip_to_grays(
     return cast(Any, core).resize.Point(plane, width=width, height=height, format=vs.GRAYS, range_s="full")
 
 
-def vs_grays_frame_to_image(frame: "VideoFrame") -> Image.Image:
+def vs_grays_frame_to_image(frame: "VideoFrame") -> "gambaran.Image":
     """
     Return one page of a float gray clip as an 8 bit Pillow image.
 
@@ -821,7 +821,7 @@ def vs_grays_frame_to_image(frame: "VideoFrame") -> Image.Image:
     """
     np = get_numpy()
     scaled = np.asarray(frame[0])
-    return Image.fromarray(np.clip(np.rint(scaled * 255.0), 0, 255).astype(np.uint8))
+    return gambaran.from_array(np.clip(np.rint(scaled * 255.0), 0, 255).astype(np.uint8))
 
 
 def vs_page_sizes(files: Sequence[PathLike], *, core: "Core | None" = None) -> list[tuple[int, int]]:

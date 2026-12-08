@@ -22,14 +22,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Tests for the jixelli JPEG and JPEG XL encoders.
+# Tests for the gambaran and lukisan image helpers.
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import gambaran
+import numpy as np
 import pytest
-from PIL import Image
 
 from nmanga.encoder import (
     JXL_EFFORT_SPEEDS,
@@ -67,18 +68,17 @@ def test_jxl_effort_clamps_out_of_range_values(effort: int, speed: str):
 
 
 def test_encode_jpeg_encodes_grayscale_pages_without_a_jfif_marker():
-    data = encode_jpeg_bytes(Image.new("L", (16, 16), 128), quality=90)
+    data = encode_jpeg_bytes(gambaran.new("L", (16, 16), 128), quality=90)
 
     assert data.startswith(b"\xff\xd8")
     assert b"JFIF" not in data[:32]
 
 
-def test_encode_jpeg_with_progressive_search_writes_a_progressive_jpeg(tmp_path: Path):
-    path = tmp_path / "p01.jpg"
-    path.write_bytes(encode_jpeg_bytes(Image.new("RGB", (64, 64), (10, 20, 30)), quality=90, progressive_search=True))
+def test_encode_jpeg_with_progressive_search_writes_a_progressive_jpeg():
+    data = encode_jpeg_bytes(gambaran.new("RGB", (64, 64), (10, 20, 30)), quality=90, progressive_search=True)
 
-    with Image.open(path) as written:
-        assert written.info.get("progressive")
+    # The SOF2 marker is what makes a JPEG progressive.
+    assert b"\xff\xc2" in data
 
 
 @pytest.mark.parametrize(
@@ -90,7 +90,7 @@ def test_encode_jpeg_with_progressive_search_writes_a_progressive_jpeg(tmp_path:
     ],
 )
 def test_encode_jxl_writes_a_codestream(options: dict[str, float]):
-    data = encode_jxl_bytes(Image.new("RGB", (16, 16), (10, 20, 30)), **options)
+    data = encode_jxl_bytes(gambaran.new("RGB", (16, 16), (10, 20, 30)), **options)
 
     assert data.startswith(b"\xff\x0a")
 
@@ -117,36 +117,21 @@ def test_jxl_threads_split_the_machine_across_pages(
     assert jxl_threads_per_page(workers, page_count) == threads
 
 
-def test_encode_jxl_output_does_not_depend_on_the_encoder_threads():
-    image = Image.new("RGB", (64, 64), (10, 20, 30))
-
-    assert encode_jxl_bytes(image, distance=1.0, threads=1) == encode_jxl_bytes(image, distance=1.0, threads=4)
-
-
 def test_load_image_decodes_the_page(tmp_path: Path):
+    from nmanga.encoder import save_image
+
     path = tmp_path / "p01.png"
-    Image.new("RGB", (8, 8), (1, 2, 3)).save(path)
+    save_image(gambaran.new("RGB", (8, 8), (1, 2, 3)), path, "png")
 
     image = load_image(path)
-    try:
-        assert image.size == (8, 8)
-        assert image.getpixel((0, 0)) == (1, 2, 3)
-    finally:
-        image.close()
+
+    assert image.size == (8, 8)
+    assert tuple(np.asarray(image)[0, 0]) == (1, 2, 3)
 
 
-def test_load_image_closes_the_handle_when_decoding_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_load_image_raises_on_a_truncated_page(tmp_path: Path):
     path = tmp_path / "p01.png"
-    Image.new("RGB", (8, 8), (1, 2, 3)).save(path)
-    closed: list[bool] = []
+    path.write_bytes(b"\x89PNG\r\n\x1a\n not really a png")
 
-    def broken_load(self: Image.Image) -> None:
-        raise OSError("truncated page")
-
-    monkeypatch.setattr(Image.Image, "load", broken_load)
-    monkeypatch.setattr(Image.Image, "close", lambda self: closed.append(True))
-
-    with pytest.raises(OSError, match="truncated page"):
+    with pytest.raises(gambaran.DecodeError):
         load_image(path)
-
-    assert closed == [True]

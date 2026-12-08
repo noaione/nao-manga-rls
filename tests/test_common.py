@@ -23,6 +23,7 @@ SOFTWARE.
 """
 
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, cast
 
@@ -980,67 +981,44 @@ class TestDefaultCpuThreads:
 
 
 class TestAsyncImageWriter:
-    def test_writes_all_images_closes_them_and_fires_callbacks(self, tmp_path: Path):
-        from PIL import Image
+    def test_writes_all_images_and_fires_callbacks(self, tmp_path: Path):
+        import gambaran
 
-        closed: list[int] = []
         written_callbacks: list[int] = []
-
-        class _TrackingImage:
-            def __init__(self, idx: int) -> None:
-                self._idx = idx
-                self._inner = Image.new("RGB", (8, 8), (idx, idx, idx))
-
-            def save(self, path: Path, format: str = "PNG") -> None:
-                self._inner.save(path, format=format)
-
-            def close(self) -> None:
-                closed.append(self._idx)
-                self._inner.close()
+        images = [gambaran.new("RGB", (8, 8), (value, value, value)) for value in range(4)]
 
         with AsyncImageWriter(workers=2, on_written=lambda: written_callbacks.append(1)) as writer:
-            for i in range(4):
-                writer.submit(_TrackingImage(i), tmp_path / f"page-{i}.png")  # type: ignore[arg-type]
+            for index, image in enumerate(images):
+                writer.submit(image, tmp_path / f"page-{index}.png")
 
         assert len(written_callbacks) == 4
-        assert sorted(closed) == [0, 1, 2, 3]
-        for i in range(4):
-            assert (tmp_path / f"page-{i}.png").is_file()
+        for index in range(4):
+            assert (tmp_path / f"page-{index}.png").is_file()
+            assert gambaran.open(tmp_path / f"page-{index}.png").size == (8, 8)
 
-    def test_propagates_write_errors_and_still_closes_image(self, tmp_path: Path):
-        closed: list[bool] = []
+    def test_propagates_write_errors(self, tmp_path: Path):
+        import gambaran
 
-        class _BrokenImage:
-            def save(self, path: Path, format: str = "PNG") -> None:
-                raise OSError("disk full")
-
-            def close(self) -> None:
-                closed.append(True)
+        def encode(image: gambaran.Image) -> bytes:
+            raise OSError("disk full")
 
         with pytest.raises(OSError, match="disk full"):
-            with AsyncImageWriter(workers=2) as writer:
-                writer.submit(_BrokenImage(), tmp_path / "broken.png")  # type: ignore[arg-type]
+            with AsyncImageWriter(workers=2, encode=encode) as writer:
+                writer.submit(gambaran.new("L", (4, 4), 0), tmp_path / "broken.png")
 
-        assert closed == [True]
-
-    def test_encode_callable_writes_its_bytes_and_closes_the_image(self, tmp_path: Path):
-        closed: list[int] = []
+    def test_encode_callable_writes_its_bytes(self, tmp_path: Path):
         written_callbacks: list[int] = []
 
+        @dataclass
         class _TrackingImage:
-            def __init__(self, idx: int) -> None:
-                self.idx = idx
-
-            def close(self) -> None:
-                closed.append(self.idx)
+            idx: int
 
         def encode(image: _TrackingImage) -> bytes:
             return f"page-{image.idx}".encode("utf-8")
 
         with AsyncImageWriter(workers=2, encode=encode, on_written=lambda: written_callbacks.append(1)) as writer:  # type: ignore[arg-type]
-            for i in range(3):
-                writer.submit(_TrackingImage(i), tmp_path / f"page-{i}.jxl")  # type: ignore[arg-type]
+            for index in range(3):
+                writer.submit(_TrackingImage(index), tmp_path / f"page-{index}.jxl")  # type: ignore[arg-type]
 
         assert written_callbacks == [1, 1, 1]
-        assert sorted(closed) == [0, 1, 2]
         assert (tmp_path / "page-0.jxl").read_bytes() == b"page-0"

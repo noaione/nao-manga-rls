@@ -734,16 +734,12 @@ def run_umzi_tiled_image(
     overlap_method: UmziOverlapMethod = "centered",
 ) -> Any:
     """Run native GPU tiling and retain the input image's alpha and output mode."""
-    from PIL import Image
+    import gambaran
 
     from ..lazy import get_numpy
 
     np = get_numpy()
-    has_alpha = "A" in image.getbands() or (image.mode == "P" and image.info.get("transparency") is not None)
-    alpha = image.getchannel("A") if "A" in image.getbands() else None
-    if has_alpha and alpha is None:
-        with image.convert("RGBA") as rgba:
-            alpha = rgba.getchannel("A")
+    alpha = image.channel("A") if image.hasalpha() else None
 
     rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
     if contrast_stretch:
@@ -761,19 +757,16 @@ def run_umzi_tiled_image(
         overlap_method=overlap_method,
         background=background,
     )
-    result = Image.fromarray(output, mode="RGB")
+    result = gambaran.from_array(output, "RGB")
 
     if alpha is not None:
-        result = result.convert("L" if image.mode == "LA" else "RGB")
-        result = result.convert("LA" if image.mode == "LA" else "RGBA")
-        resized_alpha = alpha.resize(result.size, Image.Resampling.BICUBIC)
-        result.putalpha(resized_alpha)
-        resized_alpha.close()
-        alpha.close()
-    elif image.palette:
-        palette_image = Image.new("P", (1, 1))
-        palette_image.putpalette(image.palette)
-        result = result.quantize(palette=palette_image, dither=Image.Dither.NONE)
+        resized_alpha = alpha.resize(result.size, kernel="bicubic")
+        if image.mode == "LA":
+            result = gambaran.from_array(np.dstack([np.asarray(result.convert("L")), np.asarray(resized_alpha)]), "LA")
+        else:
+            result = gambaran.from_array(np.dstack([output, np.asarray(resized_alpha)]), "RGBA")
+    elif image.mode == "P":
+        result = result.quantize(palette=image, dither=None)
     elif image.mode not in ("RGB", "RGBA"):
         result = result.convert(image.mode)
     return result

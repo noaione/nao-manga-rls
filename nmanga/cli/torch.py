@@ -33,10 +33,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 import rich_click as click
-from PIL import Image
 
 from .. import file_handler, term
 from ..common import AsyncImageWriter, format_elapsed_time
+from ..encoder import load_image
 from ..ml.contracts import DEFAULT_TILE_OVERLAP, DEFAULT_TILE_SIZE, TilingConfig, TorchRuntimeConfig
 from ..ml.model import CHECKPOINT_SUFFIXES
 from . import options
@@ -47,8 +47,6 @@ if TYPE_CHECKING:
     from ..ml.contracts import TorchPreset
     from ..ml.torch_session import TorchRuntime
 
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 console = term.get_console()
 
 __all__ = ("torch_group",)
@@ -313,11 +311,10 @@ def infer(
                 for image_file in all_files:
                     output_path = real_output / f"{image_file.stem}.png"
 
-                    with Image.open(image_file) as img_file:
-                        img_file.load()
-                        input_tensor = image_to_tensor(img_file)
-                        prediction = infer_tensor(input_tensor, runtime.predict, scale=info.scale, config=tiling)
-                        output_image = tensor_to_image(prediction, img_file)
+                    img_file = load_image(image_file)
+                    input_tensor = image_to_tensor(img_file)
+                    prediction = infer_tensor(input_tensor, runtime.predict, scale=info.scale, config=tiling)
+                    output_image = tensor_to_image(prediction, img_file)
 
                     writer.submit(output_image, output_path)
 

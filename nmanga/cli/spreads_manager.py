@@ -22,10 +22,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Join spreads from a directory of images.
+# Join, split, and detect spreads in a directory of images.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,28 +34,17 @@ from shutil import move as mv
 from typing import TypedDict, cast
 
 import rich_click as click
-from PIL import Image
 
 from .. import file_handler, term
 from ..common import RegexCollection, lowest_or, threaded_worker
-from ..spreads import SpreadDirection, join_spreads, join_spreads_imagemagick, select_exts, split_spreads
+from ..encoder import open_image, save_image
+from ..spreads import SpreadDirection, detect_spreads, join_spreads, select_exts, split_spreads
 from . import options
 from ._deco import time_program
-from .base import NMangaCommandHandler, test_or_find_magick
+from .base import NMangaCommandHandler
 
 console = term.get_console()
 _SpreadsRe = re.compile(r"[\d]{1,3}(-[\d]{1,3}){1,}")
-
-
-def _is_default_path(path: str) -> bool:
-    path = path.lower()
-    if path == "magick":
-        return True
-    if path == "./magick":
-        return True
-    if path == ".\\magick":
-        return True
-    return False
 
 
 @dataclass
@@ -84,16 +74,12 @@ def _split_output_extension(image_path: Path, image_fmt: str) -> str:
     return ".jpg"
 
 
-def _save_split_image(image: Image.Image, output_path: Path, quality: float) -> None:
-    save_image = image
-    if output_path.suffix.lower() in {".jpg", ".jpeg"} and image.mode not in {"1", "L", "RGB", "CMYK"}:
-        save_image = image.convert("RGB")
-    try:
-        save_kwargs = {"quality": int(quality)} if output_path.suffix.lower() in {".jpg", ".jpeg"} else {}
-        save_image.save(output_path, format=output_path.suffix[1:].upper(), **save_kwargs)
-    finally:
-        if save_image is not image:
-            save_image.close()
+def _save_output(image, output_path: Path, quality: float) -> None:
+    """Encode one page, passing the quality only where the format takes it."""
+    if output_path.suffix.lower() in {".jpg", ".jpeg"}:
+        save_image(image, output_path, quality=int(quality))
+    else:
+        save_image(image, output_path)
 
 
 def _runner_spreads_split(
@@ -113,14 +99,9 @@ def _runner_spreads_split(
     first_path = output_dir / f"{prefix}p{first_val:03d}{postfix}{output_extension}"
     second_path = output_dir / f"{prefix}p{second_val:03d}{postfix}{output_extension}"
 
-    with Image.open(image_data.path) as image:
-        first_image, second_image = split_spreads(image, direction, gap=gap)
-    try:
-        _save_split_image(first_image, first_path, quality)
-        _save_split_image(second_image, second_path, quality)
-    finally:
-        first_image.close()
-        second_image.close()
+    first_image, second_image = split_spreads(open_image(image_data.path).load(), direction, gap=gap)
+    _save_output(first_image, first_path, quality)
+    _save_output(second_image, second_path, quality)
 
 
 def _runner_spreads_split_star(
@@ -189,14 +170,6 @@ def spreads():
 @reverse_direction
 @format_output
 @gap_option
-@click.option(
-    "--use-pil",
-    "use_pil",
-    is_flag=True,
-    default=False,
-    help="Use PIL to join images instead of ImageMagick (may use more memory)",
-)
-@options.magick_path
 @time_program
 def spreads_join(
     path_or_archive: Path,
@@ -205,19 +178,10 @@ def spreads_join(
     reverse: bool,
     image_fmt: str,
     gap: int,
-    use_pil: bool,
-    magick_path: str,
 ):
     """
     Join multiple spreads into a single image
     """
-    force_search = not _is_default_path(magick_path)
-    magick_exe = test_or_find_magick(magick_path, force_search)
-    if magick_exe is None and not use_pil:
-        console.error("Could not find the magick executable")
-        return 1
-    console.info("Using magick executable: {}".format(magick_exe))
-
     if not path_or_archive.is_dir():
         raise click.BadParameter(
             f"{path_or_archive} is not a directory. Please provide a directory.",
@@ -234,8 +198,7 @@ def spreads_join(
             return 1
         matched_data = matched_data.group(0)
         matched_data = matched_data.split("-")
-        matched_data = [int(x) for x in matched_data]
-        valid_spreads_data[f"spread_{idx}"] = matched_data
+        valid_spreads_data[f"spread_{idx}"] = [int(x) for x in matched_data]
 
     page_re = RegexCollection.page_re()
 
@@ -256,8 +219,8 @@ def spreads_join(
             if b_part:
                 continue
             a_part = int(a_part)
-            for spd, spreads in valid_spreads_data.items():
-                if a_part in spreads:
+            for spd, spread_range in valid_spreads_data.items():
+                if a_part in spread_range:
                     im_data = _ExportedImage(cast(Path, image.access()), prefix_text, postfix_text)
                     exported_imgs[spd]["imgs"].append(im_data)
 
@@ -281,34 +244,15 @@ def spreads_join(
         final_filename = f"{pre_t}p{first_val:03d}-{last_val:03d}{post_t}"
 
         all_img_paths = [x.path for x in imgs["imgs"]]
-        if use_pil:
-            # Load all images
-            loaded_images = [Image.open(p) for p in all_img_paths]
+        loaded_images = [open_image(p).load() for p in all_img_paths]
 
-            joined_image = join_spreads(loaded_images, direction, gap=gap)
-            extension = select_exts(all_img_paths)
-            if image_fmt != "auto":
-                extension = f".{image_fmt}"
-            final_filename += extension
+        joined_image = join_spreads(loaded_images, direction, gap=gap)
+        extension = select_exts(all_img_paths)
+        if image_fmt != "auto":
+            extension = f".{image_fmt}"
+        final_filename += extension
 
-            joined_image.save(path_or_archive / final_filename, quality=int(quality))
-        else:
-            temp_output = join_spreads_imagemagick(
-                all_img_paths,
-                output_directory=path_or_archive,
-                quality=quality,
-                direction=direction,
-                output_format=image_fmt,
-                magick_path=cast(str, magick_exe),
-                gap=gap,
-            )
-            extension = Path(temp_output).suffix
-
-            final_filename += extension
-
-            final_path = path_or_archive / final_filename
-            temp_output_path = path_or_archive / temp_output
-            temp_output_path.rename(final_path)
+        _save_output(joined_image, path_or_archive / final_filename, quality)
         current += 1
     console.stop_status(f"Joined {total_match_spread} spreads")
 
@@ -392,3 +336,74 @@ def spreads_split(
             mv(image.img.path, BACKUP_DIR / image.img.path.name)
         except FileNotFoundError:
             pass
+
+
+@spreads.command(name="detect", help="Detect which consecutive pages form a spread", cls=NMangaCommandHandler)
+@options.path_or_archive(disable_archive=True)
+@reverse_direction
+@click.option(
+    "-t",
+    "--threads",
+    "threads",
+    default=None,
+    type=click.IntRange(1),
+    help="How many pages to analyse at once, defaults to every core",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print the pairs as a JSON list instead of a table",
+)
+@time_program
+def spreads_detect(
+    path_or_archive: Path,
+    reverse: bool,
+    threads: int | None,
+    as_json: bool,
+):
+    """
+    Detect which consecutive pages form a spread.
+
+    Print the pairs as `A-B`, ready to pass to `nmanga spreads join -s A-B`.
+    """
+    if not path_or_archive.is_dir():
+        raise click.BadParameter(
+            f"{path_or_archive} is not a directory. Please provide a directory.",
+            param_hint="path_or_archive",
+        )
+
+    page_re = RegexCollection.page_re()
+    pages = {}
+    with file_handler.MangaArchive(path_or_archive) as archive:
+        for image, _ in archive:
+            title_match = page_re.match(image.stem)
+            if title_match is None or title_match.group("b"):
+                continue
+            pages[int(title_match.group("a"))] = open_image(cast(Path, image.access()))
+
+    if len(pages) < 2:
+        console.warning(f"Found fewer than two pages in {path_or_archive}, nothing to detect.")
+        return 1
+
+    console.info(f"Detecting spreads across {len(pages)} pages...")
+    results = detect_spreads(pages, rtl=reverse, threads=threads)
+
+    pairs = [(result.left, result.right) for result in results]
+    if as_json:
+        console.console.print(json.dumps(pairs))
+        return 0
+
+    if not results:
+        console.info("No spreads detected.")
+        return 0
+
+    for result in results:
+        score = result.score
+        suffix = "" if score is None else f"  ({score.reason} seam={score.seam_ratio:.2f})"
+        console.info(f"  p{result.left:03d}-p{result.right:03d}{suffix}")
+
+    console.success(f"Detected {len(pairs)} spreads.")
+    console.info("Join them with: nmanga spreads join -s " + " -s ".join(f"{a}-{b}" for a, b in pairs))
+    return 0

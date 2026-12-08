@@ -100,7 +100,7 @@ def image_optimizer(
             console.warning(f"No PNG or JPEG images found in {path_real}, skipping.")
             continue
         if len(targets) < len(all_images):
-            console.info(f"Skipping {len(all_images) - len(targets)} images jixelli cannot optimize.")
+            console.info(f"Skipping {len(all_images) - len(targets)} images lukisan cannot optimize.")
 
         progress = console.make_progress()
         task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))

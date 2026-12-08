@@ -22,23 +22,29 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# JPEG and JPEG XL encoding through jixelli.
+# Image decoding and encoding through gambaran and lukisan.
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
-import jixelli.pillow
-from PIL import Image
+import gambaran
+import lukisan
 
 __all__ = (
     "JXL_EFFORT_SPEEDS",
+    "MAX_IMAGE_PIXELS",
+    "encode_image_bytes",
     "encode_jpeg_bytes",
     "encode_jxl_bytes",
+    "image_format_name",
     "jxl_effort_to_speed",
     "jxl_threads_per_page",
     "load_image",
+    "open_image",
+    "save_image",
 )
 
 JXL_EFFORT_SPEEDS: dict[int, str] = {
@@ -54,6 +60,21 @@ JXL_EFFORT_SPEEDS: dict[int, str] = {
     10: "extra_slow",
 }
 """cjxl's `-e` effort scale mapped onto jixel's seven speed tiers."""
+
+MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
+"""Refuse images larger than ~4/3 GPx, which is about 4 GiB once decoded to 24-bit."""
+
+_ENCODERS: dict[str, str] = {
+    "jpg": "jpeg",
+    "jpeg": "jpeg",
+    "jpe": "jpeg",
+    "png": "png",
+    "jxl": "jxl",
+    "webp": "webp",
+    "tif": "tiff",
+    "tiff": "tiff",
+    "avif": "avif",
+}
 
 
 def jxl_effort_to_speed(effort: int) -> str:
@@ -83,26 +104,86 @@ def jxl_threads_per_page(workers: int, page_count: int) -> int:
     return max(1, (os.process_cpu_count() or 1) // concurrent)
 
 
-def load_image(path: Path) -> Image.Image:
+def image_format_name(image_format: str) -> str:
+    """
+    Resolve a file extension or Pillow-style format name to a lukisan encoder name.
+
+    :param image_format: The extension, with or without the leading dot, or a format name
+    :return: The encoder name
+    :raises ValueError: The format has no encoder
+    """
+
+    suffix = image_format.lower().lstrip(".")
+    name = _ENCODERS.get(suffix)
+    if name is None:
+        raise ValueError(f"{image_format} has no encoder")
+    return name
+
+
+def open_image(path: Path | str) -> gambaran.Image:
+    """
+    Open an image header without decoding its pixels yet.
+
+    :param path: The image to open
+    :return: The lazily decoded image
+    """
+
+    return gambaran.open(path, max_pixels=MAX_IMAGE_PIXELS)
+
+
+def load_image(path: Path | str) -> gambaran.Image:
     """
     Read a page fully into memory so an encoder thread never touches the file handle.
 
     :param path: The image to read
-    :return: The loaded image, the caller owns it
+    :return: The decoded image
     """
 
-    image = Image.open(path)
-    try:
-        image.load()
-    except Exception:
-        image.close()
-        raise
+    return open_image(path).load()
+
+
+_FLOAT_INCAPABLE = frozenset({"png", "webp", "avif"})
+"""Formats whose encoder cannot take 32-bit float samples."""
+
+_JPEG_ALPHA_MODES = {"LA": "L", "CMYKA": "CMYK"}
+"""Packed JPEG modes that carry alpha, and the mode to drop it into."""
+
+
+def _encodable(image: gambaran.Image, name: str) -> gambaran.Image:
+    """
+    Convert a mode the named encoder cannot take into the nearest one it can.
+
+    Palette pages are expanded, alpha is dropped for JPEG, and float samples are narrowed for
+    the formats without a float layout.
+    """
+    if image.mode == "P":
+        image = image.convert("RGBA" if image.hasalpha() else "RGB")
+    if name == "jpeg" and image.mode in _JPEG_ALPHA_MODES:
+        image = image.convert(_JPEG_ALPHA_MODES[image.mode])
+    elif name == "jpeg" and image.mode not in {"L", "RGB", "CMYK"}:
+        image = image.convert("RGB")
+    if name in _FLOAT_INCAPABLE and image.is_float:
+        image = image.convert("L" if image.mode == "F" else "RGB", bit_depth=8)
     return image
 
 
-def encode_jpeg_bytes(image: Image.Image, *, quality: int, progressive_search: bool = False) -> bytes:
+def encode_image_bytes(image: gambaran.Image, image_format: str, **options: Any) -> bytes:
     """
-    Encode a PIL image into JPEG bytes.
+    Encode an image into the named format, carrying its ICC profile and Exif along.
+
+    :param image: The image to encode
+    :param image_format: The extension or format name to encode into
+    :param options: Encoder options, passed straight to lukisan
+    :return: The encoded image
+    """
+
+    name = image_format_name(image_format)
+    return lukisan.encode(_encodable(image, name), name, **options)
+
+
+def encode_jpeg_bytes(image: gambaran.Image, *, quality: int, progressive_search: bool = False) -> bytes:
+    """
+    Encode an image into JPEG bytes.
 
     :param image: The image to encode
     :param quality: The libjpeg-style quality, 1 to 100
@@ -111,11 +192,17 @@ def encode_jpeg_bytes(image: Image.Image, *, quality: int, progressive_search: b
     """
 
     # cjpegli wrote no JFIF marker, so skipping it keeps the output close to the old pipeline.
-    return jixelli.pillow.encode_jpeg(image, quality=quality, jfif=False, progressive_search=progressive_search)
+    options: dict[str, Any] = {"quality": quality, "jfif": False}
+    if progressive_search:
+        options["progressive_search"] = True
+    else:
+        # jpegli defaults to progressive, while cjpegli wrote a baseline JPEG unless asked.
+        options["progressive_level"] = 0
+    return encode_image_bytes(image, "jpeg", **options)
 
 
 def encode_jxl_bytes(
-    image: Image.Image,
+    image: gambaran.Image,
     *,
     quality: int | None = None,
     distance: float = 1.0,
@@ -123,7 +210,7 @@ def encode_jxl_bytes(
     threads: int = 1,
 ) -> bytes:
     """
-    Encode a PIL image into a JPEG XL codestream.
+    Encode an image into a JPEG XL codestream.
 
     :param image: The image to encode
     :param quality: The libjpeg-style quality, 1 to 100; takes priority over `distance`
@@ -136,7 +223,26 @@ def encode_jxl_bytes(
     speed = jxl_effort_to_speed(effort)
     num_threads = max(1, threads)
     if quality is not None:
-        return jixelli.pillow.encode_jxl(image, quality=quality, speed=speed, num_threads=num_threads)
+        return encode_image_bytes(image, "jxl", quality=quality, speed=speed, num_threads=num_threads)
     if distance <= 0:
-        return jixelli.pillow.encode_jxl(image, lossless=True, speed=speed, num_threads=num_threads)
-    return jixelli.pillow.encode_jxl(image, distance=distance, speed=speed, num_threads=num_threads)
+        return encode_image_bytes(image, "jxl", lossless=True, speed=speed, num_threads=num_threads)
+    return encode_image_bytes(image, "jxl", distance=distance, speed=speed, num_threads=num_threads)
+
+
+def save_image(
+    image: gambaran.Image,
+    destination: Path,
+    image_format: str | None = None,
+    **options: Any,
+) -> None:
+    """
+    Encode an image to `destination`.
+
+    :param image: The image to encode
+    :param destination: The file to write
+    :param image_format: The format to encode into, defaults to the destination extension
+    :param options: Encoder options, passed straight to lukisan
+    """
+
+    chosen = image_format if image_format is not None else destination.suffix
+    destination.write_bytes(encode_image_bytes(image, chosen, **options))

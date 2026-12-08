@@ -102,8 +102,7 @@
         {
             "kind": "posterize",
             "bpc": 4,
-            "threads": 4,
-            "pillow": true
+            "threads": 4
         },
         {
             "kind": "optimize",

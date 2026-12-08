@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PIL import Image
+from .encoder import open_image
 
 __all__ = (
     "QualityMapping",
@@ -117,25 +117,24 @@ def shift_renaming_gen(
     current_index = start_index
     if spreads_aware:
         for file_path in sorted_files:
-            with Image.open(file_path) as img:
-                width, height = img.size
-                if width < height:
-                    resolution_maps[height] = width
-                if width > height:
-                    single_page_width = resolution_maps.get(height, 1)
-                    width_ratio = float(width) / float(single_page_width)
-                    spread_page_count = math.trunc(width_ratio)
-                    if spread_page_count == 0:
-                        spread_page_count = 1
-                    page_index = f"p{current_index:0{digit_count}d}"
-                    if spread_page_count > 1:
-                        page_index += f"-{current_index + spread_page_count - 1:0{digit_count}d}"
-                    renaming_map[page_index] = file_path
-                    current_index += spread_page_count
-                else:
-                    page_index = f"p{current_index:0{digit_count}d}"
-                    renaming_map[page_index] = file_path
-                    current_index += 1
+            width, height = open_image(file_path).size
+            if width < height:
+                resolution_maps[height] = width
+            if width > height:
+                single_page_width = resolution_maps.get(height, 1)
+                width_ratio = float(width) / float(single_page_width)
+                spread_page_count = math.trunc(width_ratio)
+                if spread_page_count == 0:
+                    spread_page_count = 1
+                page_index = f"p{current_index:0{digit_count}d}"
+                if spread_page_count > 1:
+                    page_index += f"-{current_index + spread_page_count - 1:0{digit_count}d}"
+                renaming_map[page_index] = file_path
+                current_index += spread_page_count
+            else:
+                page_index = f"p{current_index:0{digit_count}d}"
+                renaming_map[page_index] = file_path
+                current_index += 1
     else:
         for file_path in sorted_files:
             page_index = f"p{current_index:0{digit_count}d}"
@@ -620,11 +619,11 @@ def determine_quality_suffix(*, quality: str, image_path: Path, quality_maps: Qu
     """
 
     if quality.lower() in ("auto", "mixed"):
-        with Image.open(image_path) as img:
-            if img.height >= quality_maps.HQ:
-                return "HQ"
-            elif img.height <= quality_maps.LQ:
-                return "LQ"
-            else:
-                return None
+        img = open_image(image_path)
+        if img.height >= quality_maps.HQ:
+            return "HQ"
+        elif img.height <= quality_maps.LQ:
+            return "LQ"
+        else:
+            return None
     return quality

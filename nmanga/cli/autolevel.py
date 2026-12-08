@@ -22,22 +22,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Automatically adjust image levels with Pillow or VapourSynth.
+# Automatically adjust image levels with goresan or VapourSynth.
 
 from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from dataclasses import dataclass
 from enum import Enum
-from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence, TypedDict
 
 import rich_click as click
-from PIL import Image
-from wand.image import Image as WandImage
 
 from .. import file_handler, term
 from ..autolevel import (
@@ -52,6 +48,7 @@ from ..autolevel import (
     resolve_book_peaks,
 )
 from ..common import lowest_or, threaded_worker
+from ..encoder import open_image, save_image
 from ..lazy import get_vapoursynth
 from ..vapour import (
     PageWrite,
@@ -64,7 +61,7 @@ from ..vapour import (
 )
 from . import options
 from ._deco import time_program
-from .base import NMangaCommandHandler, test_or_find_magick
+from .base import NMangaCommandHandler
 
 if TYPE_CHECKING:
     from vapoursynth import VideoFrame, VideoNode
@@ -75,26 +72,6 @@ class AutoLevelResult(int, Enum):
     PROCESSED = 1
     GRAYSCALED = 2
     COPIED = 3
-
-
-def _is_default_path(path: str) -> bool:
-    path = path.lower()
-    if path == "magick":
-        return True
-    if path == "./magick":
-        return True
-    if path == ".\\magick":
-        return True
-    return False
-
-
-def make_prefix_convert(magick_exe: str):
-    name = Path(magick_exe).name
-    if name.lower() == "convert":
-        return ["convert"]
-    if name.lower() == "magick":
-        return ["magick"]
-    raise ValueError("Invalid magick executable name, must be 'magick' or 'convert'")
 
 
 def _analyze_book_peak_pages(
@@ -129,7 +106,6 @@ class Autolevel2Config:
     keep_colorspace: bool
     image_fmt: str
     no_white: bool
-    use_magick: bool = False
     levelling_lower_limit: int = 8
     levelling_upper_limit: int = 55
     book_peak_tolerance: int = 6
@@ -155,7 +131,7 @@ def _autolevel2_wrapper(
     is_legacy: bool,
     resolved_levels: ResolvedPageLevels | None = None,
 ) -> AutoLevelResult:
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
     if resolved_levels is not None:
         black_level = resolved_levels.black_level or 0
         white_level = resolved_levels.white_level
@@ -188,12 +164,8 @@ def _autolevel2_wrapper(
     ):
         dest_path = dest_output / img_path.name
         if config.force_gray:
-            img = img.convert("L")
-            img.save(dest_path.with_suffix(".png"), format="PNG")
-            img.close()
+            save_image(img.convert("L"), dest_path.with_suffix(".png"), "png")
             return AutoLevelResult.GRAYSCALED
-
-        img.close()
 
         if dest_path.exists():
             cnsl.warning(f"Skipping existing file: {dest_path}")
@@ -206,33 +178,22 @@ def _autolevel2_wrapper(
         cnsl.warning(f"Skipping existing file: {dest_path}")
         return AutoLevelResult.COPIED
 
-    # Apply the black level with Pillow
     if not config.keep_colorspace:
         # Force convert to grayscale
         img = img.convert("L")
     gamma_correct = gamma_correction(black_level)
-
-    if config.use_magick:
-        wand_channel_map = {"L": "I", "LA": "IA"}.get(img.mode, img.mode)
-        with WandImage.from_array(img, channel_map=wand_channel_map) as wand_img:
-            wand_img.level((black_level + config.peak_offset) / 255.0, white_level / 255.0, gamma=gamma_correct)
-            bytes_data = BytesIO(wand_img.make_blob("png"))  # type: ignore
-            adjusted_img = Image.open(bytes_data).convert(img.mode)
-    else:
-        adjusted_img = apply_levels(
-            img,
-            black_point=black_level + config.peak_offset,
-            white_point=255 if config.no_white else white_level,
-            gamma=gamma_correct,
-        )
+    adjusted_img = apply_levels(
+        img,
+        black_point=black_level + config.peak_offset,
+        white_point=255 if config.no_white else white_level,
+        gamma=gamma_correct,
+    )
 
     # if jpeg, set quality to 98
     params = {}
     if config.image_fmt == "jpg":
         params["quality"] = 98
-    adjusted_img.save(dest_path, format=config.image_fmt.upper(), **params)
-    adjusted_img.close()
-    img.close()
+    save_image(adjusted_img, dest_path, config.image_fmt, **params)
     return AutoLevelResult.PROCESSED
 
 
@@ -244,7 +205,7 @@ def _autolevel2_wrapper_star(
 
 @click.command(
     name="autolevel2",
-    help="Automatically adjust the levels of images in a directory using Pillow (experimental)",
+    help="Automatically adjust the levels of images in a directory (experimental)",
     cls=NMangaCommandHandler,
 )
 @options.path_or_archive(disable_archive=True)
@@ -343,14 +304,6 @@ def _autolevel2_wrapper_star(
     default=False,
     help="Use legacy autolevel analysis",
 )
-@click.option(
-    "-um",
-    "--use-magick",
-    "use_magick",  # type: ignore
-    is_flag=True,
-    default=False,
-    help="Use ImageMagick for level adjustment instead of Pillow",
-)
 @options.threads
 @options.recursive
 @time_program
@@ -368,7 +321,6 @@ def autolevel2(
     image_fmt: str,
     no_white: bool,
     legacy: bool,
-    use_magick: bool,
     threads: int,
     recursive: bool,
 ):  # pragma: no cover
@@ -412,7 +364,6 @@ def autolevel2(
             keep_colorspace=keep_colorspace,
             image_fmt=image_fmt,
             no_white=no_white,
-            use_magick=use_magick,
             book_peak_fallback=not no_book_peak_fallback and not legacy,
             book_peak_tolerance=book_peak_tolerance,
         )
@@ -845,46 +796,38 @@ def autolevel3(
         console.info(f"Finished processing {len(candidates)} folders.")
 
 
-def _forcegray_exec(log_q: term.MessageOrInterface, command: list[str]) -> None:
-    output = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # check exit code
-    if output.returncode != 0:
-        cnsl = term.with_thread_queue(log_q)
-        cnsl.error(f"Command {' '.join(command)} failed with exit code {output.returncode}")
+def _forcegray_page(log_q: term.MessageOrInterface, img_path: Path, dest_path: Path) -> None:
+    """Convert one page to grayscale, keeping only its luminance."""
+    cnsl = term.with_thread_queue(log_q)
+    try:
+        save_image(open_image(img_path).load().convert("L"), dest_path, "png")
+    except Exception as exc:
+        cnsl.error(f"Could not convert {img_path.name} to grayscale: {exc}")
 
 
-def _forcegray_exec_star(args: tuple[term.MessageQueue, list[str]]) -> None:
-    return _forcegray_exec(*args)
+def _forcegray_page_star(args: tuple[term.MessageQueue, Path, Path]) -> None:
+    return _forcegray_page(*args)
 
 
 @click.command(
     name="forcegray",
-    help="Force convert all images in a directory to grayscale using ImageMagick",
+    help="Force convert all images in a directory to grayscale",
     cls=NMangaCommandHandler,
 )
 @options.path_or_archive(disable_archive=True)
 @options.dest_output(optional=True)
-@options.magick_path
 @options.threads
 @time_program
 def force_gray(
     path_or_archive: Path,
     dest_output: Path | None,
-    magick_path: str,
     threads: int,
 ):
     """
-    Force convert all images in a directory to grayscale using ImageMagick.
+    Force convert all images in a directory to grayscale.
 
     This will always use PNG as the output format.
     """
-
-    force_search = not _is_default_path(magick_path)
-    magick_exe = test_or_find_magick(magick_path, force_search)
-    if magick_exe is None:
-        console.error("Could not find the magick executable")
-        return 1
-    console.info("Using magick executable: {}".format(magick_exe))
 
     if not path_or_archive.is_dir():
         raise click.BadParameter(
@@ -895,54 +838,46 @@ def force_gray(
     all_files = [file for file, _, _, _ in file_handler.collect_image_from_folder(path_or_archive)]
 
     console.info(f"Found {len(all_files)} files in the directory.")
-    commands: list[list[str]] = []
-    magick_cmd: list[str] = make_prefix_convert(magick_exe)
+    targets: list[tuple[Path, Path]] = []
 
     total_files = len(all_files)
     progress = console.make_progress()
-    task_prep = progress.add_task("Preparing commands...", finished_text="Prepared images", total=total_files)
+    task_prep = progress.add_task("Preparing images...", finished_text="Prepared images", total=total_files)
 
+    in_place = dest_output is None or dest_output == path_or_archive
     for img_path in all_files:
-        if dest_output is not None and dest_output != path_or_archive:
-            # Use the destination output directory
+        if not in_place and dest_output is not None:
             dest_output.mkdir(parents=True, exist_ok=True)
             dest_path = dest_output / img_path.with_suffix(".png").name
         else:
             dest_path = img_path.with_suffix(".png")
-
-        cmd = [
-            *magick_cmd,
-            str(img_path),
-            "-alpha",
-            "off",
-            "-colorspace",
-            "Gray",
-            str(dest_path),
-        ]
-        commands.append(cmd)
+        targets.append((img_path, dest_path))
         progress.update(task_prep, advance=1)
 
     progress.update(task_prep, completed=total_files)
 
-    # Create a backup directory
     backup_dir = path_or_archive / "backup"
     backup_dir.mkdir(parents=True, exist_ok=True)
 
-    task_proc = progress.add_task("Processing images...", finished_text="Processed images", total=len(commands))
+    # An in-place run writes over the source path, so the original is moved out of the way first
+    # and the pages are read back from the backup.
+    if in_place:
+        console.info(f"Backing up original files to {backup_dir}...")
+        moved: list[tuple[Path, Path]] = []
+        for img_path, dest_path in targets:
+            backup_path = backup_dir / img_path.name
+            img_path.rename(backup_path)
+            moved.append((backup_path, dest_path))
+        targets = moved
+        console.info(f"Backed up original files to {backup_dir}.")
+
+    task_proc = progress.add_task("Processing images...", finished_text="Processed images", total=len(targets))
     console.info(f"Using {threads} CPU threads for processing.")
     with threaded_worker(console, lowest_or(threads, all_files)) as (pool, log_q):
-        for _ in pool.imap_unordered(_forcegray_exec_star, [(log_q, cmd) for cmd in commands]):
+        for _ in pool.imap_unordered(_forcegray_page_star, [(log_q, src, dest) for src, dest in targets]):
             progress.update(task_proc, advance=1)
 
-    console.stop_progress(progress, f"Processed {len(commands)} images to grayscale.")
-
-    # Move all original files to backup directory
-    if dest_output is None or dest_output == path_or_archive:
-        console.info(f"Backing up original files to {backup_dir}...")
-        for img_path in all_files:
-            dest_path = backup_dir / img_path.name
-            img_path.rename(dest_path)
-        console.info(f"Backed up original files to {backup_dir}.")
+    console.stop_progress(progress, f"Processed {len(targets)} images to grayscale.")
 
 
 class AutolevelAnalyzeResult(TypedDict):
@@ -954,7 +889,7 @@ class AutolevelAnalyzeResult(TypedDict):
 
 
 def _analyze_levels_wrapper(img_path: Path, config: Autolevel2Config, is_legacy: bool) -> AutolevelAnalyzeResult:
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
     if not is_legacy:
         black_level, white_level, force_gray = find_local_peak(
             img,
@@ -968,7 +903,6 @@ def _analyze_levels_wrapper(img_path: Path, config: Autolevel2Config, is_legacy:
             img, upper_limit=config.upper_limit, skip_white_peaks=config.no_white
         )
 
-    img.close()
     gamma_correct = gamma_correction(black_level)
     return {
         "image": str(img_path),

@@ -45,7 +45,7 @@ from ..common import ColorDetectionKind, SkipActionKind, perform_skip_action
 from ._base import ActionColorMixin, ActionKind, BaseAction, ToolsKind, WorkerContext
 
 if TYPE_CHECKING:
-    from PIL import Image
+    import gambaran
 
     from ...ogsov import MangaColorInference
     from ..models import OrchestratorConfig, VolumeConfig
@@ -197,8 +197,8 @@ def _color_kernel_tools(orchestrator: "OrchestratorConfig") -> dict[str, ToolsKi
     """
     The packages the configured color detection kernel imports.
 
-    Only the ML kernels need anything beyond Pillow: OGSOV runs torch and scipy, OGSOX
-    runs ONNX Runtime. A volume that lists its color pages needs neither.
+    Only the ML kernels need anything beyond numpy: OGSOV runs torch, OGSOX runs ONNX
+    Runtime. A volume that lists its color pages needs neither.
 
     :param orchestrator: The orchestrator configuration
     :return: A dictionary of package names and their kinds
@@ -214,7 +214,6 @@ def _color_kernel_tools(orchestrator: "OrchestratorConfig") -> dict[str, ToolsKi
         }
     return {
         "numpy": ToolsKind.PACKAGE,
-        "scipy": ToolsKind.PACKAGE,
         "torch": ToolsKind.PACKAGE,
     }
 
@@ -375,7 +374,7 @@ class ColorEncoding:
     """The output extension, including the leading dot"""
     name: str
     """The format name used in progress messages"""
-    encode: Callable[["Image.Image"], bytes]
+    encode: Callable[[gambaran.Image], bytes]
     """Encode one loaded page into the output bytes"""
 
 
@@ -518,7 +517,7 @@ class ActionColorConvert(BaseAction, ActionColorMixin, abc.ABC):
         """
 
         return {
-            "jixelli": ToolsKind.PACKAGE,
+            "lukisan": ToolsKind.PACKAGE,
             **_color_kernel_tools(orchestrator),
         }
 
@@ -550,7 +549,7 @@ class ActionJpegBase(ActionColorConvert):
 
 class ActionJpegify(ActionJpegBase):
     """
-    Action to convert images to JPEG format with jixelli (jpegli)
+    Action to convert images to JPEG format with jpegli
     """
 
     model_config = ConfigDict(
@@ -566,7 +565,7 @@ class ActionJpegify(ActionJpegBase):
 
 class ActionColorJpegify(ActionJpegBase):
     """
-    Action to convert the color images to JPEG format with jixelli (jpegli)
+    Action to convert the color images to JPEG format with jpegli
     """
 
     model_config = ConfigDict(
@@ -584,7 +583,7 @@ class ActionColorJpegify(ActionJpegBase):
 
 class ActionJxlify(ActionColorConvert):
     """
-    Action to convert color images to JPEG XL format with jixelli (jixel)
+    Action to convert color images to JPEG XL format with jixel
     """
 
     model_config = ConfigDict(

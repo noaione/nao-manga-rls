@@ -23,16 +23,14 @@ SOFTWARE.
 """
 
 # Image tagging command
-# This file is part of nmanga.
+
 from __future__ import annotations
 
-import subprocess as sp
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
 import rich_click as click
-from click.exceptions import Exit
 
 from nmanga import file_handler
 
@@ -43,83 +41,60 @@ from ..common import (
     format_archive_filename,
     format_volume_text,
     lowest_or,
-    make_metadata_command,
-    make_strip_metadata_command,
     threaded_worker,
 )
 from ..constants import MangaPublication
+from ..metadata import strip_image_metadata, tag_image
 from . import options
 from ._deco import check_config_first, time_program
-from .base import NMangaCommandHandler, is_executeable_global_path, test_or_find_exiftool
+from .base import NMangaCommandHandler
 
 console = term.get_console()
 
 
+def _is_taggable(image_path: Path) -> bool:
+    return image_path.suffix.lower().lstrip(".") in ALLOWED_TAG_EXTENSIONS
+
+
 def _threaded_tagging(
     log_q: term.MessageOrInterface,
-    exiftool_exe: str,
     image_path: Path,
-    archive_filename: str,
+    image_title: str,
     rls_email: str,
 ) -> None:
     """Threaded helper for tagging images"""
-    ext = image_path.suffix.lower().lstrip(".")
-    if ext not in ALLOWED_TAG_EXTENSIONS:
-        cnsl = term.with_thread_queue(log_q)
+    cnsl = term.with_thread_queue(log_q)
+    if not _is_taggable(image_path):
         cnsl.warning(f"Skipping unsupported image format for tagging: {image_path.name}")
         return
-    base_cmd = make_metadata_command(exiftool_exe, archive_filename, rls_email)
-    # `stdin` MUST be redirected: exiftool is a PAR-packed Perl binary that hangs during
-    # startup if it inherits a console stdin handle from a multiprocessing worker process.
-    proc = sp.Popen(
-        [*base_cmd, str(image_path)],
-        stdin=sp.DEVNULL,
-        stdout=sp.DEVNULL,
-        stderr=sp.DEVNULL,
-    )
     try:
-        proc.wait(3.0)  # timeout after 3s, if still running, kill it
-    except sp.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        cnsl = term.with_thread_queue(log_q)
-        cnsl.warning(f"Timed out tagging image: {image_path.name}")
+        tag_image(image_path, title=image_title, email=rls_email)
+    except Exception as exc:
+        cnsl.warning(f"Failed to tag image: {image_path.name} ({exc})")
 
 
-def _threaded_tagging_star(args: tuple[term.MessageQueue, str, Path, str, str]) -> None:
+def _threaded_tagging_star(args: tuple[term.MessageQueue, Path, str, str]) -> None:
     """Star wrapper for threaded tagging"""
     return _threaded_tagging(*args)
 
 
 def _threaded_strip_metadata(
     log_q: term.MessageOrInterface,
-    exiftool_exe: str,
     image_path: Path,
     keep_color_space: bool,
 ) -> None:
     """Threaded helper for stripping all metadata from images"""
-    ext = image_path.suffix.lower().lstrip(".")
-    if ext not in ALLOWED_TAG_EXTENSIONS:
-        cnsl = term.with_thread_queue(log_q)
+    cnsl = term.with_thread_queue(log_q)
+    if not _is_taggable(image_path):
         cnsl.warning(f"Skipping unsupported image format for metadata stripping: {image_path.name}")
         return
-    base_cmd = make_strip_metadata_command(exiftool_exe, keep_color_space)
-    # `stdin` MUST be redirected: exiftool is a PAR-packed Perl binary that hangs during
-    # startup if it inherits a console stdin handle from a multiprocessing worker process.
-    proc = sp.Popen(
-        [*base_cmd, str(image_path)],
-        stdin=sp.DEVNULL,
-        stdout=sp.DEVNULL,
-        stderr=sp.DEVNULL,
-    )
-    # No timeout here: exiftool rewrites the file in place, so killing it mid-write may corrupt the image.
-    return_code = proc.wait()
-    if return_code != 0:
-        cnsl = term.with_thread_queue(log_q)
-        cnsl.warning(f"Failed to strip metadata from image: {image_path.name} (exit code {return_code})")
+    try:
+        strip_image_metadata(image_path, keep_color_space=keep_color_space)
+    except Exception as exc:
+        cnsl.warning(f"Failed to strip metadata from image: {image_path.name} ({exc})")
 
 
-def _threaded_strip_metadata_star(args: tuple[term.MessageQueue, str, Path, bool]) -> None:
+def _threaded_strip_metadata_star(args: tuple[term.MessageQueue, Path, bool]) -> None:
     """Star wrapper for threaded metadata stripping"""
     return _threaded_strip_metadata(*args)
 
@@ -146,7 +121,6 @@ def _threaded_strip_metadata_star(args: tuple[term.MessageQueue, str, Path, bool
 @options.rls_revision
 @options.rls_extra_metadata
 @options.use_bracket_type
-@options.exiftool_path
 @options.threads_alt
 @check_config_first
 @time_program
@@ -162,7 +136,6 @@ def image_tagging(
     rls_revision: int,
     rls_extra_metadata: str | None,
     bracket_type: Literal["square", "round", "curly"],
-    exiftool_path: str,
     threads: int,
 ):  # pragma: no cover
     """
@@ -174,12 +147,6 @@ def image_tagging(
             f"{path_or_archive} is not a directory. Please provide a directory.",
             param_hint="path_or_archive",
         )
-
-    force_search = not is_executeable_global_path(exiftool_path, "exiftool")
-    exiftool_exe = test_or_find_exiftool(exiftool_path, force_search)
-    if exiftool_exe is None:
-        console.error("Exiftool not found, unable to tag image with exif metadata!")
-        raise Exit(1)
 
     current_pst = datetime.now(timezone(timedelta(hours=-8)))
     current_year = manga_year or current_pst.year
@@ -215,7 +182,7 @@ def image_tagging(
     with threaded_worker(console, lowest_or(threads, precollect_images)) as (pool, log_q):
         for _ in pool.imap_unordered(
             _threaded_tagging_star,
-            ((log_q, exiftool_exe, image, archive_filename, rls_email) for image in precollect_images),
+            ((log_q, image, archive_filename, rls_email) for image in precollect_images),
         ):
             progress.update(task, advance=1)
     console.stop_progress(progress, "Tagged all possible images with exif metadata.")
@@ -235,7 +202,6 @@ def image_tagging(
     help="The title of the series",
 )
 @options.rls_email
-@options.exiftool_path
 @options.threads_alt
 @check_config_first
 @time_program
@@ -243,7 +209,6 @@ def image_tagging_raw(
     path_or_archive: Path,
     manga_title: str,
     rls_email: str,
-    exiftool_path: str,
     threads: int,
 ):  # pragma: no cover
     """
@@ -255,12 +220,6 @@ def image_tagging_raw(
             f"{path_or_archive} is not a directory. Please provide a directory.",
             param_hint="path_or_archive",
         )
-
-    force_search = not is_executeable_global_path(exiftool_path, "exiftool")
-    exiftool_exe = test_or_find_exiftool(exiftool_path, force_search)
-    if exiftool_exe is None:
-        console.error("Exiftool not found, unable to tag image with exif metadata!")
-        raise Exit(1)
 
     console.info("Tagging images with exif metadata...")
     progress = console.make_progress()
@@ -275,7 +234,7 @@ def image_tagging_raw(
     with threaded_worker(console, lowest_or(threads, precollect_images)) as (pool, log_q):
         for _ in pool.imap_unordered(
             _threaded_tagging_star,
-            ((log_q, exiftool_exe, image, manga_title, rls_email) for image in precollect_images),
+            ((log_q, image, manga_title, rls_email) for image in precollect_images),
         ):
             progress.update(task, advance=1)
     console.stop_progress(progress, "Tagged all possible images with exif metadata.")
@@ -299,18 +258,16 @@ def image_tagging_raw(
     ),
     panel="Metadata Options",
 )
-@options.exiftool_path
 @options.threads_alt
 @check_config_first
 @time_program
 def image_tagging_strip(
     path_or_archive: Path,
     keep_colorspace: bool,
-    exiftool_path: str,
     threads: int,
 ):  # pragma: no cover
     """
-    Strip all metadata from images with exiftool.
+    Strip all metadata from images.
     """
 
     if not path_or_archive.is_dir():
@@ -318,12 +275,6 @@ def image_tagging_strip(
             f"{path_or_archive} is not a directory. Please provide a directory.",
             param_hint="path_or_archive",
         )
-
-    force_search = not is_executeable_global_path(exiftool_path, "exiftool")
-    exiftool_exe = test_or_find_exiftool(exiftool_path, force_search)
-    if exiftool_exe is None:
-        console.error("Exiftool not found, unable to strip metadata from images!")
-        raise Exit(1)
 
     precollect_images = [file_path for file_path, _, _, _ in file_handler.collect_image_from_folder(path_or_archive)]
     if not precollect_images:
@@ -341,7 +292,7 @@ def image_tagging_strip(
     with threaded_worker(console, lowest_or(threads, precollect_images)) as (pool, log_q):
         for _ in pool.imap_unordered(
             _threaded_strip_metadata_star,
-            ((log_q, exiftool_exe, image, keep_colorspace) for image in precollect_images),
+            ((log_q, image, keep_colorspace) for image in precollect_images),
         ):
             progress.update(task, advance=1)
     console.stop_progress(progress, "Stripped all possible images of their metadata.")

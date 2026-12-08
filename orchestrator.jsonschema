@@ -2,7 +2,7 @@
     "$defs": {
         "ActionAutolevel": {
             "additionalProperties": false,
-            "description": "Action to auto level all images in a volume with Pillow\n\nThis version is \"smarter\" than the CLI version:\n- It would force convert the image to grayscale for half-tones/b&w images before processing\n- A colour page is levelled on its own planes: the VapourSynth chain measures the page's\n  luma and applies the curve to every plane, so nothing is converted to gray first",
+            "description": "Action to auto level all images in a volume with goresan\n\nThis version is \"smarter\" than the CLI version:\n- It would force convert the image to grayscale for half-tones/b&w images before processing\n- A colour page is levelled on its own planes: the VapourSynth chain measures the page's\n  luma and applies the curve to every plane, so nothing is converted to gray first",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -280,7 +280,7 @@
         },
         "ActionColorJpegify": {
             "additionalProperties": false,
-            "description": "Action to convert the color images to JPEG format with jixelli (jpegli)",
+            "description": "Action to convert the color images to JPEG format with jpegli",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -650,7 +650,7 @@
         },
         "ActionJpegify": {
             "additionalProperties": false,
-            "description": "Action to convert images to JPEG format with jixelli (jpegli)",
+            "description": "Action to convert images to JPEG format with jpegli",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -738,7 +738,7 @@
         },
         "ActionJxlify": {
             "additionalProperties": false,
-            "description": "Action to convert color images to JPEG XL format with jixelli (jixel)",
+            "description": "Action to convert color images to JPEG XL format with jixel",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -841,7 +841,7 @@
             "type": "object"
         },
         "ActionLevel": {
-            "description": "Manually level all images in a volume with Pillow",
+            "description": "Manually level all images in a volume with goresan",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -1220,7 +1220,7 @@
         },
         "ActionPosterize": {
             "additionalProperties": false,
-            "description": "Action to posterize all images in a volume with imagemagick or Pillow",
+            "description": "Action to posterize all images in a volume with goresan or VapourSynth",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -1309,10 +1309,9 @@
                     "title": "SSIMULACRA2 Check"
                 },
                 "mode": {
-                    "default": "pillow",
+                    "default": "goresan",
                     "enum": [
-                        "pillow",
-                        "magick",
+                        "goresan",
                         "vapoursynth"
                     ],
                     "title": "The processor to use for posterizing",
@@ -1508,66 +1507,6 @@
                     "default": null,
                     "title": "Gray Rescale Kernel"
                 },
-                "param_a": {
-                    "anyOf": [
-                        {
-                            "type": "number"
-                        },
-                        {
-                            "type": "integer"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "default": null,
-                    "title": "Parameter A"
-                },
-                "param_b": {
-                    "anyOf": [
-                        {
-                            "type": "number"
-                        },
-                        {
-                            "type": "integer"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "default": null,
-                    "title": "Parameter B"
-                },
-                "gray_param_a": {
-                    "anyOf": [
-                        {
-                            "type": "number"
-                        },
-                        {
-                            "type": "integer"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "default": null,
-                    "title": "Gray Parameter A"
-                },
-                "gray_param_b": {
-                    "anyOf": [
-                        {
-                            "type": "number"
-                        },
-                        {
-                            "type": "integer"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "default": null,
-                    "title": "Gray Parameter B"
-                },
                 "threads": {
                     "minimum": 1,
                     "title": "Processing Threads",
@@ -1725,9 +1664,9 @@
                     "title": "Output Format",
                     "type": "string"
                 },
-                "pillow": {
+                "detect": {
                     "default": false,
-                    "title": "Use Python Pillow",
+                    "title": "Detect Spreads Automatically",
                     "type": "boolean"
                 },
                 "threads": {
@@ -1741,7 +1680,7 @@
         },
         "ActionTagging": {
             "additionalProperties": false,
-            "description": "Action to add metadata tags to the images with exiftool\n\nEverything would be derived from the main config so they are not included here.",
+            "description": "Action to add metadata tags to the images with prasasti-gambar\n\nEverything would be derived from the main config so they are not included here.",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -2550,18 +2489,13 @@
                 "hermite",
                 "blackman",
                 "quadratic",
-                "jinc",
-                "sinc",
-                "sincfast",
                 "kaiser",
                 "welsh",
-                "parzen",
                 "bohman",
                 "bartlett",
                 "lagrange",
                 "robidoux",
                 "robidouxsharp",
-                "cosine",
                 "spline"
             ],
             "title": "ResizeKernel",

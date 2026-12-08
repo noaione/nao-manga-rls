@@ -28,8 +28,7 @@ class _ConfigDefaultsT(TypedDict, total=False):
 
 
 class _ConfigExecutableT(TypedDict, total=False):
-    magick_path: str
-    exiftool_path: str
+    pass
 
 
 class _ConfigExperimentsT(TypedDict, total=False):

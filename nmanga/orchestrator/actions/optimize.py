@@ -93,7 +93,7 @@ class ActionOptimize(BaseAction):
             context.terminal.warning(f"No PNG or JPEG images to optimize in {context.current_dir}, skipping.")
             return
         if len(targets) < len(all_images):
-            context.terminal.info(f"Skipping {len(all_images) - len(targets)} images jixelli cannot optimize.")
+            context.terminal.info(f"Skipping {len(all_images) - len(targets)} images lukisan cannot optimize.")
 
         progress = context.terminal.make_progress()
         task = progress.add_task("Optimizing images...", finished_text="Optimized images", total=len(targets))
@@ -135,5 +135,5 @@ class ActionOptimize(BaseAction):
         """
 
         return {
-            "jixelli": ToolsKind.PACKAGE,
+            "lukisan": ToolsKind.PACKAGE,
         }

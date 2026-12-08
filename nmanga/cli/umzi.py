@@ -31,10 +31,10 @@ from pathlib import Path
 from typing import Literal
 
 import rich_click as click
-from PIL import Image
 
 from .. import file_handler, term
 from ..common import AsyncImageWriter
+from ..encoder import load_image
 from ..ml.onnx_backend import denoise_single_image_with_overlap
 from ..ml.onnx_cache import get_data_dir
 from ..ml.tiler import TilingPolicy
@@ -63,8 +63,6 @@ from . import options
 from ._deco import check_config_first, time_program
 from .base import NMangaCommandHandler
 
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 console = term.get_console()
 
 __all__ = ("umzi_group",)
@@ -522,51 +520,50 @@ def infer(
                 for image_file in all_files:
                     output_path = real_output / f"{image_file.stem}.png"
 
-                    with Image.open(image_file) as img_file:
-                        img_file.load()
-                        if tta:
-                            output_image = denoise_single_image_with_overlap(
-                                img_file,
-                                session,  # type: ignore[arg-type]  # TTA uses the shared CPU tiler.
-                                batch_size=batch_size,
+                    img_file = load_image(image_file)
+                    if tta:
+                        output_image = denoise_single_image_with_overlap(
+                            img_file,
+                            session,  # type: ignore[arg-type]  # TTA uses the shared CPU tiler.
+                            batch_size=batch_size,
+                            tile_size=tile_size,
+                            tile_overlap=tile_overlap,
+                            contrast_stretch=contrast_stretch,
+                            tta=True,
+                            background=background,
+                            use_fp32=selected_precision == "fp32",
+                            pad_final_batch=True,
+                            tiling_policy=tiling_policy,
+                        )
+                    else:
+                        page_tile = tile_size
+                        if fit_vram:
+                            page_tile = fit_native_tile_size(
+                                session,
+                                img_file.height,
+                                img_file.width,
                                 tile_size=tile_size,
-                                tile_overlap=tile_overlap,
-                                contrast_stretch=contrast_stretch,
-                                tta=True,
-                                background=background,
-                                use_fp32=selected_precision == "fp32",
-                                pad_final_batch=True,
-                                tiling_policy=tiling_policy,
-                            )
-                        else:
-                            page_tile = tile_size
-                            if fit_vram:
-                                page_tile = fit_native_tile_size(
-                                    session,
-                                    img_file.height,
-                                    img_file.width,
-                                    tile_size=tile_size,
-                                    batch_size=batch_size,
-                                    tile_overlap=tile_overlap,
-                                    tiling=tiling,
-                                    overlap_method=overlap_method,
-                                )
-                                if page_tile != fitted_tile:
-                                    console.info(
-                                        f"Fitting a {img_file.width}x{img_file.height} page into {page_tile}px tiles"
-                                    )
-                                    fitted_tile = page_tile
-                            output_image = run_umzi_tiled_image(
-                                img_file,
-                                session,  # type: ignore[arg-type]  # The native session owns tiled inference.
                                 batch_size=batch_size,
-                                tile_size=page_tile,
                                 tile_overlap=tile_overlap,
                                 tiling=tiling,
                                 overlap_method=overlap_method,
-                                background=background,
-                                contrast_stretch=contrast_stretch,
                             )
+                            if page_tile != fitted_tile:
+                                console.info(
+                                    f"Fitting a {img_file.width}x{img_file.height} page into {page_tile}px tiles"
+                                )
+                                fitted_tile = page_tile
+                        output_image = run_umzi_tiled_image(
+                            img_file,
+                            session,  # type: ignore[arg-type]  # The native session owns tiled inference.
+                            batch_size=batch_size,
+                            tile_size=page_tile,
+                            tile_overlap=tile_overlap,
+                            tiling=tiling,
+                            overlap_method=overlap_method,
+                            background=background,
+                            contrast_stretch=contrast_stretch,
+                        )
 
                     writer.submit(output_image, output_path)
 

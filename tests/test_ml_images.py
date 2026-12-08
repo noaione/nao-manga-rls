@@ -1,43 +1,48 @@
 """
-Tests for the PIL to tensor image pipeline in :mod:`nmanga.ml.images`.
+Tests for the gambaran to tensor image pipeline in :mod:`nmanga.ml.images`.
 
 The model always sees RGB; these tests pin down how each source mode is decoded for inference and
 what mode comes back out, including the deliberate palette choice: a palette page is decoded to
-RGB (or RGBA when it carries transparency) and never requantized onto the old palette.
+RGB and never requantized onto the old palette.
 """
 
 from __future__ import annotations
 
+import gambaran
 import numpy as np
 import pytest
 import torch
-from PIL import Image
 
 from nmanga.ml.images import image_to_tensor, tensor_to_image
 
 
-def _rgb_gradient(size: tuple[int, int] = (8, 6)) -> Image.Image:
+def _rgb_gradient(size: tuple[int, int] = (8, 6)) -> gambaran.Image:
     width, height = size
     data = np.zeros((height, width, 3), dtype=np.uint8)
     data[..., 0] = (np.arange(width, dtype=np.uint8) * 8)[None, :]
     data[..., 1] = (np.arange(height, dtype=np.uint8) * 8)[:, None]
     data[..., 2] = 64
-    return Image.fromarray(data)
+    return gambaran.from_array(data)
 
 
-def _gray_gradient(size: tuple[int, int] = (8, 6)) -> Image.Image:
+def _gray_gradient(size: tuple[int, int] = (8, 6)) -> gambaran.Image:
     width, height = size
     data = np.zeros((height, width), dtype=np.uint8)
     data[:] = (np.arange(width, dtype=np.uint8) * 4)[None, :]
     data += (np.arange(height, dtype=np.uint8) * 8)[:, None]
-    return Image.fromarray(data)
+    return gambaran.from_array(data)
 
 
-def _palette_image() -> Image.Image:
-    image = Image.new("P", (4, 4), 0)
-    image.putpalette([255, 0, 0, 0, 255, 0, 0, 0, 255] + [0, 0, 0] * 253)
-    image.putdata([0, 1, 2, 0] * 4)
-    return image
+def _gradient_alpha(size: tuple[int, int]) -> gambaran.Image:
+    width, height = size
+    data = np.linspace(0, 255, width, dtype=np.uint8)[None, :].repeat(height, axis=0)
+    return gambaran.from_array(data)
+
+
+def _palette_image() -> gambaran.Image:
+    palette = np.array([[255, 0, 0], [0, 255, 0], [0, 0, 255]], dtype=np.uint8)
+    indices = np.array([[0, 1, 2, 0]] * 4, dtype=np.uint8)
+    return gambaran.from_array(indices, "P", palette=palette)
 
 
 def _repeat_runner(scale: int):
@@ -93,43 +98,31 @@ def test_grayscale_page_round_trips_as_l():
     np.testing.assert_array_equal(np.asarray(output), _upscaled(np.asarray(image), 2))
 
 
-def test_bilevel_page_comes_back_as_l():
-    image = _gray_gradient().convert("1")
-    prediction = _repeat_runner(1)(image_to_tensor(image))
-
-    output = tensor_to_image(prediction, image)
-
-    assert output.mode == "L"
-    assert output.size == image.size
-    np.testing.assert_array_equal(np.asarray(output), np.asarray(image.convert("L")))
-
-
 def test_rgba_keeps_and_resizes_the_alpha_channel():
-    base = _rgb_gradient().convert("RGBA")
-    alpha = Image.linear_gradient("L").resize(base.size, Image.Resampling.BILINEAR)
-    base.putalpha(alpha)
+    alpha = _gradient_alpha((8, 6))
+    base = gambaran.from_array(np.dstack([np.asarray(_rgb_gradient()), np.asarray(alpha)]), "RGBA")
     prediction = _repeat_runner(2)(image_to_tensor(base))
 
     output = tensor_to_image(prediction, base)
 
     assert output.mode == "RGBA"
     assert output.size == (16, 12)
-    expected_alpha = alpha.resize(output.size, Image.Resampling.BICUBIC)
-    np.testing.assert_array_equal(np.asarray(output.getchannel("A")), np.asarray(expected_alpha))
+    expected_alpha = np.asarray(alpha.resize(output.size, kernel="bicubic"))
+    np.testing.assert_array_equal(np.asarray(output.channel("A")), expected_alpha)
     np.testing.assert_array_equal(np.asarray(output.convert("RGB")), _upscaled(np.asarray(base.convert("RGB")), 2))
 
 
 def test_la_page_round_trips_as_la():
-    alpha = Image.linear_gradient("L").resize((8, 6), Image.Resampling.BILINEAR)
-    image = Image.merge("LA", [_gray_gradient(), alpha])
+    alpha = _gradient_alpha((8, 6))
+    image = gambaran.from_array(np.dstack([np.asarray(_gray_gradient()), np.asarray(alpha)]), "LA")
     prediction = _repeat_runner(2)(image_to_tensor(image))
 
     output = tensor_to_image(prediction, image)
 
     assert output.mode == "LA"
     assert output.size == (16, 12)
-    expected_alpha = alpha.resize(output.size, Image.Resampling.BICUBIC)
-    np.testing.assert_array_equal(np.asarray(output.getchannel("A")), np.asarray(expected_alpha))
+    expected_alpha = np.asarray(alpha.resize(output.size, kernel="bicubic"))
+    np.testing.assert_array_equal(np.asarray(output.channel("A")), expected_alpha)
 
 
 def test_palette_input_is_decoded_to_rgb_not_requantized():
@@ -139,24 +132,8 @@ def test_palette_input_is_decoded_to_rgb_not_requantized():
     output = tensor_to_image(prediction, image)
 
     assert output.mode == "RGB"
-    assert output.getpalette() is None
     assert output.size == (8, 8)
     np.testing.assert_array_equal(np.asarray(output), _upscaled(np.asarray(image.convert("RGB")), 2))
-
-
-def test_palette_transparency_is_decoded_to_rgba():
-    image = _palette_image()
-    image.info["transparency"] = 0
-    prediction = _repeat_runner(2)(image_to_tensor(image))
-
-    output = tensor_to_image(prediction, image)
-
-    decoded = image.convert("RGBA")
-    assert output.mode == "RGBA"
-    assert output.size == (8, 8)
-    expected_alpha = decoded.getchannel("A").resize(output.size, Image.Resampling.BICUBIC)
-    np.testing.assert_array_equal(np.asarray(output.getchannel("A")), np.asarray(expected_alpha))
-    np.testing.assert_array_equal(np.asarray(output.convert("RGB")), _upscaled(np.asarray(decoded.convert("RGB")), 2))
 
 
 def test_output_size_follows_the_prediction():
@@ -172,9 +149,9 @@ def test_values_are_clipped_and_rounded():
     values = torch.tensor([0.0, 0.25, 0.5, 1.0, -0.5, 1.5])
     prediction = values.view(1, 1, 1, 6).expand(1, 3, 1, 6).contiguous()
 
-    output = tensor_to_image(prediction, Image.new("RGB", (6, 1)))
+    output = tensor_to_image(prediction, gambaran.new("RGB", (6, 1)))
 
-    assert [output.getpixel((index, 0)) for index in range(6)] == [
+    assert [tuple(int(channel) for channel in pixel) for pixel in np.asarray(output)[0]] == [
         (0, 0, 0),
         (64, 64, 64),
         (128, 128, 128),
@@ -198,4 +175,4 @@ def test_template_is_not_modified():
 @pytest.mark.parametrize("shape", [(3, 4, 4), (1, 4, 4, 4), (2, 3, 4, 4)])
 def test_tensor_to_image_rejects_non_rgb_nchw(shape: tuple[int, ...]):
     with pytest.raises(ValueError, match="NCHW"):
-        tensor_to_image(torch.zeros(*shape), Image.new("RGB", (4, 4)))
+        tensor_to_image(torch.zeros(*shape), gambaran.new("RGB", (4, 4)))

@@ -29,13 +29,14 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from PIL import Image
+import gambaran
 from pydantic import BaseModel, ConfigDict, Field, FilePath, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from typing_extensions import Self
 
 from ... import file_handler
 from ...common import AsyncImageWriter, RegexCollection, default_cpu_threads
+from ...encoder import load_image
 from ...ml.backends import InferenceBackend
 from ...ml.contracts import MLDataType, TilingConfig, TorchPreset, TorchRuntimeConfig
 from ...ml.model import CHECKPOINT_SUFFIXES
@@ -257,8 +258,8 @@ class ActionML(BaseAction):
         )
 
     def post_process(
-        self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig", image: Image.Image
-    ) -> Image.Image:
+        self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig", image: gambaran.Image
+    ) -> gambaran.Image:
         """
         Post-process the image after denoising/upscaling
 
@@ -519,7 +520,7 @@ class ActionML(BaseAction):
             torch_runtime = cast("TorchRuntime", session)
             torch_tiling = TilingConfig(tile_size=self.tile_size, tile_overlap=self.tile_overlap)
 
-            def infer_image(img_file: Image.Image) -> Image.Image:
+            def infer_image(img_file: gambaran.Image) -> gambaran.Image:
                 input_tensor = image_to_tensor(img_file)
                 prediction = infer_tensor(
                     input_tensor,
@@ -538,7 +539,7 @@ class ActionML(BaseAction):
                 else not getattr(onnx_session, "use_halfp", False)
             )
 
-            def infer_image(img_file: Image.Image) -> Image.Image:
+            def infer_image(img_file: gambaran.Image) -> gambaran.Image:
                 return denoise_single_image_with_overlap(
                     img_file,
                     onnx_session,  # type: ignore[arg-type]  # UmziSession and UmziSessionPool satisfy the ONNX tiler surface
@@ -574,10 +575,9 @@ class ActionML(BaseAction):
                         current_index += 1
                         continue
 
-                with Image.open(file_path) as img_file:
-                    img_file.load()
-                    output_image = infer_image(img_file)
-                    output_image = self.post_process(context, volume, orchestrator, output_image)
+                img_file = load_image(file_path)
+                output_image = infer_image(img_file)
+                output_image = self.post_process(context, volume, orchestrator, output_image)
 
                 output_path = output_dir / f"{file_path.stem}.png"
                 writer.submit(output_image, output_path)
@@ -681,8 +681,8 @@ class ActionUpscale(ActionML):
         )
 
     def post_process(
-        self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig", image: Image.Image
-    ) -> Image.Image:
+        self, context: WorkerContext, volume: "VolumeConfig", orchestrator: "OrchestratorConfig", image: gambaran.Image
+    ) -> gambaran.Image:
         """
         Post-process the image after denoising/upscaling
 

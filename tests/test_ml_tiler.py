@@ -6,9 +6,9 @@ import types
 from pathlib import Path
 from types import SimpleNamespace
 
+import gambaran
 import numpy as np
 import pytest
-from PIL import Image
 
 from nmanga.ml.onnx_backend import (
     _get_fp16_to_uint8_lut,
@@ -149,57 +149,51 @@ class _VariableSession:
 def test_variable_tiling_reconstructs_exact_scaled_image(width: int, height: int):
     rng = np.random.default_rng(width + height)
     pixels = rng.integers(0, 256, size=(height, width, 3), dtype=np.uint8)
-    page = Image.fromarray(pixels)
+    page = gambaran.from_array(pixels)
     session = _VariableSession()
     policy = TilingPolicy(mode="variable", expand_tolerance=16, bucket_step=16, alignment=4, min_tile_size=8)
 
-    try:
-        result = denoise_single_image_with_overlap(
-            page,
-            session,  # type: ignore[arg-type]
-            batch_size=2,
-            tile_size=64,
-            tile_overlap=16,
-            use_fp32=True,
-            pad_final_batch=True,
-            tiling_policy=policy,
-        )
+    result = denoise_single_image_with_overlap(
+        page,
+        session,  # type: ignore[arg-type]
+        batch_size=2,
+        tile_size=64,
+        tile_overlap=16,
+        use_fp32=True,
+        pad_final_batch=True,
+        tiling_policy=policy,
+    )
 
-        expected = pixels.repeat(2, axis=0).repeat(2, axis=1)
-        assert result.size == (width * 2, height * 2)
-        np.testing.assert_array_equal(np.asarray(result), expected)
-    finally:
-        page.close()
+    expected = pixels.repeat(2, axis=0).repeat(2, axis=1)
+    assert result.size == (width * 2, height * 2)
+    np.testing.assert_array_equal(np.asarray(result), expected)
 
 
 def test_variable_tiling_absorbs_slivers_and_avoids_over_padding_minority_batches():
     # 136x136 with tile=64, overlap=0, expand=16 -> 2x2 grid of (64, 64), (64, 72), (72, 64), (72, 72)
     # instead of 3x3=9 fixed tiles; each 1-tile minority group runs batch=1 even with batch_size=8.
-    page = Image.new("RGB", (136, 136), (12, 34, 56))
+    page = gambaran.new("RGB", (136, 136), (12, 34, 56))
     session = _VariableSession()
     policy = TilingPolicy(mode="variable", expand_tolerance=16, alignment=2)
 
-    try:
-        result = denoise_single_image_with_overlap(
-            page,
-            session,  # type: ignore[arg-type]
-            batch_size=8,
-            tile_size=64,
-            tile_overlap=0,
-            use_fp32=True,
-            pad_final_batch=True,
-            tiling_policy=policy,
-        )
+    result = denoise_single_image_with_overlap(
+        page,
+        session,  # type: ignore[arg-type]
+        batch_size=8,
+        tile_size=64,
+        tile_overlap=0,
+        use_fp32=True,
+        pad_final_batch=True,
+        tiling_policy=policy,
+    )
 
-        assert result.size == (272, 272)
-        assert session.calls == [
-            (1, 3, 64, 64),
-            (1, 3, 64, 72),
-            (1, 3, 72, 64),
-            (1, 3, 72, 72),
-        ]
-    finally:
-        page.close()
+    assert result.size == (272, 272)
+    assert session.calls == [
+        (1, 3, 64, 64),
+        (1, 3, 64, 72),
+        (1, 3, 72, 64),
+        (1, 3, 72, 72),
+    ]
 
 
 def test_variable_tiling_rejects_fixed_spatial_model():
@@ -207,18 +201,15 @@ def test_variable_tiling_rejects_fixed_spatial_model():
         def get_inputs(self):
             return [SimpleNamespace(name="input", shape=(1, 3, 64, 64), type="tensor(float32)")]
 
-    page = Image.new("RGB", (80, 80))
-    try:
-        with pytest.raises(ValueError, match="dynamic spatial"):
-            denoise_single_image_with_overlap(
-                page,
-                _FixedSpatialSession(),  # type: ignore[arg-type]
-                tile_size=64,
-                tile_overlap=0,
-                tiling_policy=TilingPolicy(mode="variable"),
-            )
-    finally:
-        page.close()
+    page = gambaran.new("RGB", (80, 80))
+    with pytest.raises(ValueError, match="dynamic spatial"):
+        denoise_single_image_with_overlap(
+            page,
+            _FixedSpatialSession(),  # type: ignore[arg-type]
+            tile_size=64,
+            tile_overlap=0,
+            tiling_policy=TilingPolicy(mode="variable"),
+        )
 
 
 # --------------------------------------------------------------------------------------
@@ -361,27 +352,24 @@ def test_grayscale_and_contrast_stretch_roundtrip_through_chw_canvas():
             return [np.ascontiguousarray(feeds["input"])]
 
     pixels = np.linspace(40, 200, 48 * 32, dtype=np.uint8).reshape(32, 48)
-    page = Image.fromarray(pixels, mode="L")
-    try:
-        plain = denoise_single_image_with_overlap(
-            page,
-            _GrayscaleSession(),  # type: ignore[arg-type]
-            tile_size=16,
-            tile_overlap=0,
-            tiling_policy=TilingPolicy(mode="variable"),
-        )
-        stretched = denoise_single_image_with_overlap(
-            page,
-            _GrayscaleSession(),  # type: ignore[arg-type]
-            tile_size=16,
-            tile_overlap=4,
-            contrast_stretch=True,
-            tiling_policy=TilingPolicy(mode="variable"),
-        )
-        assert plain.mode == "L"
-        np.testing.assert_array_equal(np.asarray(plain), pixels)
-        assert stretched.mode == "L"
-        assert np.asarray(stretched).min() == 0
-        assert np.asarray(stretched).max() == 255
-    finally:
-        page.close()
+    page = gambaran.from_array(pixels)
+    plain = denoise_single_image_with_overlap(
+        page,
+        _GrayscaleSession(),  # type: ignore[arg-type]
+        tile_size=16,
+        tile_overlap=0,
+        tiling_policy=TilingPolicy(mode="variable"),
+    )
+    stretched = denoise_single_image_with_overlap(
+        page,
+        _GrayscaleSession(),  # type: ignore[arg-type]
+        tile_size=16,
+        tile_overlap=4,
+        contrast_stretch=True,
+        tiling_policy=TilingPolicy(mode="variable"),
+    )
+    assert plain.mode == "L"
+    np.testing.assert_array_equal(np.asarray(plain), pixels)
+    assert stretched.mode == "L"
+    assert np.asarray(stretched).min() == 0
+    assert np.asarray(stretched).max() == 255

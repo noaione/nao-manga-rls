@@ -1,5 +1,5 @@
 # (c) 2025- anon & ryou, Unknown license
-# The only changes by me is replacing OpenCV with PIL
+# The only changes by me is replacing OpenCV with NumPy
 # and making some imports lazy to reduce the initial load time of the CLI
 
 from __future__ import annotations
@@ -8,14 +8,14 @@ import math
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from io import BytesIO
 from os import PathLike
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
-from PIL import Image, ImageChops
+import gambaran
 
+from .encoder import open_image
 from .lazy import get_numpy, get_torch
 from .ml.ort import get_onnxruntime
 
@@ -69,12 +69,8 @@ class OGSOV(MangaColorInference):
         np = get_numpy()
         torch = get_torch()
 
-        from scipy.stats import kurtosis, skew
-
         self.__np = np
         self.__torch = torch
-        self.__skew = skew
-        self.__kurtosis = kurtosis
 
         # load the weights
         loaded_data_dict = np.load(weights_file, allow_pickle=False)
@@ -196,8 +192,7 @@ class OGSOV(MangaColorInference):
         med = float(self.__np.median(integer_vectors) / median_scaler)
 
         # moments
-        skw = float(self.__skew(remaning_vectors))
-        krt = float(self.__kurtosis(remaning_vectors))
+        skw, krt = _skew_and_kurtosis(self.__np, remaning_vectors)
 
         # get the quantiles valuse
         quantiles = self.__np.percentile(remaning_vectors, [0, 25, 50, 75, 100])
@@ -350,6 +345,17 @@ class OGSOV(MangaColorInference):
         # return the prediction
         is_input_color = bool(predicted_class)
         return is_input_color, predicted_confidence
+
+
+def _skew_and_kurtosis(np, values: "ndarray") -> tuple[float, float]:
+    """Population skewness and excess kurtosis, matching scipy's biased estimators."""
+    centered = values.astype(np.float64) - float(values.mean())
+    m2 = float(np.mean(centered**2))
+    if m2 <= 0.0:
+        return 0.0, 0.0
+    m3 = float(np.mean(centered**3))
+    m4 = float(np.mean(centered**4))
+    return m3 / m2**1.5, m4 / (m2 * m2) - 3.0
 
 
 def _ogsox_session(fpath: PathLike) -> "InferenceSession":
@@ -617,36 +623,30 @@ def is_grayscale_palette(palette: list[int]) -> bool:
     return True
 
 
-def detect_image_color(img: Image.Image) -> DetectedColor:
+def detect_image_color(img: gambaran.Image) -> DetectedColor:
     """
     Basic color detection, very fast but not very accurate, can be used as a pre-check before the ML-based detection.
     """
 
     if img.mode == "P":
-        # is gray palette
-        palette = img.getpalette(rawmode=None)
-        if palette is not None and is_grayscale_palette(palette):
+        palette = img.palette
+        if palette is not None and is_grayscale_palette(get_numpy().asarray(palette)[:, :3].ravel().tolist()):
             return DetectedColor(False, 100, "is grayscale palette", True)
 
-    if img.mode in {"1", "L", "LA", "La", "I", "F"} or img.mode.startswith("I;16"):
+    if img.mode in {"L", "LA", "F"}:
         return DetectedColor(False, 100, "is grayscale mode", False)
 
-    is_rgba = img.mode in {"RGBA", "RGBa"}
-    if img.mode == "RGB" or is_rgba:
-        if is_rgba:
-            img = img.convert("RGB")
-        rgb = img.split()
-        if (
-            ImageChops.difference(rgb[0], rgb[1]).getextrema()[1] == 0
-            and ImageChops.difference(rgb[0], rgb[2]).getextrema()[1] == 0
-        ):
+    if img.mode in {"RGB", "RGBA"}:
+        np = get_numpy()
+        pixels = np.asarray(img)
+        if np.array_equal(pixels[..., 0], pixels[..., 1]) and np.array_equal(pixels[..., 0], pixels[..., 2]):
             return DetectedColor(False, 100, "is grayscale RGB", True)
 
     return DetectedColor(True, 0, None, False)
 
 
 def _detect_image_color_ml_image(
-    image: Image.Image, *, kernel: MangaColorInference, fast_method: bool
+    image: gambaran.Image, *, kernel: MangaColorInference, fast_method: bool
 ) -> DetectedColor:
     import numpy as np
 
@@ -671,8 +671,7 @@ def detect_image_color_ml(img_bytes: bytes, *, kernel: MangaColorInference, fast
     :return: The detection result
     """
 
-    with Image.open(BytesIO(img_bytes)) as image:
-        return _detect_image_color_ml_image(image, kernel=kernel, fast_method=fast_method)
+    return _detect_image_color_ml_image(gambaran.open(img_bytes).load(), kernel=kernel, fast_method=fast_method)
 
 
 def detect_image_color_ml_from_path(
@@ -687,8 +686,7 @@ def detect_image_color_ml_from_path(
     :return: The detection result
     """
 
-    with Image.open(image_path) as image:
-        return _detect_image_color_ml_image(image, kernel=kernel, fast_method=fast_method)
+    return _detect_image_color_ml_image(open_image(image_path).load(), kernel=kernel, fast_method=fast_method)
 
 
 def _detect_image_color_ml_path(image: Path, kernel: MangaColorInference, fast_method: bool) -> DetectedColor:

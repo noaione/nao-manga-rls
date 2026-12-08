@@ -40,7 +40,7 @@ from ..orchestrator import *
 from ..vapour import vs_find_missing_plugins
 from . import options
 from ._deco import check_config_first, time_program
-from .base import NMangaCommandHandler, test_or_find_exiftool, test_or_find_magick
+from .base import NMangaCommandHandler
 
 console = term.get_console()
 
@@ -49,8 +49,6 @@ def _detect_required_tools(
     actions: "Sequence[Actions]",
     *,
     orchestrator: "OrchestratorConfig",
-    magick_path: str,
-    exiftool_path: str,
 ) -> dict[str, str]:
     """
     Detect all the tools required by the given actions.
@@ -78,18 +76,10 @@ def _detect_required_tools(
                         raise click.Abort()
                     tested_pkg.add(tool_name)
                 case ToolsKind.BINARY:
-                    match tool_name:
-                        case "magick":
-                            tool_path = test_or_find_magick(magick_path)
-                        case "exiftool":
-                            tool_path = test_or_find_exiftool(exiftool_path)
-                        case _:
-                            console.error(f"Unknown tool '{tool_name}' for action '{action_name}'!")
-                            raise click.Abort()
-                    if tool_path is None:
-                        console.error(f"Required binary '{tool_name}' for action '{action_name}' not found!")
-                        raise click.Abort()
-                    toolsets[tool_name] = tool_path
+                    # Nothing needs an external binary any more; the serik.at toolkit replaced
+                    # ImageMagick and exiftool.
+                    console.error(f"Unknown tool '{tool_name}' for action '{action_name}'!")
+                    raise click.Abort()
                 case ToolsKind.VAPOURSYNTH:
                     if tool_name in tested_vs_pkg:
                         continue
@@ -313,14 +303,10 @@ def orchestrator_generate(
     required=True,
     type=click.Path(resolve_path=True, file_okay=True, dir_okay=False, path_type=Path),
 )
-@options.magick_path
-@options.exiftool_path
 @check_config_first
 @time_program
 def orchestrator_runner(
     input_file: Path,
-    magick_path: str,
-    exiftool_path: str,
 ):
     if not input_file.exists():
         console.error(f"{input_file} does not exist, please provide a valid file")
@@ -335,8 +321,6 @@ def orchestrator_runner(
     toolsets = _detect_required_tools(
         config.actions,
         orchestrator=config,
-        magick_path=magick_path,
-        exiftool_path=exiftool_path,
     )
 
     input_dir = full_base / Path(config.base_path)
@@ -437,8 +421,6 @@ def orchestrator_runner(
     help="Only show what each action would do without touching any file",
     panel="Execution Options",
 )
-@options.magick_path
-@options.exiftool_path
 @check_config_first
 @time_program
 def orchestrator_run_target(
@@ -449,8 +431,6 @@ def orchestrator_run_target(
     rls_revision: int,
     rls_extra_metadata: str | None,
     dry_run: bool,
-    magick_path: str,
-    exiftool_path: str,
 ):
     with config_file.open("r", encoding="utf-8") as f:
         config = OrchestratorConfig.model_validate_json(f.read(), strict=True)
@@ -478,8 +458,6 @@ def orchestrator_run_target(
     toolsets = _detect_required_tools(
         list(action_maps.values()),
         orchestrator=config,
-        magick_path=magick_path,
-        exiftool_path=exiftool_path,
     )
 
     context = WorkerContext(

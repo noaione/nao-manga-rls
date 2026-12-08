@@ -26,15 +26,15 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, TypedDict
 
-from PIL import Image
 from pydantic import ConfigDict, Field
 
 from ... import file_handler, term
 from ...common import RegexCollection, default_cpu_threads, lowest_or, threaded_worker
-from ...spreads import SpreadDirection, join_spreads, join_spreads_imagemagick, select_exts
-from ._base import ActionKind, BaseAction, ToolsKind, WorkerContext
+from ...encoder import open_image, save_image
+from ...spreads import SpreadDirection, detect_spreads, join_spreads, select_exts
+from ._base import ActionKind, BaseAction, WorkerContext
 
 if TYPE_CHECKING:
     from ..models import OrchestratorConfig, VolumeConfig
@@ -53,7 +53,6 @@ def _runner_image_spreads_threaded(
     current_dir: Path,
     spread_key: str,
     images: _SpreadStuff,
-    imagick: str,
     action: "ActionSpreads",
 ) -> None:
     cnsl = term.with_thread_queue(log_q)
@@ -62,39 +61,24 @@ def _runner_image_spreads_threaded(
         cnsl.warning(f"Spread {spread_key} has less than 2 images, skipping...")
         return
 
-    if action.pillow:
-        # Load all images
-        all_img_paths = [pp for pp in images["images"]]
-        loaded_images = [Image.open(p) for p in all_img_paths]
+    all_img_paths = list(images["images"])
+    loaded_images = [open_image(p).load() for p in all_img_paths]
 
-        joined_image = join_spreads(loaded_images, action.direction)
-        extension = select_exts(all_img_paths)
-        if action.output_fmt != "auto":
-            extension = f".{action.output_fmt.lower()}"
-        final_filename += extension
+    joined_image = join_spreads(loaded_images, action.direction)
+    extension = select_exts(all_img_paths)
+    if action.output_fmt != "auto":
+        extension = f".{action.output_fmt.lower()}"
+    final_filename += extension
 
-        joined_image.save(current_dir / final_filename, quality=int(action.quality))
-
-        # Close all images
-        for im in loaded_images:
-            im.close()
-        joined_image.close()
+    dest_path = current_dir / final_filename
+    if extension in {".jpg", ".jpeg"}:
+        save_image(joined_image, dest_path, quality=int(action.quality))
     else:
-        temp_filename = join_spreads_imagemagick(
-            images=images["images"],
-            output_directory=current_dir,
-            quality=action.quality,
-            direction=action.direction,
-            output_format=action.output_fmt,
-            magick_path=imagick,
-        )
-
-        input_name = current_dir / temp_filename
-        input_name.rename(current_dir / final_filename)
+        save_image(joined_image, dest_path)
 
 
 def _runner_image_spreads_threaded_star(
-    args: tuple[term.MessageQueue, Path, str, _SpreadStuff, str, "ActionSpreads"],
+    args: tuple[term.MessageQueue, Path, str, _SpreadStuff, "ActionSpreads"],
 ) -> None:
     return _runner_image_spreads_threaded(*args)
 
@@ -121,8 +105,11 @@ class ActionSpreads(BaseAction):
     """The quality of the output images"""
     output_fmt: Literal["auto", "jpg", "png"] = Field("auto", title="Output Format")
     """The output format of the joined images, auto will use the parent extensions"""
-    pillow: bool = Field(False, title="Use Python Pillow")
-    """Whether to use Pillow for joining spreads instead of ImageMagick"""
+    detect: bool = Field(False, title="Detect Spreads Automatically")
+    """
+    Detect the spreads from the pages instead of reading them from the volume configuration;
+    the volume's own `spreads` list still wins when it has one
+    """
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
     """The number of threads to use for processing"""
 
@@ -139,24 +126,20 @@ class ActionSpreads(BaseAction):
             context.terminal.info(f"- Spread Direction: {self.direction.value}")
             context.terminal.info(f"- Output Quality: {self.quality}")
             context.terminal.info(f"- Output Format: {self.output_fmt}")
-            context.terminal.info(f"- Use Pillow: {'Yes' if self.pillow else 'No'}")
+            context.terminal.info(f"- Detect Spreads: {'Yes' if self.detect else 'No'}")
             context.terminal.info(f"- Processing Threads: {self.threads}")
-            return
-
-        if not volume.spreads:
-            context.terminal.warning(f"No spreads found for volume {volume.number_display}, skipping spreads action.")
             return
 
         if not context.current_dir.exists():
             context.terminal.warning(f"Current directory {context.current_dir} does not exist, skipping spread join.")
             return
 
-        imagick = context.toolsets.get("magick")
-        if imagick is None and not self.pillow:
-            context.terminal.error(
-                "ImageMagick 'magick' tool not found in toolsets, cannot proceed with spreads action."
-            )
-            raise RuntimeError("ImageMagick 'magick' tool not found in toolsets.")
+        spread_ranges = volume.spreads
+        if not spread_ranges and self.detect:
+            spread_ranges = self._detect_spreads(context, volume)
+        if not spread_ranges:
+            context.terminal.warning(f"No spreads found for volume {volume.number_display}, skipping spreads action.")
+            return
 
         exported_images: dict[str, _SpreadStuff] = {}
         page_re = RegexCollection.page_re()
@@ -174,7 +157,7 @@ class ActionSpreads(BaseAction):
                 # Already joined spread
                 continue
             first_part = int(first_part)
-            for spread_start, spread_end in volume.spreads:
+            for spread_start, spread_end in spread_ranges:
                 if spread_start <= first_part <= spread_end:
                     spread_key = f"{spread_start:03d}-{spread_end:03d}"
                     if spread_key not in exported_images:
@@ -199,10 +182,7 @@ class ActionSpreads(BaseAction):
         with threaded_worker(context.terminal, lowest_or(self.threads, exported_images)) as (pool, log_q):
             for _ in pool.imap_unordered(
                 _runner_image_spreads_threaded_star,
-                [
-                    (log_q, context.current_dir, spread, images, cast(str, imagick), self)
-                    for spread, images in exported_images.items()
-                ],
+                [(log_q, context.current_dir, spread, images, self) for spread, images in exported_images.items()],
             ):
                 progress.update(task, advance=1)
 
@@ -220,6 +200,24 @@ class ActionSpreads(BaseAction):
             for img_path in image_data["images"]:
                 shutil.move(img_path, backup_dir / img_path.name)
 
+    def _detect_spreads(self, context: WorkerContext, volume: "VolumeConfig") -> list[tuple[int, int]]:
+        """Detect the spreads from the pages in the current directory."""
+        page_re = RegexCollection.page_re()
+        pages = {}
+        for image_file, _, _, _ in file_handler.collect_image_from_folder(context.current_dir):
+            title_match = page_re.match(image_file.stem)
+            if title_match is None or title_match.group("b"):
+                continue
+            pages[int(title_match.group("a"))] = open_image(image_file)
+
+        if len(pages) < 2:
+            return []
+        context.terminal.info(f"Detecting spreads across {len(pages)} pages...")
+        results = detect_spreads(pages, rtl=self.direction == SpreadDirection.RTL, threads=self.threads)
+        context.terminal.info(f"Detected {len(results)} spreads.")
+        # The range lookup below wants the lower page first, whatever side it sits on.
+        return [(min(result.left, result.right), max(result.left, result.right)) for result in results]
+
     def get_tools(self, orchestrator: "OrchestratorConfig"):
         """
         Get the required tools for the action
@@ -228,9 +226,4 @@ class ActionSpreads(BaseAction):
         :return: A dictionary of tool names and their kinds
         """
 
-        if self.pillow:
-            return {}
-
-        return {
-            "magick": ToolsKind.BINARY,
-        }
+        return {}

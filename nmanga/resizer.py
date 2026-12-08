@@ -24,15 +24,11 @@ SOFTWARE.
 
 from __future__ import annotations
 
-from array import array
-from dataclasses import dataclass
 from enum import Enum
-from io import BytesIO
-from typing import Literal, cast, overload
+from typing import TYPE_CHECKING, Literal, cast, overload
 
-from cykooz_resizer import FilterType, ImageData, PixelType, ResizeAlg, ResizeOptions, Resizer
-from PIL import Image, ImageMath
-from wand.image import Image as WandImage
+if TYPE_CHECKING:
+    import gambaran
 
 __all__ = (
     "ResizeKernel",
@@ -40,111 +36,6 @@ __all__ = (
     "ResizeTarget",
     "rescale_image",
 )
-
-
-_SRGB_TO_LINEAR_LUT = tuple(
-    value / 255 / 12.92 if value / 255 <= 0.04045 else ((value / 255 + 0.055) / 1.055) ** 2.4 for value in range(256)
-)
-_LINEAR_TO_SRGB_16_LUT = tuple(
-    round(
-        (value / 65535 * 12.92 if value / 65535 <= 0.0031308 else (1.055 * (value / 65535) ** (1 / 2.4) - 0.055)) * 255
-    )
-    for value in range(65536)
-)
-
-
-@dataclass
-class WandParamMap:
-    a: str | None = None
-    b: str | None = None
-
-
-class WandResizeKernel(str, Enum):
-    Hermite = "hermite"
-    Hanning = "hanning"
-    Hamming = "hamming"
-    Blackman = "blackman"
-    Quadratic = "quadratic"
-    Cubic = "cubic"
-    Jinc = "jinc"
-    Sinc = "sinc"
-    SincFast = "sincfast"
-    Kaiser = "kaiser"
-    Welsh = "welsh"
-    Parzen = "parzen"
-    Bohman = "bohman"
-    Bartlett = "bartlett"
-    Lagrange = "lagrange"
-    Lanczos = "lanczos"
-    LanczosSharp = "lanczossharp"
-    Robidoux = "robidoux"
-    RobidouxSharp = "robidouxsharp"
-    Cosine = "cosine"
-    Spline = "spline"
-
-
-# Basically since our CLI would have --param-a and --param-b for extra parameters for certain kernels
-WAND_PARAM_MAPPINGS = {
-    "lanczos": WandParamMap(a="support", b="scale-blur"),  # Blur for "sharp" variant
-    "lanczossharp": WandParamMap(a="support"),
-    "cubic": WandParamMap(a="B", b="C"),
-    "spline": WandParamMap(a="lobes"),
-    "sinc": WandParamMap(a="support"),
-    "sincfast": WandParamMap(a="support"),
-    "kaiser": WandParamMap(a="lobes", b="kaiser-beta"),
-    "hanning": WandParamMap(a="window-support"),
-    "hamming": WandParamMap(a="window-support"),
-    "lagrange": WandParamMap(a="support"),
-    "robidoux": WandParamMap(a="lobes"),
-    "robidouxsharp": WandParamMap(a="lobes"),
-}
-
-
-class WandResizeOptions:
-    def __init__(self, kernel: WandResizeKernel, filters: dict[str, float | int] | None = None):
-        self.kernel = kernel
-        self.filters = filters or {}
-
-    def apply_filters(self, param_a: float | int | None, param_b: float | int | None) -> dict[str, float | int]:
-        mapping = WAND_PARAM_MAPPINGS.get(self.kernel.value)
-        if not mapping:
-            raise ValueError(f"No parameter mapping defined for kernel {self.kernel}")
-        filters = {}
-        if mapping.a and param_a is not None:
-            filters["filter:" + mapping.a] = param_a
-        if mapping.b and param_b is not None:
-            filters["filter:" + mapping.b] = param_b
-        return filters
-
-    def resize_image(
-        self,
-        img: Image.Image,
-        width: int,
-        height: int,
-        *,
-        param_a: float | int | None = None,
-        param_b: float | int | None = None,
-    ) -> Image.Image:
-        filters = self.apply_filters(param_a, param_b)
-        # wand's channel_map uses 'I' (intensity) for grayscale and 'IA' for grayscale+alpha
-        wand_channel_map = {"L": "I", "LA": "IA"}.get(img.mode, img.mode)
-        if img.mode == "F":
-            # Float samples are normalized to [0, 1] for ImageMagick. Keep the result
-            # in float form so the linear-light path does not get quantized through PNG.
-            with WandImage.from_array(img, channel_map="I", storage="float") as wand_img:
-                for filter_name, filter_value in filters.items():
-                    wand_img.artifacts[filter_name] = filter_value  # type: ignore
-                wand_img.resize(width, height, filter=self.kernel.value)
-                pixels = array("f", wand_img.export_pixels(channel_map="I", storage="float"))
-                return Image.frombytes("F", (width, height), pixels.tobytes())
-
-        with WandImage.from_array(img, channel_map=wand_channel_map) as wand_img:
-            # Apply the filters as needed based on the kernel
-            for filter_name, filter_value in filters.items():
-                wand_img.artifacts[filter_name] = filter_value  # type: ignore
-            wand_img.resize(width, height, filter=self.kernel.value)
-            bytes_data = BytesIO(wand_img.make_blob("png"))  # type: ignore
-            return Image.open(bytes_data).convert(img.mode)
 
 
 class ResizeKernel(str, Enum):
@@ -180,18 +71,10 @@ class ResizeKernel(str, Enum):
     """Blackman resampling"""
     Quadratic = "quadratic"
     """Quadratic resampling"""
-    Jinc = "jinc"
-    """Jinc resampling, which is a windowed sinc function that can provide good results for downscaling"""
-    Sinc = "sinc"
-    """Sinc resampling"""
-    SincFast = "sincfast"
-    """SincFast is a faster, less accurate version of the Sinc kernel"""
     Kaiser = "kaiser"
     """Kaiser resampling"""
     Welsh = "welsh"
     """Welsh resampling"""
-    Parzen = "parzen"
-    """Parzen resampling"""
     Bohman = "bohman"
     """Bohman resampling"""
     Bartlett = "bartlett"
@@ -202,81 +85,38 @@ class ResizeKernel(str, Enum):
     """Robidoux resampling, similar to Lanczos"""
     RobidouxSharp = "robidouxsharp"
     """Robidoux resampling with sharper results, typically by adjusting the blurring factor"""
-    Cosine = "cosine"
-    """Cosine resampling"""
     Spline = "spline"
-    """Spline resampling"""
+    """Cubic spline resampling"""
 
-    def to_resample(self) -> Image.Resampling | ResizeOptions | WandResizeOptions:
-        match self:
-            case ResizeKernel.Nearest:
-                return ResizeOptions(
-                    resize_alg=ResizeAlg.nearest(),
-                )
-            case ResizeKernel.Box:
-                return ResizeOptions(
-                    resize_alg=ResizeAlg.convolution(FilterType.box),
-                )
-            case ResizeKernel.Bicubic:
-                return WandResizeOptions(kernel=WandResizeKernel.Cubic)
-            case ResizeKernel.Bilinear:
-                return ResizeOptions(
-                    resize_alg=ResizeAlg.convolution(FilterType.bilinear),
-                )
-            case ResizeKernel.CatmullRom:
-                return ResizeOptions(
-                    resize_alg=ResizeAlg.convolution(FilterType.catmull_rom),
-                )
-            case ResizeKernel.Mitchell:
-                return ResizeOptions(
-                    resize_alg=ResizeAlg.convolution(FilterType.mitchell),
-                )
-            case ResizeKernel.Gaussian:
-                return ResizeOptions(
-                    resize_alg=ResizeAlg.convolution(FilterType.gaussian),
-                )
-            case ResizeKernel.Lanczos:
-                return WandResizeOptions(kernel=WandResizeKernel.Lanczos)
-            case ResizeKernel.LanczosSharp:
-                return WandResizeOptions(kernel=WandResizeKernel.LanczosSharp)
-            case ResizeKernel.Hamming:
-                return WandResizeOptions(kernel=WandResizeKernel.Hamming)
-            case ResizeKernel.Hanning:
-                return WandResizeOptions(kernel=WandResizeKernel.Hanning)
-            case ResizeKernel.Hermite:
-                return WandResizeOptions(kernel=WandResizeKernel.Hermite)
-            case ResizeKernel.Blackman:
-                return WandResizeOptions(kernel=WandResizeKernel.Blackman)
-            case ResizeKernel.Quadratic:
-                return WandResizeOptions(kernel=WandResizeKernel.Quadratic)
-            case ResizeKernel.Jinc:
-                return WandResizeOptions(kernel=WandResizeKernel.Jinc)
-            case ResizeKernel.Sinc:
-                return WandResizeOptions(kernel=WandResizeKernel.Sinc)
-            case ResizeKernel.SincFast:
-                return WandResizeOptions(kernel=WandResizeKernel.SincFast)
-            case ResizeKernel.Kaiser:
-                return WandResizeOptions(kernel=WandResizeKernel.Kaiser)
-            case ResizeKernel.Welsh:
-                return WandResizeOptions(kernel=WandResizeKernel.Welsh)
-            case ResizeKernel.Parzen:
-                return WandResizeOptions(kernel=WandResizeKernel.Parzen)
-            case ResizeKernel.Bohman:
-                return WandResizeOptions(kernel=WandResizeKernel.Bohman)
-            case ResizeKernel.Bartlett:
-                return WandResizeOptions(kernel=WandResizeKernel.Bartlett)
-            case ResizeKernel.Lagrange:
-                return WandResizeOptions(kernel=WandResizeKernel.Lagrange)
-            case ResizeKernel.Robidoux:
-                return WandResizeOptions(kernel=WandResizeKernel.Robidoux)
-            case ResizeKernel.RobidouxSharp:
-                return WandResizeOptions(kernel=WandResizeKernel.RobidouxSharp)
-            case ResizeKernel.Cosine:
-                return WandResizeOptions(kernel=WandResizeKernel.Cosine)
-            case ResizeKernel.Spline:
-                return WandResizeOptions(kernel=WandResizeKernel.Spline)
-            case _:
-                raise ValueError(f"Unsupported resize kernel: {self.value}")
+    def to_gambaran(self) -> str:
+        """The gambaran kernel name for this resampler."""
+        return _GAMBARAN_KERNELS[self]
+
+
+_GAMBARAN_KERNELS: dict[ResizeKernel, str] = {
+    ResizeKernel.Nearest: "nearest",
+    ResizeKernel.Box: "box",
+    ResizeKernel.Bicubic: "bicubic",
+    ResizeKernel.Bilinear: "bilinear",
+    ResizeKernel.CatmullRom: "catmull-rom",
+    ResizeKernel.Mitchell: "mitchell-netravalli",
+    ResizeKernel.Gaussian: "gaussian",
+    ResizeKernel.Lanczos: "lanczos3",
+    ResizeKernel.LanczosSharp: "ewa-lanczos-sharp",
+    ResizeKernel.Hamming: "hamming",
+    ResizeKernel.Hanning: "hanning",
+    ResizeKernel.Hermite: "hermite",
+    ResizeKernel.Blackman: "blackman",
+    ResizeKernel.Quadratic: "quadric",
+    ResizeKernel.Kaiser: "kaiser",
+    ResizeKernel.Welsh: "welch",
+    ResizeKernel.Bohman: "bohman",
+    ResizeKernel.Bartlett: "bartlett",
+    ResizeKernel.Lagrange: "lagrange3",
+    ResizeKernel.Robidoux: "robidoux",
+    ResizeKernel.RobidouxSharp: "robidoux-sharp",
+    ResizeKernel.Spline: "spline36",
+}
 
 
 class ResizeMode(str, Enum):
@@ -390,8 +230,8 @@ class ResizeTarget:
             case ResizeMode.Multiply:
                 return f"Multiply(factor={self.target_width})"
 
-    def get_scale(self, img: Image.Image) -> tuple[int, int]:
-        original_width, original_height = img.size
+    def get_scale(self, size: tuple[int, int]) -> tuple[int, int]:
+        original_width, original_height = size
 
         match self.mode:
             case ResizeMode.Exact:
@@ -429,116 +269,32 @@ class ResizeTarget:
                 return (new_width, new_height)
 
 
-def get_image_mode(img: Image.Image) -> PixelType:
-    match img.mode:
-        case "L":
-            return PixelType.U8
-        case "LA":
-            return PixelType.U8x2
-        case "RGB":
-            return PixelType.U8x3
-        case "RGBA" | "RGBa" | "CMYK":
-            return PixelType.U8x4
-        case "I":
-            return PixelType.I32
-        case "F":
-            return PixelType.F32
-        case _:
-            raise ValueError(f"Unsupported image mode: {img.mode}")
-
-
-def make_image_pair(in_img: Image.Image, out_size: tuple[int, int]) -> tuple[ImageData, ImageData]:
-    pixels = in_img.tobytes()
-    img_mode = get_image_mode(in_img)
-    src_img = ImageData(
-        width=in_img.width,
-        height=in_img.height,
-        pixel_type=img_mode,
-        pixels=pixels,
-    )
-    dest_img = ImageData(
-        width=out_size[0],
-        height=out_size[1],
-        pixel_type=img_mode,
-    )
-    return src_img, dest_img
-
-
-def _do_cykooz_resize(img: Image.Image, resample: ResizeOptions, new_width: int, new_height: int) -> Image.Image:
-    resizer = Resizer()
-    src_image, dst_image = make_image_pair(img, (new_width, new_height))
-    resizer.resize(src_image, dst_image, resample)
-    out_img = Image.frombytes(img.mode, (dst_image.width, dst_image.height), dst_image.get_buffer())
-    return out_img
-
-
-def _do_wand_resize(
-    img: Image.Image,
-    resample: WandResizeOptions,
-    new_width: int,
-    new_height: int,
-    *,
-    param_a: float | int | None = None,
-    param_b: float | int | None = None,
-) -> Image.Image:
-    return resample.resize_image(img, new_width, new_height, param_a=param_a, param_b=param_b)
-
-
-def _srgb_gray_to_linear(img: Image.Image) -> Image.Image:
-    """Convert an 8-bit sRGB grayscale image to normalized linear-light floats."""
-    return img.point(_SRGB_TO_LINEAR_LUT, mode="F")
-
-
-def _linear_gray_to_srgb(img: Image.Image) -> Image.Image:
-    """Encode normalized linear-light floats as 8-bit sRGB grayscale."""
-    clamped = ImageMath.lambda_eval(
-        lambda images: images["min"](images["max"](images["gray"], 0.0), 1.0),
-        gray=img,
-    )
-    linear_16 = ImageMath.lambda_eval(lambda images: images["gray"] * 65535.0, gray=clamped).convert("I")
-    return linear_16.point(_LINEAR_TO_SRGB_16_LUT, mode="L")
-
-
 def rescale_image(
-    img: Image.Image,
+    img: gambaran.Image,
     target: ResizeTarget,
     kernel: ResizeKernel,
-    *,
-    param_a: float | int | None = None,
-    param_b: float | int | None = None,
-) -> Image.Image:
+) -> gambaran.Image:
     """
     Rescale an image using the specified target and kernel.
+
+    Grayscale ``L`` images resized without enlarging either dimension are processed in linear
+    light whenever at least one dimension is reduced.
 
     :param img: The input image to rescale.
     :param target: The resize target specifying mode and dimensions.
     :param kernel: The resampling kernel to use.
-    :param param_a: Optional parameter A for certain kernels (e.g., Lanczos support).
-    :param param_b: Optional parameter B for certain kernels (e.g., Lanczos blur factor).
-    Grayscale ``L`` images resized without enlarging either dimension are processed in linear light
-    whenever at least one dimension is reduced.
     :return: The rescaled image.
-    :rtype: Image.Image
     """
 
-    new_width, new_height = target.get_scale(img)
-    resample = kernel.to_resample()
-
+    new_width, new_height = target.get_scale(img.size)
     linear_gray_downscale = (
         img.mode == "L"
         and new_width <= img.width
         and new_height <= img.height
         and (new_width < img.width or new_height < img.height)
     )
-    resize_img = _srgb_gray_to_linear(img) if linear_gray_downscale else img
-
-    if isinstance(resample, ResizeOptions):
-        resized = _do_cykooz_resize(resize_img, resample, new_width, new_height)
-    elif isinstance(resample, WandResizeOptions):
-        resized = _do_wand_resize(resize_img, resample, new_width, new_height, param_a=param_a, param_b=param_b)
-    elif isinstance(resample, Image.Resampling):
-        resized = resize_img.resize((new_width, new_height), resample=resample)
-    else:
-        raise ValueError("Invalid resample type")
-
-    return _linear_gray_to_srgb(resized) if linear_gray_downscale else resized
+    return img.resize(
+        (new_width, new_height),
+        kernel=kernel.to_gambaran(),  # type: ignore[arg-type]
+        linear=linear_gray_downscale,
+    )

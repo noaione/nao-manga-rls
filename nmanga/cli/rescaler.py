@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Image rescaler using PIL and pillow-simd
+# Image rescaler using gambaran
 
 from __future__ import annotations
 
@@ -30,19 +30,16 @@ from enum import Enum
 from pathlib import Path
 
 import rich_click as click
-from PIL import Image
 
 from .. import file_handler, term
 from ..common import lowest_or, threaded_worker
+from ..encoder import open_image, save_image
 from ..ogsov import detect_image_color
 from ..resizer import ResizeKernel, ResizeMode, ResizeTarget
 from ..resizer import rescale_image as rescale_image_func
 from . import options
 from ._deco import check_config_first, time_program
 from .base import NMangaCommandHandler
-
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 
 console = term.get_console()
 
@@ -52,17 +49,12 @@ class RescaleResult(int, Enum):
     SKIPPED = 2
 
 
-FilterParamOpt = float | int | None
-
-
 def _runner_rescale_threaded(
     log_q: term.MessageOrInterface,
     img_path: Path,
     output_dir: Path,
     target: ResizeTarget,
     kernel: ResizeKernel,
-    param_a: FilterParamOpt = None,
-    param_b: FilterParamOpt = None,
     force: bool = False,
 ) -> RescaleResult:
     cnsl = term.with_thread_queue(log_q)
@@ -72,23 +64,13 @@ def _runner_rescale_threaded(
         cnsl.warning(f"Skipping existing file: {dest_path}")
         return RescaleResult.SKIPPED
 
-    img = Image.open(img_path)
-    rescaled_img = rescale_image_func(
-        img,
-        target=target,
-        kernel=kernel,
-        param_a=param_a,
-        param_b=param_b,
-    )
-
-    rescaled_img.save(dest_path, format="PNG")
-    img.close()
-    rescaled_img.close()
+    rescaled_img = rescale_image_func(open_image(img_path).load(), target=target, kernel=kernel)
+    save_image(rescaled_img, dest_path, "png")
     return RescaleResult.PROCESSED
 
 
 def _runner_rescale_threaded_star(
-    args: tuple[term.MessageQueue, Path, Path, ResizeTarget, ResizeKernel, FilterParamOpt, FilterParamOpt, bool],
+    args: tuple[term.MessageQueue, Path, Path, ResizeTarget, ResizeKernel, bool],
 ) -> RescaleResult:
     return _runner_rescale_threaded(*args)
 
@@ -99,11 +81,7 @@ def _runner_rescale2_threaded(
     output_dir: Path,
     target: ResizeTarget,
     color_kernel: ResizeKernel,
-    color_param_a: FilterParamOpt,
-    color_param_b: FilterParamOpt,
     gray_kernel: ResizeKernel,
-    gray_param_a: FilterParamOpt,
-    gray_param_b: FilterParamOpt,
     force: bool = False,
 ) -> RescaleResult:
     cnsl = term.with_thread_queue(log_q)
@@ -112,21 +90,10 @@ def _runner_rescale2_threaded(
         cnsl.warning(f"Skipping existing file: {dest_path}")
         return RescaleResult.SKIPPED
 
-    with Image.open(img_path) as img:
-        is_gray = not detect_image_color(img).is_color
-        kernel, param_a, param_b = (
-            (gray_kernel, gray_param_a, gray_param_b) if is_gray else (color_kernel, color_param_a, color_param_b)
-        )
-        rescaled_img = rescale_image_func(
-            img,
-            target=target,
-            kernel=kernel,
-            param_a=param_a,
-            param_b=param_b,
-        )
-
-    rescaled_img.save(dest_path, format="PNG")
-    rescaled_img.close()
+    img = open_image(img_path).load()
+    kernel = gray_kernel if not detect_image_color(img).is_color else color_kernel
+    rescaled_img = rescale_image_func(img, target=target, kernel=kernel)
+    save_image(rescaled_img, dest_path, "png")
     return RescaleResult.PROCESSED
 
 
@@ -137,11 +104,7 @@ def _runner_rescale2_threaded_star(
         Path,
         ResizeTarget,
         ResizeKernel,
-        FilterParamOpt,
-        FilterParamOpt,
         ResizeKernel,
-        FilterParamOpt,
-        FilterParamOpt,
         bool,
     ],
 ) -> RescaleResult:
@@ -191,20 +154,6 @@ def _runner_rescale2_threaded_star(
     default=ResizeMode.Fit,
     help="Resizing mode to use when both width and height are specified.",
 )
-@click.option(
-    "-a",
-    "--param-a",
-    type=options.FLOAT_INT,
-    required=False,
-    help="Additional parameter A for certain kernels (e.g., taps for lanczos or 'a' for bicubic).",
-)
-@click.option(
-    "-b",
-    "--param-b",
-    type=options.FLOAT_INT,
-    required=False,
-    help="Additional parameter B for certain kernels (e.g., 'b' for bicubic or 'blur' for lanczos).",
-)
 @options.recursive
 @options.threads_alt
 @options.force
@@ -218,8 +167,6 @@ def rescale_image(
     width: int | None,
     height: int | None,
     mode: ResizeMode,
-    param_a: float | int | None,
-    param_b: float | int | None,
     recursive: bool,
     threads: int,
     force: bool,
@@ -262,10 +209,7 @@ def rescale_image(
         with threaded_worker(console, lowest_or(threads, all_files)) as (pool, log_q):
             for result in pool.imap_unordered(
                 _runner_rescale_threaded_star,
-                (
-                    (log_q, img_path, real_output, real_target, kernel, param_a, param_b, force)
-                    for img_path in all_files
-                ),
+                ((log_q, img_path, real_output, real_target, kernel, force) for img_path in all_files),
             ):
                 results.append(result)
                 progress.update(task, advance=1)
@@ -332,34 +276,6 @@ def rescale_image(
     default=ResizeMode.Fit,
     help="Resizing mode to use when both width and height are specified.",
 )
-@click.option(
-    "-ca",
-    "--color-param-a",
-    type=options.FLOAT_INT,
-    required=False,
-    help="Parameter A for the color-page kernel.",
-)
-@click.option(
-    "-cb",
-    "--color-param-b",
-    type=options.FLOAT_INT,
-    required=False,
-    help="Parameter B for the color-page kernel.",
-)
-@click.option(
-    "-ga",
-    "--gray-param-a",
-    type=options.FLOAT_INT,
-    required=False,
-    help="Parameter A for the gray-page kernel.",
-)
-@click.option(
-    "-gb",
-    "--gray-param-b",
-    type=options.FLOAT_INT,
-    required=False,
-    help="Parameter B for the gray-page kernel.",
-)
 @options.recursive
 @options.threads_alt
 @options.force
@@ -374,10 +290,6 @@ def rescale2(
     width: int | None,
     height: int | None,
     mode: ResizeMode,
-    color_param_a: float | int | None,
-    color_param_b: float | int | None,
-    gray_param_a: float | int | None,
-    gray_param_b: float | int | None,
     recursive: bool,
     threads: int,
     force: bool,
@@ -427,11 +339,7 @@ def rescale2(
                         real_output,
                         real_target,
                         color_kernel,
-                        color_param_a,
-                        color_param_b,
                         gray_kernel,
-                        gray_param_a,
-                        gray_param_b,
                         force,
                     )
                     for img_path in all_files

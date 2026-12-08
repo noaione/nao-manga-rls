@@ -68,23 +68,22 @@ def test_vapoursynth_mode_requests_the_mangacolor_plugins():
 def test_auto_mode_without_a_color_model_needs_nothing():
     assert ActionColorDetect().get_tools(NO_COLOR_MODEL) == {}
     assert ActionMoveColor().get_tools(NO_COLOR_MODEL) == {}
-    assert ActionColorJpegify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
-    assert ActionJpegify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
-    assert ActionJxlify().get_tools(NO_COLOR_MODEL) == {"jixelli": ToolsKind.PACKAGE}
+    assert ActionColorJpegify().get_tools(NO_COLOR_MODEL) == {"lukisan": ToolsKind.PACKAGE}
+    assert ActionJpegify().get_tools(NO_COLOR_MODEL) == {"lukisan": ToolsKind.PACKAGE}
+    assert ActionJxlify().get_tools(NO_COLOR_MODEL) == {"lukisan": ToolsKind.PACKAGE}
 
 
-def test_ogsov_kernel_requires_torch_and_scipy():
+def test_ogsov_kernel_requires_torch():
     kernel_tools = {
         "numpy": ToolsKind.PACKAGE,
-        "scipy": ToolsKind.PACKAGE,
         "torch": ToolsKind.PACKAGE,
     }
 
     assert ActionColorDetect().get_tools(OGSOV_MODEL) == kernel_tools
     assert ActionMoveColor().get_tools(OGSOV_MODEL) == kernel_tools
-    assert ActionColorJpegify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
-    assert ActionJpegify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
-    assert ActionJxlify().get_tools(OGSOV_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionColorJpegify().get_tools(OGSOV_MODEL) == {"lukisan": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJpegify().get_tools(OGSOV_MODEL) == {"lukisan": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJxlify().get_tools(OGSOV_MODEL) == {"lukisan": ToolsKind.PACKAGE, **kernel_tools}
 
 
 def test_ogsox_kernel_requires_onnxruntime():
@@ -95,9 +94,9 @@ def test_ogsox_kernel_requires_onnxruntime():
 
     assert ActionColorDetect().get_tools(OGSOX_MODEL) == kernel_tools
     assert ActionMoveColor().get_tools(OGSOX_MODEL) == kernel_tools
-    assert ActionColorJpegify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
-    assert ActionJpegify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
-    assert ActionJxlify().get_tools(OGSOX_MODEL) == {"jixelli": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionColorJpegify().get_tools(OGSOX_MODEL) == {"lukisan": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJpegify().get_tools(OGSOX_MODEL) == {"lukisan": ToolsKind.PACKAGE, **kernel_tools}
+    assert ActionJxlify().get_tools(OGSOX_MODEL) == {"lukisan": ToolsKind.PACKAGE, **kernel_tools}
 
 
 def test_threads_default_follows_the_machine_size(monkeypatch: pytest.MonkeyPatch):

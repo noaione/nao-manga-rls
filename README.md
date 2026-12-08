@@ -14,8 +14,10 @@ Every release uses one of these tags:
 
 ## Requirements
 - Python 3.13 or 3.14
-- imagemagick (for `spreads join`)
-- exiftool (for `releases` and `tag`, optional)
+
+Image decoding, encoding, analysis and metadata are all handled in-process by the
+[serik.at image toolkit](https://github.com/noaione/gambaran-python), so no external image
+binary is needed.
 
 ## Scripts
 This repo also has modules you can call directly instead of going through the CLI.
@@ -37,7 +39,7 @@ The base install covers the image and archive commands. Everything else is optio
 | `gui` | PySide6, for the `nmanga-gui` manual split GUI |
 | `vapoursynth` | VapourSynth with the `imageseqs` and `nimages` plugins, used by `autolevel*`, `imops deblur`, `posterize*`, `lookup` and the orchestrator `leveling`/`posterize` actions |
 | `epub-render` | Playwright, for `epub render` and the other `epub` subcommands |
-| `dev` | `pytest`, `pytest-cov`, `ruff`, `scipy-stubs` and `types-defusedxml` |
+| `dev` | `pytest`, `pytest-cov`, `ruff`, `pyrefly` and `types-defusedxml` |
 
 ### Machine learning
 

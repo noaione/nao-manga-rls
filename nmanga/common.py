@@ -29,7 +29,6 @@ import logging.handlers
 import multiprocessing as mp
 import re
 import signal
-import subprocess as sp
 import threading
 import traceback
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -41,9 +40,11 @@ from typing import IO, TYPE_CHECKING, Any, Callable, Generator, Iterable, Match,
 from . import config, term, utils
 from ._ntypes import STOP_SIGNAL, VolumeNumberT
 from .constants import TARGET_FORMAT, TARGET_FORMAT_ALT, TARGET_TITLE, MangaPublication
+from .encoder import save_image
+from .metadata import ALLOWED_TAG_EXTENSIONS
 
 if TYPE_CHECKING:
-    from PIL import Image
+    import gambaran
 
 __all__ = (
     "ALLOWED_TAG_EXTENSIONS",
@@ -61,11 +62,8 @@ __all__ = (
     "format_daiz_like_filename",
     "format_elapsed_time",
     "format_volume_text",
-    "inject_metadata",
     "inquire_chapter_ranges",
     "lowest_or",
-    "make_metadata_command",
-    "make_strip_metadata_command",
     "parse_volume_number",
     "safe_int",
     "threaded_worker",
@@ -82,8 +80,6 @@ BRACKET_MAPPINGS = {
     "round": ["(", ")"],
     "curly": ["{", "}"],
 }
-# List of image extension that supports exif tagging
-ALLOWED_TAG_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "tiff", "avif", "jxl"]
 
 
 def _worker_initializer(log_queue: term.MessageQueue, log_level: int):
@@ -660,84 +656,6 @@ def inquire_chapter_ranges(
     return chapter_ranges
 
 
-def make_metadata_command(exiftool_path: str, image_title: str, image_email: str) -> list[str]:  # pragma: no cover
-    base_cmd = [exiftool_path, "-charset", "filename=utf8"]
-    update_tags = {
-        "XPComment": image_email,
-        "Artist": image_email,
-        "XPAuthor": image_email,
-        "XPTitle": image_title,
-        "ImageDescription": image_title,
-        "Title": image_title,
-        "Description": image_title,
-    }
-    for tag, value in update_tags.items():
-        base_cmd.append(f"-{tag}={value}")
-    base_cmd.append("-overwrite_original_in_place")
-    return base_cmd
-
-
-def make_strip_metadata_command(exiftool_path: str, keep_color_space: bool = False) -> list[str]:  # pragma: no cover
-    """
-    Make a command to strip all metadata from an image with exiftool
-
-    :param exiftool_path: Path to the exiftool executable
-    :param keep_color_space: Keep colour space related tags (ICC profile, ColorSpace, etc.)
-    :return: The base exiftool command
-    """
-    base_cmd = [exiftool_path, "-all=", "-P"]
-    if keep_color_space:
-        # `-all=` also removes the colour space information, which may shift the colours of the image.
-        # Copy the colour space tags back from the original file after the deletion.
-        base_cmd.extend(["-tagsFromFile", "@", "-ColorSpaceTags"])
-    base_cmd.append("-overwrite_original_in_place")
-    return base_cmd
-
-
-def inject_metadata(exiftool_dir: str, current_directory: Path, image_title: str, image_email: str):  # pragma: no cover
-    resolve_dir = current_directory.resolve()
-    any_jpg = len(list(resolve_dir.glob("*.jpg"))) > 0
-    any_tiff = len(list(resolve_dir.glob("*.tiff"))) > 0
-    png_files = list(resolve_dir.glob("*.png"))
-    any_png = len(png_files) > 0
-    if not any_jpg and not any_tiff and not any_png:
-        console.warning("No valid images found in directory, skipping metadata injection")
-        return
-    base_cmd = [exiftool_dir]
-    update_tags = {
-        "XPComment": image_email,
-        "Artist": image_email,
-        "XPAuthor": image_email,
-        "XPTitle": image_title,
-        "ImageDescription": image_title,
-        "Title": image_title,
-        "Description": image_title,
-    }
-    for tag, value in update_tags.items():
-        base_cmd.append(f"-{tag}={value}")
-    base_cmd.append("-overwrite_original_in_place")
-    if any_jpg:
-        full_dir = current_directory.resolve() / "*.jpg"
-        base_cmd.append(str(full_dir))
-        console.info("Injecting metadata into JP(e)G files...")
-        proc = sp.Popen(base_cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
-        proc.communicate()
-        base_cmd.pop()
-    if any_tiff:
-        full_dir = current_directory.resolve() / "*.tiff"
-        base_cmd.append(str(full_dir))
-        console.info("Injecting metadata into TIFF files...")
-        proc = sp.Popen(base_cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
-        proc.communicate()
-        base_cmd.pop()
-    if any_png:
-        full_dir = current_directory.resolve() / "*.png"
-        base_cmd.append(str(full_dir))
-        console.info("Injecting metadata into PNG files...")
-        proc = sp.Popen(base_cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
-        proc.communicate()
-
-
 def format_archive_filename(
     *,
     manga_title: str,
@@ -1086,29 +1004,25 @@ class BoundedWritePool:
         return False
 
 
-def _save_and_close_image(
-    image: Image.Image,
+def _save_image(
+    image: gambaran.Image,
     destination: Path,
     image_format: str,
-    encode: Callable[[Image.Image], bytes] | None = None,
+    encode: Callable[[gambaran.Image], bytes] | None = None,
 ) -> None:
-    """Save or encode a PIL image to `destination` and always close it."""
-    try:
-        if encode is None:
-            image.save(destination, format=image_format)
-        else:
-            destination.write_bytes(encode(image))
-    finally:
-        image.close()
+    """Save or encode an image to `destination`."""
+    if encode is None:
+        save_image(image, destination, image_format)
+    else:
+        destination.write_bytes(encode(image))
 
 
 class AsyncImageWriter:
     """
-    Write output PIL images on a bounded thread pool so encoding overlaps with inference.
+    Write output images on a bounded thread pool so encoding overlaps with inference.
 
-    By default Pillow saves the image; pass `encode` to hand the PIL image to a callable that
-    returns the file bytes instead, which is how jixelli writes JPEG and JPEG XL.
-    Ownership of each submitted image transfers to the writer, which closes it after saving.
+    By default lukisan encodes the image; pass `encode` to hand the image to a callable that
+    returns the file bytes instead, which is how the JPEG and JPEG XL encoders are plugged in.
     """
 
     def __init__(
@@ -1116,7 +1030,7 @@ class AsyncImageWriter:
         workers: int = 2,
         *,
         image_format: str = "PNG",
-        encode: Callable[[Image.Image], bytes] | None = None,
+        encode: Callable[[gambaran.Image], bytes] | None = None,
         on_written: Callable[[], None] | None = None,
     ) -> None:
         self._pool = BoundedWritePool(workers)
@@ -1124,13 +1038,9 @@ class AsyncImageWriter:
         self._encode = encode
         self._on_written = on_written
 
-    def submit(self, image: Image.Image, destination: Path) -> None:
+    def submit(self, image: gambaran.Image, destination: Path) -> None:
         """Queue `image` to be saved at `destination`, draining finished writes when every worker is busy."""
-        try:
-            finished = self._pool.submit(_save_and_close_image, image, destination, self._image_format, self._encode)
-        except Exception:
-            image.close()
-            raise
+        finished = self._pool.submit(_save_image, image, destination, self._image_format, self._encode)
         for future in finished:
             future.result()
             if self._on_written is not None:

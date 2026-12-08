@@ -1560,7 +1560,6 @@
             "kind": "spreads",
             "direction": "rtl",
             "output_fmt": "png",
-            "pillow": true,
             "threads": 4
         },
         {

@@ -35,12 +35,12 @@ from urllib.parse import unquote, urldefrag, urlsplit
 
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as ET  # ruff: ignore[camelcase-imported-as-acronym]
-from PIL import Image
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, Page, Playwright
 
 from . import term
+from .encoder import open_image
 
 __all__ = (
     "BoundingBoxImage",
@@ -444,9 +444,7 @@ def get_base_image_scale(
 
     page.close()
     target_img = get_src_image_path(box)
-    opened_img = Image.open(target_img)
-    img_w, img_h = opened_img.size
-    opened_img.close()
+    img_w, img_h = open_image(target_img).size
 
     scale_x = img_w / box["width"]
     scale_y = img_h / box["height"]

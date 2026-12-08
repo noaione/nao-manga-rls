@@ -783,39 +783,33 @@ class _IdentityTilerSession:
 
 def test_the_shared_tiler_runs_a_native_session():
     """The ONNX tiler only needs the surface `umzi_native.InferenceSession` offers."""
-    from PIL import Image
+    import gambaran
 
     from nmanga.ml.onnx_backend import denoise_single_image_with_overlap
 
-    page = Image.new("RGB", (96, 64), (10, 20, 30))
-    try:
-        result = denoise_single_image_with_overlap(
-            page, _IdentityTilerSession(), batch_size=2, tile_size=32, tile_overlap=8
-        )
+    page = gambaran.new("RGB", (96, 64), (10, 20, 30))
+    result = denoise_single_image_with_overlap(
+        page, _IdentityTilerSession(), batch_size=2, tile_size=32, tile_overlap=8
+    )
 
-        assert result.size == page.size
-        assert result.tobytes() == page.tobytes()
-    finally:
-        page.close()
+    assert result.size == page.size
+    assert result.tobytes() == page.tobytes()
 
 
 def test_a_short_final_batch_is_padded_for_a_native_session():
     """The native session prepares one padded shape at a time, so a short last batch can be filled."""
-    from PIL import Image
+    import gambaran
 
     from nmanga.ml.onnx_backend import denoise_single_image_with_overlap
 
-    page = Image.new("RGB", (96, 64), (10, 20, 30))
+    page = gambaran.new("RGB", (96, 64), (10, 20, 30))
     exact = _IdentityTilerSession()
     padded = _IdentityTilerSession()
-    try:
-        denoise_single_image_with_overlap(page, exact, batch_size=5, tile_size=32, tile_overlap=8)
-        result = denoise_single_image_with_overlap(
-            page, padded, batch_size=5, tile_size=32, tile_overlap=8, pad_final_batch=True
-        )
+    denoise_single_image_with_overlap(page, exact, batch_size=5, tile_size=32, tile_overlap=8)
+    result = denoise_single_image_with_overlap(
+        page, padded, batch_size=5, tile_size=32, tile_overlap=8, pad_final_batch=True
+    )
 
-        assert exact.batches == [5, 5, 2]
-        assert padded.batches == [5, 5, 5]
-        assert result.size == page.size
-    finally:
-        page.close()
+    assert exact.batches == [5, 5, 2]
+    assert padded.batches == [5, 5, 5]
+    assert result.size == page.size

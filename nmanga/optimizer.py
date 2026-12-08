@@ -22,20 +22,19 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Lossless PNG and JPEG optimization through jixelli.
+# Lossless PNG and JPEG optimization through lukisan.
 
 from __future__ import annotations
 
-import io
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-import jixelli.pillow
-from PIL import Image
+import lukisan
 
 from .common import BoundedWritePool
+from .encoder import encode_jpeg_bytes, open_image
 
 __all__ = (
     "OPTIMIZABLE_SUFFIXES",
@@ -48,7 +47,7 @@ __all__ = (
 )
 
 OPTIMIZABLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg"})
-"""The formats jixelli can rewrite without changing the decoded pixels."""
+"""The formats lukisan can rewrite without changing the decoded pixels."""
 
 _AGGRESSIVE_JPEG_QUALITY = 97
 """The quality the aggressive JPEG re-encode uses."""
@@ -56,7 +55,7 @@ _AGGRESSIVE_JPEG_QUALITY = 97
 
 def is_optimizable(path: Path) -> bool:
     """
-    Whether jixelli can rewrite this file without changing its pixels.
+    Whether lukisan can rewrite this file without changing its pixels.
 
     :param path: The file to check
     :return: Whether the format has an optimizer
@@ -132,12 +131,12 @@ class OptimizeSummary:
         return self.saved / self.before * 100
 
 
-def _png_options(level: int | None, aggressive: bool) -> jixelli.PngOptimizeOptions:
+def _png_options(level: int | None, aggressive: bool) -> lukisan.PngOptimizeOptions:
     preset = level if level is not None else (6 if aggressive else 2)
     if not aggressive:
-        return jixelli.PngOptimizeOptions(level=preset, strip="safe", optimize_alpha=True)
+        return lukisan.PngOptimizeOptions(level=preset, strip="safe", optimize_alpha=True)
     # Every reduction here only fires when the pixels already fit, so the file stays lossless.
-    return jixelli.PngOptimizeOptions(
+    return lukisan.PngOptimizeOptions(
         level=preset,
         strip="safe",
         optimize_alpha=True,
@@ -153,26 +152,17 @@ def _reencode_jpeg(data: bytes) -> bytes | None:
     Re-encode a JPEG at the aggressive quality, or `None` when it cannot be decoded.
 
     :param data: The source JPEG
-    :return: The new JPEG, or `None` for a mode jixelli cannot encode
+    :return: The new JPEG, or `None` for a mode the JPEG encoder cannot take
     """
 
     try:
-        image = Image.open(io.BytesIO(data))
-        image.load()
-    except OSError:
+        image = open_image(data).load()
+    except (OSError, ValueError):
         return None
 
-    try:
-        if image.mode not in {"L", "RGB"}:
-            return None
-        return jixelli.pillow.encode_jpeg(
-            image,
-            quality=_AGGRESSIVE_JPEG_QUALITY,
-            progressive_search=True,
-            jfif=False,
-        )
-    finally:
-        image.close()
+    if image.mode not in {"L", "RGB"}:
+        return None
+    return encode_jpeg_bytes(image, quality=_AGGRESSIVE_JPEG_QUALITY, progressive_search=True)
 
 
 def optimize_bytes(
@@ -183,7 +173,7 @@ def optimize_bytes(
     level: int | None = None,
 ) -> bytes:
     """
-    Rewrite one encoded image into the smallest equivalent jixelli can produce.
+    Rewrite one encoded image into the smallest equivalent lukisan can produce.
 
     :param data: The encoded image
     :param suffix: Its extension, including the leading dot
@@ -194,15 +184,15 @@ def optimize_bytes(
 
     match suffix.lower():
         case ".png":
-            return jixelli.optimize_png(data, _png_options(level, aggressive))
+            return lukisan.optimize_png(data, _png_options(level, aggressive))
         case ".jpg" | ".jpeg":
-            best = jixelli.optimize_jpeg(data)
+            best = lukisan.optimize_jpeg(data)
             if aggressive:
                 candidate = _reencode_jpeg(data)
                 if candidate is not None and len(candidate) < len(best):
                     best = candidate
             return best
-    raise ValueError(f"{suffix} has no jixelli optimizer")
+    raise ValueError(f"{suffix} has no optimizer")
 
 
 def optimize_file(path: Path, *, aggressive: bool = False, level: int | None = None) -> OptimizeResult:
@@ -219,7 +209,7 @@ def optimize_file(path: Path, *, aggressive: bool = False, level: int | None = N
     try:
         data = path.read_bytes()
         optimized = optimize_bytes(data, path.suffix, aggressive=aggressive, level=level)
-    except (OSError, ValueError, jixelli.EncodeError) as exc:
+    except (OSError, ValueError, lukisan.EncodeError) as exc:
         return OptimizeResult(path, before, before, error=str(exc))
 
     if len(optimized) >= before:

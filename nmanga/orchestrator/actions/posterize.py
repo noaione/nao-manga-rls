@@ -29,7 +29,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from PIL import Image
+import gambaran
 from pydantic import ConfigDict, Field, field_validator
 
 from ... import file_handler, term
@@ -38,9 +38,9 @@ from ...autolevel import (
     analyze_gray_shades,
     npow2,
     posterize_image_by_bits,
-    posterize_image_with_imagemagick,
 )
 from ...common import default_cpu_threads, lowest_or, threaded_worker
+from ...encoder import open_image, save_image
 from ...lazy import get_vapoursynth
 from ...vapour import (
     PngWriteWindow,
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 __all__ = ("ActionPosterize",)
 
 
-def _detect_auto_bpc(img: Image.Image, threshold: float) -> int:
+def _detect_auto_bpc(img: gambaran.Image, threshold: float) -> int:
     """
     Detect the best bits per channel for posterization automatically.
 
@@ -87,7 +87,6 @@ def _runner_posterize_threaded(
     img_path: Path,
     output_dir: Path,
     action: "ActionPosterize",
-    imagick: str | None = None,
     is_color: bool = False,
     skip_action: SkipActionKind | None = None,
     ssimulacra2: SSIMULACRA2CheckConfig | None = None,
@@ -105,62 +104,35 @@ def _runner_posterize_threaded(
         cnsl.warning(f"Skipping existing file: {dest_path}")
         return ThreadedResult.COPIED
 
-    if imagick is not None:
-        real_bpc = action.bpc
-        if action.bpc == "auto":
-            img = Image.open(img_path)
-            real_bpc = _detect_auto_bpc(img, threshold=action.threshold)
-            img.close()
+    img = open_image(img_path).load()
+    real_bpc = action.bpc
+    if action.bpc == "auto":
+        real_bpc = _detect_auto_bpc(img, threshold=action.threshold)
 
-        if real_bpc == 8:  # If 8 bpc, no need to posterize, kinda useless
+    if real_bpc == 8:  # If 8 bpc, no need to posterize, kinda useless
+        perform_skip_action(img_path, output_dir, SkipActionKind.COPY, cnsl)
+        return ThreadedResult.COPIED
+
+    quant = posterize_image_by_bits(img, num_bits=cast(int, real_bpc), method=action.method)
+
+    if ssimulacra2 is not None and ssimulacra2.enabled:
+        cnsl = term.with_thread_queue(log_q)
+        distorted_test = quant.convert(img.mode) if img.mode != quant.mode else quant
+        img_reference = vs_prepare_image(img)
+        img_distorted = vs_prepare_image(distorted_test)
+        cnsl.log(f"Reference ({img.mode}): {img_reference!r}")
+        cnsl.log(f"Distorted ({quant.mode}): {img_distorted!r}")
+        score = vs_ssimulacra2(img_reference, img_distorted)
+        cnsl.log(f"SSIM score for {img_path.name}: {score}")
+        del img_reference, img_distorted
+
+        # if score is lower than minimum, copy file
+        if score < ssimulacra2.minimum:
             perform_skip_action(img_path, output_dir, SkipActionKind.COPY, cnsl)
             return ThreadedResult.COPIED
 
-        posterize_image_with_imagemagick(
-            img_path, output_dir=output_dir, num_bits=cast(int, real_bpc), magick_path=imagick
-        )
-        return ThreadedResult.PROCESSED
-    else:
-        img = Image.open(img_path)
-        real_bpc = action.bpc
-        if action.bpc == "auto":
-            real_bpc = _detect_auto_bpc(img, threshold=action.threshold)
-
-        if real_bpc == 8:  # If 8 bpc, no need to posterize, kinda useless
-            perform_skip_action(img_path, output_dir, SkipActionKind.COPY, cnsl)
-            return ThreadedResult.COPIED
-
-        quant = posterize_image_by_bits(img, num_bits=cast(int, real_bpc), method=action.method)
-
-        if ssimulacra2 is not None and ssimulacra2.enabled:
-            cnsl = term.with_thread_queue(log_q)
-            is_diff = False
-            if img.mode != quant.mode:
-                is_diff = True
-                distorted_test = quant.convert(img.mode)  # convert to same mode
-            else:
-                distorted_test = quant
-            img_reference = vs_prepare_image(img)
-            img_distorted = vs_prepare_image(distorted_test)
-            if is_diff:
-                distorted_test.close()
-            cnsl.log(f"Reference ({img.mode}): {img_reference!r}")
-            cnsl.log(f"Distorted ({quant.mode}): {img_distorted!r}")
-            score = vs_ssimulacra2(img_reference, img_distorted)
-            cnsl.log(f"SSIM score for {img_path.name}: {score}")
-            del img_reference, img_distorted
-
-            # if score is lower than minimum, copy file
-            if score < ssimulacra2.minimum:
-                img.close()
-                quant.close()
-                perform_skip_action(img_path, output_dir, SkipActionKind.COPY, cnsl)
-                return ThreadedResult.COPIED
-
-        quant.save(dest_path, format="PNG")
-        img.close()
-        quant.close()
-        return ThreadedResult.PROCESSED
+    save_image(quant, dest_path, "png")
+    return ThreadedResult.PROCESSED
 
 
 def _runner_posterize_threaded_star(
@@ -169,7 +141,6 @@ def _runner_posterize_threaded_star(
         Path,
         Path,
         "ActionPosterize",
-        str | None,
         bool,
         SkipActionKind | None,
         SSIMULACRA2CheckConfig | None,
@@ -197,7 +168,7 @@ def _posterize_result(written: bool) -> ThreadedResult:
 
 class ActionPosterize(BaseAction, ActionColorMixin):
     """
-    Action to posterize all images in a volume with imagemagick or Pillow
+    Action to posterize all images in a volume with goresan or VapourSynth
     """
 
     model_config = ConfigDict(
@@ -222,11 +193,10 @@ class ActionPosterize(BaseAction, ActionColorMixin):
     """The threshold to use when detecting bitdepth automatically"""
     ssimulacra2: SSIMULACRA2CheckConfig | None = Field(None, title="SSIMULACRA2 Check")
     """Do a SSIMULACRA2 check for the posterized images, ensuring they are not lossy"""
-    mode: Literal["pillow", "magick", "vapoursynth"] = Field("pillow", title="The processor to use for posterizing")
+    mode: Literal["goresan", "vapoursynth"] = Field("goresan", title="The processor to use for posterizing")
     """
     The processor to use for posterizing:
-    - magick: Use ImageMagick for posterizing
-    - pillow: Use Pillow for posterizing (fast)
+    - goresan: Posterize in Rust (fast), the old `pillow` value is accepted as an alias
     - vapoursynth: Use VapourSynth for posterizing (faster)
     """
     method: PosterizePointMethod = Field(PosterizePointMethod.LLOYD, title="Posterizing method to be used")
@@ -246,6 +216,16 @@ class ActionPosterize(BaseAction, ActionColorMixin):
     """How many VapourSynth frames to decode ahead of the one being processed, only used by the `vapoursynth` mode"""
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
     """The number of threads to use for processing"""
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _check_mode(cls, value: str) -> str:
+        """Accept the old `pillow` name, and refuse the removed ImageMagick path."""
+        if value == "pillow":
+            return "goresan"
+        if value == "magick":
+            raise ValueError("the ImageMagick posterizer was removed; use `goresan` or `vapoursynth`")
+        return value
 
     @field_validator("bpc", mode="after")
     @classmethod
@@ -299,11 +279,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
             self._run_vapoursynth(context, volume, orchestrator, output_dir)
             return
 
-        imagick = context.toolsets.get("magick")
-        if imagick is None and self.mode == "magick":
-            context.terminal.error("ImageMagick is required for posterizing, but not found!")
-            raise RuntimeError("Spreads action failed due to missing ImageMagick.")
-
         context.terminal.info(f"Processing {context.current_dir} with posterizer...")
         all_images = [img for img, _, _, _ in file_handler.collect_image_from_folder(context.current_dir)]
         total_images = len(all_images)
@@ -328,7 +303,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
             for result in pool.imap_unordered(
                 _runner_posterize_threaded_star,
                 [
-                    (log_q, image, output_dir, self, imagick, is_color, is_skip_action, self.ssimulacra2)
+                    (log_q, image, output_dir, self, is_color, is_skip_action, self.ssimulacra2)
                     for image, is_color, is_skip_action in images_complete
                 ],
             ):
@@ -380,7 +355,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
         for image in all_images:
             pg_num, is_color = self.is_color_page(image, context=context, volume=volume, orchestrator=orchestrator)
             if is_color:
-                # Colour pages are never posterized, exactly as the Pillow path does.
+                # Colour pages are never posterized, exactly as the goresan path does.
                 skip_actions.append((image, SkipActionKind.COPY))
                 continue
             if pg_num is not None and context.skip_action is not None and pg_num in context.skip_action.pages:
@@ -403,7 +378,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
 
         if to_process:
             # `auto` has no VapourSynth equivalent: the plugin takes a fixed bit depth and the
-            # shade analysis that picks one is Pillow work. Resolved once, up front, and only
+            # shade analysis that picks one is goresan work. Resolved once, up front, and only
             # when a page is actually the subject of it.
             bits = self._resolve_bpc(to_process, context)
             gate = self.ssimulacra2
@@ -411,7 +386,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
             chain = vs_posterize_clip(
                 to_process,
                 bits=bits,
-                method=self.method.to_nimages(),
+                method=self.method.to_int(),
                 prefetch=self.prefetch,
                 debug=context.terminal.debugged,
                 cache_mb=self.cache_mb,
@@ -478,7 +453,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
         Turn :attr:`bpc` into a concrete bit depth for the VapourSynth clip.
 
         ``auto`` is decided from the first page, because the plugin takes one bit depth for
-        the whole clip. The Pillow path decides per page, so an ``auto`` volume can differ
+        the whole clip. The goresan path decides per page, so an ``auto`` volume can differ
         between the two modes; the CLI has the same property.
         """
 
@@ -488,8 +463,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
             return 8
 
         first = images[0]
-        with Image.open(first) as img:
-            detected = _detect_auto_bpc(img, threshold=self.threshold)
+        detected = _detect_auto_bpc(open_image(first).load(), threshold=self.threshold)
         context.terminal.info(f"Auto detected bit depth {detected} from {first.name}")
         return detected
 

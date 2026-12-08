@@ -34,10 +34,6 @@ dependencies = [
     "lukisan==0.0.6",
     "goresan==0.0.2",
     "prasasti-gambar==0.0.1",
-    "Pillow==13.0.0", # TODO: Remove
-    "wand==0.7.3", # TODO: Remove
-    "cykooz.resizer==4.0.1", # TODO: Remove
-    "jixelli[pillow]==0.0.4", # TODO: Remove
     # Archive and files
     "ftfy==6.3.1",
     "natsort==8.4.0",
@@ -51,7 +47,6 @@ dependencies = [
     "pikepdf==10.18.4",
     # Numbers
     "numpy>=2.5.5",
-    "scipy>=1.18.1",
     # Config+validation
     "pydantic==2.14.4",
     "typing-extensions==4.16.0",
@@ -63,7 +58,6 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
     "pyrefly==1.5.2",
-    "scipy-stubs==1.18.1.1",
     "types-defusedxml==0.7.0.20260504"
 ]
 gui = ["PySide6>=6.7"]
@@ -163,7 +157,6 @@ no-build-package = ["umzi-native"]
 torch = [
     { index = "pytorch-cu132", marker = "sys_platform == 'linux' or sys_platform == 'win32'", extra = "denoiser-nvidia" },
 ]
-jixelli = { index = "serikat-pypi" }
 gambaran = { index = "serikat-pypi" }
 lukisan = { index = "serikat-pypi" }
 goresan = { index = "serikat-pypi" }

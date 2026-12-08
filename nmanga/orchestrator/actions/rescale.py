@@ -29,11 +29,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias
 
-from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import file_handler, term
 from ...common import default_cpu_threads, lowest_or, threaded_worker
+from ...encoder import open_image, save_image
 from ...resizer import ResizeKernel, ResizeMode, ResizeTarget, rescale_image
 from ..common import SkipActionKind, perform_skip_action
 from ._base import ActionColorMixin, ActionKind, BaseAction, ThreadedResult, WorkerContext
@@ -146,8 +146,6 @@ The rescale target configuration.
 @dataclass
 class SimpleRescaleParam:
     kernel: ResizeKernel
-    a: float | int | None = None
-    b: float | int | None = None
 
 
 def _runner_rescale_threaded(
@@ -170,22 +168,11 @@ def _runner_rescale_threaded(
         cnsl.warning(f"Skipping existing file: {dest_path}")
         return ThreadedResult.COPIED
 
-    img = Image.open(img_path)
-    res_target = rescale.to_params()
     sel_param = param
     if not is_color and gray_param is not None:
         sel_param = gray_param
-    rescaled_img = rescale_image(
-        img,
-        target=res_target,
-        kernel=sel_param.kernel,
-        param_a=sel_param.a,
-        param_b=sel_param.b,
-    )
-
-    rescaled_img.save(dest_path, format="PNG")
-    img.close()
-    rescaled_img.close()
+    rescaled_img = rescale_image(open_image(img_path).load(), target=rescale.to_params(), kernel=sel_param.kernel)
+    save_image(rescaled_img, dest_path, "png")
     return ThreadedResult.PROCESSED
 
 
@@ -226,14 +213,6 @@ class ActionRescale(BaseAction, ActionColorMixin):
     """The rescale kernel to use"""
     gray_kernel: ResizeKernel | None = Field(None, title="Gray Rescale Kernel")
     """The rescale kernel to use for gray pages, if different from the main kernel"""
-    param_a: float | int | None = Field(None, title="Parameter A")
-    """Optional parameter A for certain kernels (e.g., Lanczos support)."""
-    param_b: float | int | None = Field(None, title="Parameter B")
-    """Optional parameter B for certain kernels (e.g., Lanczos blur factor)."""
-    gray_param_a: float | int | None = Field(None, title="Gray Parameter A")
-    """Optional parameter A for certain gray kernels, only if `gray_kernel` is used (e.g., Lanczos support)."""
-    gray_param_b: float | int | None = Field(None, title="Gray Parameter B")
-    """Optional parameter B for certain gray kernels, only if `gray_kernel` is used (e.g., Lanczos blur factor)."""
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
     """The number of threads to use for processing"""
 
@@ -288,10 +267,10 @@ class ActionRescale(BaseAction, ActionColorMixin):
                 rescaler = metafield.rescale
 
         results: list[ThreadedResult] = []
-        parameter = SimpleRescaleParam(self.kernel, self.param_a, self.param_b)
+        parameter = SimpleRescaleParam(self.kernel)
         gray_param: SimpleRescaleParam | None = None
         if self.gray_kernel is not None:
-            gray_param = SimpleRescaleParam(self.gray_kernel, self.gray_param_a, self.gray_param_b)
+            gray_param = SimpleRescaleParam(self.gray_kernel)
         progress = context.terminal.make_progress()
         task = progress.add_task("Rescaling images...", finished_text="Rescaled images", total=total_images)
         context.terminal.info(f"Using {self.threads} CPU threads for processing.")

@@ -388,24 +388,6 @@ compression_level = click.option(
     show_default=True,
     panel="Archive Options",
 )
-magick_path = click.option(
-    "-me",
-    "--magick-exec",
-    "magick_path",
-    default=config.executables.magick_path,
-    help="Path to the magick executable",
-    panel="Executable Path",
-    show_default=True,
-)
-exiftool_path = click.option(
-    "-ee",
-    "--exiftool-exec",
-    "exiftool_path",
-    default=config.executables.exiftool_path,
-    help="Path to the exiftool executable",
-    panel="Executable Path",
-    show_default=True,
-)
 use_bracket_type = click.option(
     "-br",
     "--bracket-type",

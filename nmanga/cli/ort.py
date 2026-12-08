@@ -31,11 +31,11 @@ from pathlib import Path
 from typing import Literal
 
 import rich_click as click
-from PIL import Image
 from rich.table import Table
 
 from .. import file_handler, term
 from ..common import AsyncImageWriter
+from ..encoder import load_image
 from ..ml.backends import (
     AUTO_BACKEND_PRIORITY,
     InferenceBackend,
@@ -50,8 +50,6 @@ from . import options
 from ._deco import check_config_first, time_program
 from .base import NMangaCommandHandler
 
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 console = term.get_console()
 
 __all__ = ("ort_group",)
@@ -428,20 +426,19 @@ def infer(
             for image_file in all_files:
                 output_path = real_output / f"{image_file.stem}.png"
 
-                with Image.open(image_file) as img_file:
-                    img_file.load()
-                    output_image = denoise_single_image_with_overlap(
-                        img_file,
-                        session,
-                        batch_size=batch_size,
-                        tile_size=tile_size,
-                        contrast_stretch=contrast_stretch,
-                        tta=tta,
-                        background=background,
-                        tile_overlap=tile_overlap,
-                        use_fp32=not session.use_halfp,
-                        tiling_policy=tiling_policy,
-                    )
+                img_file = load_image(image_file)
+                output_image = denoise_single_image_with_overlap(
+                    img_file,
+                    session,
+                    batch_size=batch_size,
+                    tile_size=tile_size,
+                    contrast_stretch=contrast_stretch,
+                    tta=tta,
+                    background=background,
+                    tile_overlap=tile_overlap,
+                    use_fp32=not session.use_halfp,
+                    tiling_policy=tiling_policy,
+                )
 
                 writer.submit(output_image, output_path)
 

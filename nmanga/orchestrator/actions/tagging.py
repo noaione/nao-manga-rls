@@ -24,7 +24,6 @@ SOFTWARE.
 
 from __future__ import annotations
 
-import subprocess as sp
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -39,10 +38,10 @@ from ...common import (
     format_archive_filename,
     format_volume_text,
     lowest_or,
-    make_metadata_command,
     threaded_worker,
 )
-from ._base import ActionKind, BaseAction, ToolsKind, WorkerContext
+from ...metadata import tag_image
+from ._base import ActionKind, BaseAction, WorkerContext
 
 if TYPE_CHECKING:
     from ..models import OrchestratorConfig, VolumeConfig
@@ -52,37 +51,29 @@ __all__ = ("ActionTagging",)
 
 def _runner_tagging_threaded(
     log_q: term.MessageOrInterface,
-    exiftool_exe: str,
     image_path: Path,
     archive_filename: str,
     rls_email: str,
 ) -> None:
     """Threaded helper for tagging images"""
+    cnsl = term.with_thread_queue(log_q)
     ext = image_path.suffix.lower().lstrip(".")
     if ext not in ALLOWED_TAG_EXTENSIONS:
-        cnsl = term.with_thread_queue(log_q)
         cnsl.warning(f"Skipping unsupported image format for tagging: {image_path.name}")
         return
-    base_cmd = make_metadata_command(exiftool_exe, archive_filename, rls_email)
-    # `stdin` MUST be redirected: exiftool is a PAR-packed Perl binary that hangs during
-    # startup if it inherits a console stdin handle from a multiprocessing worker process.
-    # `stdout`/`stderr` are discarded so a full pipe buffer can never deadlock `wait()`.
-    proc = sp.Popen(
-        [*base_cmd, str(image_path)],
-        stdin=sp.DEVNULL,
-        stdout=sp.DEVNULL,
-        stderr=sp.DEVNULL,
-    )
-    proc.wait()
+    try:
+        tag_image(image_path, title=archive_filename, email=rls_email)
+    except Exception as exc:
+        cnsl.warning(f"Failed to tag image: {image_path.name} ({exc})")
 
 
-def _runner_tagging_threaded_star(args: tuple[term.MessageQueue, str, Path, str, str]) -> None:
+def _runner_tagging_threaded_star(args: tuple[term.MessageQueue, Path, str, str]) -> None:
     return _runner_tagging_threaded(*args)
 
 
 class ActionTagging(BaseAction):
     """
-    Action to add metadata tags to the images with exiftool
+    Action to add metadata tags to the images with prasasti-gambar
 
     Everything would be derived from the main config so they are not included here.
     """
@@ -118,11 +109,6 @@ class ActionTagging(BaseAction):
             context.terminal.warning(f"Current directory {context.current_dir} does not exist, skipping tagging.")
             return
 
-        exiftool = context.toolsets.get("exiftool")
-        if exiftool is None:
-            context.terminal.error("exiftool is required for image tagging, but not found!")
-            raise RuntimeError("exiftool not found in toolsets")
-
         volume_text = format_volume_text(manga_volume=volume.number)
 
         prefer_title = self.title or volume.title or orchestrator.title
@@ -150,7 +136,7 @@ class ActionTagging(BaseAction):
         with threaded_worker(context.terminal, lowest_or(self.threads, all_images)) as (pool, log_q):
             for _ in pool.imap_unordered(
                 _runner_tagging_threaded_star,
-                [(log_q, exiftool, image, archive_filename, orchestrator.email) for image in all_images],
+                [(log_q, image, archive_filename, orchestrator.email) for image in all_images],
             ):
                 progress.update(task, advance=1)
 
@@ -164,6 +150,4 @@ class ActionTagging(BaseAction):
         :return: A dictionary of tool names and their kinds
         """
 
-        return {
-            "exiftool": ToolsKind.BINARY,
-        }
+        return {}

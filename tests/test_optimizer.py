@@ -105,7 +105,7 @@ def test_aggressive_jpeg_never_grows_the_file():
 
 
 def test_optimize_bytes_rejects_a_format_without_an_optimizer():
-    with pytest.raises(ValueError, match="no jixelli optimizer"):
+    with pytest.raises(ValueError, match="no optimizer"):
         optimize_bytes(b"RIFF0000WEBP", ".webp")
 
 

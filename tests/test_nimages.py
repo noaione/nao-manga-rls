@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING
 import pytest
 from PIL import Image
 
+from nmanga.encoder import open_image
+
 if TYPE_CHECKING:
     from nmanga.cli.autolevel import Autolevel3Config
 
@@ -300,16 +302,15 @@ class TestAutolevelClip:
             with chain.leveled.get_frame(index) as frame:
                 black = int(frame.props["NImagesBlackLevel"])  # type: ignore
                 white = int(frame.props["NImagesWhiteLevel"])  # type: ignore
-            with Image.open(page) as opened:
-                expected_black, expected_white, _ = find_local_peak(
-                    opened,
-                    upper_limit=60,
-                    peak_percentage=0.25,
-                    peak_prominence=None,
-                    skip_white_check=False,
-                    # The plugin medians the page before it counts, which is its default, so
-                    # the reference has to median it too.
-                )
+            expected_black, expected_white, _ = find_local_peak(
+                page,
+                upper_limit=60,
+                peak_percentage=0.25,
+                peak_prominence=None,
+                skip_white_check=False,
+                # The plugin medians the page before it counts, which is its default, so
+                # the reference has to median it too.
+            )
             assert (black, white) == (expected_black, expected_white)
 
     def test_peak_found_properties_are_reported(self, tmp_path: Path):
@@ -352,7 +353,6 @@ class TestAutolevelClip:
             raw = np.asarray(frame[0]).copy()
         assert image.mode == "L"
         assert np.array_equal(np.asarray(image), raw)
-        image.close()
 
     def test_gray_mode_uses_one_plane_and_keeps_the_levels(self, tmp_path: Path):
         """`--gray` picks the analysis clip; the levels it finds do not change with the mode."""
@@ -2548,10 +2548,10 @@ class TestAutolevel3Acceptance:
         result = self._run(directory, output, "--peak-offset", "4")
         assert result.exit_code == 0, result.output
         for page in pages:
-            with Image.open(page) as source:
-                expected = np.asarray(apply_levels(source, 40 + 4, 244, gamma_correction(40))).copy()
-            with Image.open(output / f"{page.stem}.png") as opened:
-                assert np.array_equal(np.asarray(opened), expected)
+            source = open_image(page).load()
+            expected = np.asarray(apply_levels(source, 40 + 4, 244, gamma_correction(40))).copy()
+            written = open_image(output / f"{page.stem}.png").load()
+            assert np.array_equal(np.asarray(written), expected)
 
     def test_no_white_curves_against_the_sample_maximum(self, tmp_path: Path):
         import numpy as np
@@ -2564,10 +2564,10 @@ class TestAutolevel3Acceptance:
 
         result = self._run(directory, output, "--no-white")
         assert result.exit_code == 0, result.output
-        with Image.open(page) as source:
-            expected = np.asarray(apply_levels(source, 40, 255, gamma_correction(40))).copy()
-        with Image.open(output / "page.png") as opened:
-            assert np.array_equal(np.asarray(opened), expected)
+        source = open_image(page).load()
+        expected = np.asarray(apply_levels(source, 40, 255, gamma_correction(40))).copy()
+        written = open_image(output / "page.png").load()
+        assert np.array_equal(np.asarray(written), expected)
 
 
 class TestPngSaveGuard:

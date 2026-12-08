@@ -51,12 +51,7 @@ from ..optimizer import is_optimizable, optimize_files
 from ..renamer import QualityMapping, determine_quality_suffix
 from . import options
 from ._deco import check_config_first, time_program
-from .base import (
-    NMangaCommandHandler,
-    WithDeprecatedOption,
-    is_executeable_global_path,
-    test_or_find_exiftool,
-)
+from .base import NMangaCommandHandler, WithDeprecatedOption
 from .image_tagging import _threaded_tagging_star
 
 console = term.get_console()
@@ -170,7 +165,6 @@ class SpecialNaming:
     ),
     panel="Release Options",
 )
-@options.exiftool_path
 @options.use_bracket_type
 @options.threads_alt
 @check_config_first
@@ -191,7 +185,6 @@ def prepare_releases(
     do_exif_tagging: bool,
     do_img_optimize: bool,
     use_omnibus: bool,
-    exiftool_path: str,
     bracket_type: Literal["square", "round", "curly"],
     threads: int,
 ):  # pragma: no cover
@@ -207,11 +200,6 @@ def prepare_releases(
 
     current_pst = datetime.now(timezone(timedelta(hours=-8)))
     current_year = manga_year or current_pst.year
-
-    force_search_exif = not is_executeable_global_path(exiftool_path, "exiftool")
-    exiftool_exe = test_or_find_exiftool(exiftool_path, force_search_exif)
-    if exiftool_exe is None and do_exif_tagging:
-        console.warning("Exiftool not found, will skip tagging image with exif metadata!")
 
     cmx_re = RegexCollection.cmx_re()
     console.status("Checking folder contents...")
@@ -377,7 +365,7 @@ def prepare_releases(
 
     if do_img_optimize:
         _optimize_release_images(path_or_archive, threads)
-    if exiftool_exe is not None and do_exif_tagging:
+    if do_exif_tagging:
         console.info("Tagging images with exif metadata...")
         progress = console.make_progress()
         precollect_images = [
@@ -391,7 +379,7 @@ def prepare_releases(
         with threaded_worker(console, lowest_or(threads, precollect_images)) as (pool, log_q):
             for _ in pool.imap_unordered(
                 _threaded_tagging_star,
-                ((log_q, exiftool_exe, image, image_titling, rls_email) for image in precollect_images),
+                ((log_q, image, image_titling, rls_email) for image in precollect_images),
             ):
                 progress.update(task, advance=1)
         console.stop_progress(progress, "Tagged all possible images with exif metadata.")
@@ -456,7 +444,6 @@ def prepare_releases(
     show_default=True,
     help="Optimize the images losslessly with oxipng and jpegtran-style JPEG rewriting.",
 )
-@options.exiftool_path
 @options.use_bracket_type
 @options.threads_alt
 @check_config_first
@@ -478,7 +465,6 @@ def prepare_releases_chapter(
     image_quality: str | None,
     do_exif_tagging: bool,
     do_img_optimize: bool,
-    exiftool_path: str,
     bracket_type: Literal["square", "round", "curly"],
     threads: int,
 ):  # pragma: no cover
@@ -505,11 +491,6 @@ def prepare_releases_chapter(
 
     current_pst = datetime.now(timezone(timedelta(hours=-8)))
     current_year = manga_year or current_pst.year
-
-    force_search_exif = not is_executeable_global_path(exiftool_path, "exiftool")
-    exiftool_exe = test_or_find_exiftool(exiftool_path, force_search_exif)
-    if exiftool_exe is None and do_exif_tagging:
-        console.warning("Exiftool not found, will skip tagging image with exif metadata!")
 
     page_re = RegexCollection.page_re()
     console.status("Checking folder contents...")
@@ -587,7 +568,7 @@ def prepare_releases_chapter(
 
     if do_img_optimize:
         _optimize_release_images(path_or_archive, threads)
-    if exiftool_exe is not None and do_exif_tagging:
+    if do_exif_tagging:
         console.info("Tagging images with exif metadata...")
         progress = console.make_progress()
         precollect_images = [
@@ -601,7 +582,7 @@ def prepare_releases_chapter(
         with threaded_worker(console, lowest_or(threads, precollect_images)) as (pool, log_q):
             for _ in pool.imap_unordered(
                 _threaded_tagging_star,
-                ((log_q, exiftool_exe, image, image_titling, rls_email) for image in precollect_images),
+                ((log_q, image, image_titling, rls_email) for image in precollect_images),
             ):
                 progress.update(task, advance=1)
         console.stop_progress(progress, "Tagged all possible images with exif metadata.")

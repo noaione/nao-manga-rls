@@ -24,8 +24,6 @@ SOFTWARE.
 
 from __future__ import annotations
 
-import os
-import subprocess as sp
 import sys
 import traceback
 import warnings
@@ -50,94 +48,7 @@ __all__ = (
     "UnrecoverableNMangaError",
     "WithDeprecatedOption",
     "WithMutuallyExclusiveOption",
-    "is_executeable_global_path",
-    "test_or_find_exiftool",
-    "test_or_find_magick",
 )
-
-
-def _test_exec(
-    arguments: list,
-    *,
-    extra_check: Callable[[str, str], bool] | None = None,
-):
-    try:
-        proc = sp.Popen(arguments, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE)
-        proc.wait(5.0)
-
-        if proc.stdout is None or proc.stderr is None:
-            raise RuntimeError("Failed to capture stdout/stderr")
-
-        if proc.returncode != 0:
-            if callable(extra_check):
-                return extra_check(proc.stdout.read().decode("utf-8"), proc.stderr.read().decode("utf-8"))
-            return False
-        return True
-    except sp.TimeoutExpired:
-        # Pingo 1.x will hang if no -help parameter is given
-        return True
-    except OSError:
-        return False
-
-
-def _find_exec_path(
-    exec_name: str | list[str],
-    test_cmd: str | list[str] | None = None,
-    *,
-    extra_check: Callable[[str, str], bool] | None = None,
-) -> str | None:
-    if isinstance(exec_name, str):
-        exec_name = [exec_name]
-    test_cmd_list: list[str] = []
-    if isinstance(test_cmd, str):
-        test_cmd_list = [test_cmd]
-    elif isinstance(test_cmd, list):
-        test_cmd_list = test_cmd
-    path_env = os.environ.get("PATH", "")
-    console.status("Falling back to finding in PATH")
-    # find magick in PATH
-    for path in path_env.split(os.pathsep):
-        path = path.strip('"')
-        for exec in exec_name:
-            exec_path = os.path.join(path, exec)  # ruff: ignore[os-path-join]
-            exec_cmd = [exec_path]
-            for test_cmd in test_cmd_list:
-                exec_cmd.append(test_cmd)
-            if _test_exec(exec_cmd, extra_check=extra_check):
-                console.stop_status(f"Found executable at {exec_path}")
-                return exec_path
-    console.stop_status()
-
-
-def test_or_find_magick(magick_path: str, force_search: bool = True) -> str | None:
-    try:
-        success = _test_exec([magick_path, "-version"])
-        if not success:
-            return None if not force_search else _find_exec_path(["magick"], "-version")
-        return magick_path or (None if not force_search else _find_exec_path(["magick"], "-version"))
-    except OSError:
-        return None if not force_search else _find_exec_path(["magick"], "-version")
-
-
-def test_or_find_exiftool(exiftool_path: str, force_search: bool = True) -> str | None:
-    try:
-        success = _test_exec([exiftool_path, "-ver"])
-        if not success:
-            return None if not force_search else _find_exec_path("exiftool", ["-ver"])
-        return exiftool_path or (None if not force_search else _find_exec_path("exiftool", ["-ver"]))
-    except OSError:
-        return None if not force_search else _find_exec_path("exiftool", ["-ver"])
-
-
-def is_executeable_global_path(path: str, executable: str) -> bool:
-    path = path.lower()
-    if path == executable:
-        return True
-    if path == f"./{executable}":
-        return True
-    if path == f".\\{executable}":
-        return True
-    return False
 
 
 class WithDeprecatedOption(click.RichOption):

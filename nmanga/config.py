@@ -61,14 +61,10 @@ class _ConfigExperiments:
 
 @dataclass
 class _ConfigExecutable:
-    magick_path: str = field(default="magick")
-    exiftool_path: str = field(default="exiftool")
-
+    # No external executables are needed any more: the serik.at toolkit replaced
+    # ImageMagick and exiftool. The section is kept so existing config files still load.
     def to_dict(self) -> _ConfigExecutableT:
-        return {
-            "magick_path": self.magick_path,
-            "exiftool_path": self.exiftool_path,
-        }
+        return {}
 
 
 @dataclass
@@ -190,18 +186,7 @@ class ConfigHandler:
         )
 
         # Parse executables
-        magick_path = executables.get("magick_path", "magick")
-        if not isinstance(magick_path, str):
-            raise ConfigError("`executables.magick_path` must be a string")
-
-        exiftool_path = executables.get("exiftool_path", "exiftool")
-        if not isinstance(exiftool_path, str):
-            raise ConfigError("`executables.exiftool_path` must be a string")
-
-        config.executables = _ConfigExecutable(
-            magick_path=magick_path,
-            exiftool_path=exiftool_path,
-        )
+        config.executables = _ConfigExecutable()
 
         # Parse experimentals
         png_tag = experimentals.get("png_tag", False)

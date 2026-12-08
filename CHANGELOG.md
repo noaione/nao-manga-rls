@@ -3,15 +3,25 @@
 ## Unreleased
 
 **New Features**
-- Orchestrator `jpegify` and `jxlify` actions - Convert every image of a volume to JPEG or JPEG XL with jixelli, with `threads`, the usual skip actions, a dry-run summary, and `color_only` (default `false`) to restrict them to the detected color pages
+- `nmanga spreads detect` and the orchestration `spreads` action's `detect` - Find the two-page spreads of a volume from the pages themselves, reading either direction, and print the pairs `spreads join` takes
+- Orchestrator `jpegify` and `jxlify` actions - Convert every image of a volume to JPEG or JPEG XL, with `threads`, the usual skip actions, a dry-run summary, and `color_only` (default `false`) to restrict them to the detected color pages
 - Orchestrator `color_jpegify` - Still converts only the color pages; it is now the `jpegify` action with `color_only` on by default
 
 **Changes**
-- `nmanga jpegify`, `nmanga jxlify` and the orchestrator `jpegify`/`color_jpegify`/`jxlify` actions - Encode in-process with `jixelli` instead of spawning `cjpegli`/`cjxl` for every page; pages still decode one at a time, but the encode and the write now run on a bounded thread pool, and `jxlify --distance 0.0` really is lossless instead of being rejected
+- Every image path now goes through the [serik.at image toolkit](https://github.com/noaione/gambaran-python): Pillow, wand, cykooz.resizer and jixelli are gone, together with their Python implementations of decoding, resizing, levelling, posterizing and deblurring
+  - Decoding, conversion, resizing and colour management come from `gambaran`, and encoding and lossless optimization from `lukisan`
+  - Auto levels, posterization and deblurring come from `goresan`, which also brings the new book-wide peak handling
+  - Metadata reading and writing comes from `prasasti-gambar`, so exiftool is no longer needed
+- ImageMagick is no longer needed either: `spreads join`, `forcegray` and the posterize actions are done in-process, which removes the `magick`, `--use-pil`, `--use-magick` and posterize `magick` paths
+- **Breaking:** `--magick-exec`, `--exiftool-exec` and the `executables` configuration section are gone, since no external binary is used any more
+- **Breaking:** `spreads join`/`split` and the `spreads` action no longer take `--use-pil` or `pillow`; the action's new `detect` field reuses that spot
+- **Breaking:** the `jinc`, `sinc`, `sincfast`, `parzen` and `cosine` rescale kernels and the `--param-a`/`--param-b` tuning (`param_a`/`param_b` in the action) are gone, because the replacement resampler has no matching filter or tuning knob
+- **Breaking:** the posterize action's `mode` accepts `goresan` and `vapoursynth`; `pillow` is read as `goresan`, and `magick` is refused with a message
+- `nmanga jpegify`, `nmanga jxlify` and the orchestrator `jpegify`/`color_jpegify`/`jxlify` actions - Encode in-process instead of spawning `cjpegli`/`cjxl` for every page; pages still decode one at a time, but the encode and the write run on a bounded thread pool, and `jxlify --distance 0.0` really is lossless instead of being rejected
 - `nmanga jpegify` and the orchestrator `jpegify`/`color_jpegify` actions - Add `--progressive-search` (`progressive_search`) to search the progressive scan scripts and keep the smallest output
 - `nmanga jpegify`, `nmanga jxlify` and the ML image writers - Resume the next page as soon as any worker finishes instead of waiting for the oldest page, so one slow page no longer idles the rest of the pool
 - `nmanga jxlify` and the orchestrator `jxlify` action - Split the CPU count between the page workers and jixel's own encoder threads, so `-t 4` lets each page use the cores the other workers leave idle and a short folder still fills the machine
-- `nmanga optimize`, the orchestrator `optimize` action and `nmanga releases --optimize` - Rewrite PNG with oxipng and JPEG with jixelli's coefficient transcoder, both from `jixelli` and both off-thread, and report the bytes saved
+- `nmanga optimize`, the orchestrator `optimize` action and `nmanga releases --optimize` - Rewrite PNG with oxipng and JPEG with a coefficient transcoder, both off-thread, and report the bytes saved
   - `optimize` gains `-t`/`--threads`, `-l`/`--level` (oxipng preset 0-6) and `-r`/`--recursive` to optimize every nested comic folder; the action gains `threads` and `level`
   - `--aggressive`/`aggresive` now means "spend more effort": PNG gets the highest oxipng preset plus every lossless reduction, and a JPEG is re-encoded at quality 97 when that comes out smaller
 - **Breaking:** `--pingo-exec` and the `pingo_path` configuration entry are gone, and `optimize` no longer rewrites WebP files, since pingo is no longer used

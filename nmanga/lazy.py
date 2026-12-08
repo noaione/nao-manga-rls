@@ -39,8 +39,6 @@ from .ml.ort import get_onnxruntime
 __all__ = (
     "get_numpy",
     "get_onnxruntime",
-    "get_scipy_ndimage",
-    "get_scipy_signal",
     "get_torch",
     "get_vapoursynth",
 )
@@ -86,26 +84,6 @@ def get_torch():
         return torch
     except ImportError as exc:
         raise ImportError("torch is required to do the following action. Please install pytorch.") from exc
-
-
-@functools.lru_cache(maxsize=1)
-def get_scipy_signal():
-    try:
-        from scipy import signal  # type: ignore
-
-        return signal
-    except ImportError as exc:
-        raise ImportError("scipy is required to do the following action. Please install scipy.") from exc
-
-
-@functools.lru_cache(maxsize=1)
-def get_scipy_ndimage():
-    try:
-        from scipy import ndimage  # type: ignore
-
-        return ndimage
-    except ImportError as exc:
-        raise ImportError("scipy is required to do the following action. Please install scipy.") from exc
 
 
 @functools.lru_cache(maxsize=1)

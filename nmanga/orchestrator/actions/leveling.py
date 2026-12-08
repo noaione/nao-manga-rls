@@ -30,7 +30,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from PIL import Image
 from pydantic import ConfigDict, Field
 
 from ... import file_handler, term
@@ -46,6 +45,7 @@ from ...autolevel import (
     resolve_book_peaks,
 )
 from ...common import default_cpu_threads, lowest_or, threaded_worker
+from ...encoder import open_image, save_image
 from ...lazy import get_vapoursynth
 from ...utils import secure_filename
 from ...vapour import PngWriteWindow, vs_attach_logger, vs_autolevel_clip, vs_png_writer
@@ -109,7 +109,7 @@ def _runner_autolevel2_threaded(
         perform_skip_action(img_path, output_dir, SkipActionKind.COPY, cnsl)
         return AutolevelResult.from_threaded_result(img_path.name, ThreadedResult.COPIED)
 
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
     if resolved_levels is not None:
         black_level = resolved_levels.black_level or 0
         white_level = resolved_levels.white_level
@@ -140,12 +140,8 @@ def _runner_autolevel2_threaded(
     ):
         dest_path = output_dir / img_path.name
         if not is_color:
-            img = img.convert("L")
-            img.save(dest_path.with_suffix(".png"), format="PNG")
-            img.close()
+            save_image(img.convert("L"), dest_path.with_suffix(".png"), "png")
             return AutolevelResult(img_path.name, black_level, white_level, ThreadedResult.GRAYSCALED)
-
-        img.close()
 
         if dest_path.exists():
             cnsl.warning(f"Skipping existing file: {dest_path}")
@@ -168,9 +164,7 @@ def _runner_autolevel2_threaded(
         gamma=gamma_correct,
     )
 
-    adjusted_img.save(dest_path, format="PNG")
-    img.close()
-    adjusted_img.close()
+    save_image(adjusted_img, dest_path, "png")
     return AutolevelResult(img_path.name, black_level, white_level, ThreadedResult.PROCESSED)
 
 
@@ -200,7 +194,7 @@ def _levels_are_unusable(black_level: int, white_level: int, action: "ActionAuto
 
 class ActionAutolevel(BaseAction, ActionColorMixin):
     """
-    Action to auto level all images in a volume with Pillow
+    Action to auto level all images in a volume with goresan
 
     This version is "smarter" than the CLI version:
     - It would force convert the image to grayscale for half-tones/b&w images before processing
@@ -624,7 +618,6 @@ class ActionAutolevel(BaseAction, ActionColorMixin):
             }
 
         return {
-            "scipy": ToolsKind.PACKAGE,
             "numpy": ToolsKind.PACKAGE,
         }
 
@@ -645,7 +638,7 @@ def _runner_manuallevel_threaded(
         perform_skip_action(img_path, output_dir, SkipActionKind.COPY, cnsl)
         return ThreadedResult.COPIED
 
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
 
     dest_path = output_dir / f"{img_path.stem}.png"
     if dest_path.exists():
@@ -662,9 +655,7 @@ def _runner_manuallevel_threaded(
         gamma=gamma_correct,
     )
 
-    adjusted_img.save(dest_path, format="PNG")
-    img.close()
-    adjusted_img.close()
+    save_image(adjusted_img, dest_path, "png")
     return ThreadedResult.PROCESSED
 
 
@@ -676,7 +667,7 @@ def _runner_manualevel_threaded_star(
 
 class ActionLevel(BaseAction, ActionColorMixin):
     """
-    Manually level all images in a volume with Pillow
+    Manually level all images in a volume with goresan
     """
 
     kind: Literal[ActionKind.LEVEL] = Field(ActionKind.LEVEL, title="Level Images Action")

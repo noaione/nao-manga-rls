@@ -31,11 +31,11 @@ from enum import Enum
 from pathlib import Path
 
 import rich_click as click
-from PIL import Image
+from goresan import deblur as goresan_deblur
 
 from .. import file_handler, term
 from ..common import lowest_or, threaded_worker
-from ..deblur import deblur_deconv, deblur_edge_sharp
+from ..encoder import open_image, save_image
 from ..lazy import get_vapoursynth
 from ..vapour import (
     PngWriteWindow,
@@ -48,8 +48,6 @@ from . import options
 from ._deco import time_program
 from .base import NMangaCommandHandler
 
-# Setting image max pixel count to ~4/3 GPx for 3bpp (24-bit) to get ~4GB of memory usage tops
-Image.MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 console = term.get_console()
 
 
@@ -89,12 +87,11 @@ def _runner_imops_chopping(
         cnsl.warning(f"Skipping existing file: {dest_path}")
         return ThreadingResult.SKIPPED
 
-    img = Image.open(img_path)
+    img = open_image(img_path).load()
 
-    # crop images
-    #  The crop rectangle, as a (left, upper, right, lower)-tuple.
+    # crop images, the box is a (left, upper, right, lower)-tuple.
     cropped = img.crop((params.left_px, params.top_px, img.width - params.right_px, img.height - params.bottom_px))
-    cropped.save(dest_path, format="png")
+    save_image(cropped, dest_path, "png")
     return ThreadingResult.PROCESSED
 
 
@@ -231,27 +228,18 @@ def _runner_imops_deblur(
     # `deblur` resolves the strength before building the params, so it is never `None` here.
     # `deblur2` leaves it unset on purpose to get the plugin's per method default, and never
     # reaches this runner.
-    strength = params.strength if params.strength is not None else 0.65
-    with Image.open(img_path) as img:
-        if params.method == "edge":
-            deblurred = deblur_edge_sharp(
-                img,
-                radius=params.radius,
-                strength=strength,
-                threshold=params.threshold,
-                overshoot=params.overshoot,
-            )
-        else:
-            deblurred = deblur_deconv(
-                img,
-                radius=params.radius,
-                strength=strength,
-                iterations=params.iterations,
-                threshold=params.threshold,
-                overshoot=params.overshoot,
-            )
-        deblurred.save(dest_path, format="png")
-
+    method = goresan_deblur.Method.EDGE_SHARPEN if params.method == "edge" else goresan_deblur.Method.DECONVOLUTION
+    img = open_image(img_path).load()
+    deblurred = goresan_deblur.apply(
+        img,
+        method=method,
+        radius=params.radius,
+        strength=params.strength,
+        iterations=params.iterations,
+        threshold=params.threshold,
+        overshoot=params.overshoot,
+    )
+    save_image(deblurred, dest_path, "png")
     return ThreadingResult.PROCESSED
 
 
