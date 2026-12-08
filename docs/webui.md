@@ -40,29 +40,22 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 
 | File | What it adds |
 | --- | --- |
-| `nmanga/web/__init__.py` | FastAPI presence check; raises the same "install the extra" message as `nmanga.gui`. |
-| `nmanga/web/cli.py` | `nmanga web serve` plus user management (`add-user`, `rotate-key`, `disable-user`). |
-| `nmanga/web/app.py` | FastAPI app, routes, auth dependency, static mount, security headers, SSE. |
-| `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`. |
-| `nmanga/web/db.py` | SQLite schema and helpers for users, workspaces, runs. |
+| `nmanga/web/__init__.py` | Package marker; FastAPI is imported by `serve`, never by the CLI import path. |
+| `nmanga/web/cli.py` | `nmanga web serve` plus user management (`add-user`, `rotate-key`, `disable-user`, `remove-user`). |
+| `nmanga/web/app.py` | FastAPI app, routes, auth dependency, uploads/thumbnails/downloads, security headers, SSE. |
+| `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`, login throttle. |
+| `nmanga/web/db.py` | SQLite schema and helpers for users, workspaces and runs. |
 | `nmanga/web/paths.py` | One safe-name/containment check for every client-supplied name. No FastAPI import. |
-| `nmanga/web/ingest.py` | Upload quarantine; extracts archives with entry-count/size/ratio limits; writes a report. |
-| `nmanga/web/runs.py` | Single-slot queue, child process per run, cancel/kill, log capture, disk/storage guards, per-step snapshots. |
-| `nmanga/web/worker.py` | `python -m nmanga.web.worker run.json`; calls the library and emits progress events. |
-| `nmanga/web/events.py` | Bridges `NMProgress`/console to JSON lines so runs are streamable; cancel-file check. |
-| `nmanga/web/models.py` | Web-facing pydantic models; reuses the action models so `extra="forbid"` bounds apply. |
-| `nmanga/web/ops/__init__.py` | Op registry; each op declares its inputs, outputs and whether it takes context. |
-| `nmanga/web/ops/pipeline.py` | Turns an editor graph into an `OrchestratorConfig`, and back (round-trip with the CLI). |
-| `nmanga/web/ops/split.py` | `autosplit`, `manualsplit`, `merge` over the `chapter_split` core. |
-| `nmanga/web/ops/release.py` | `releases`, `releasesch`, `tag`/`rawtag`/`strip`, `shiftname`, `timewizard`; needs context. |
-| `nmanga/web/ops/pack.py` | `pack`, `packepub`, `packcomment`; archive-out. |
-| `nmanga/web/ops/image.py` | `forcegray`, `posterize`/`posterize2`, `rescale`/`rescale2`, `jpegify`/`jxlify`, `spreads`, `optimize`, `mixmatch`, `imops`. |
-| `nmanga/web/ops/archive.py` | `epub` (extract, merge-images, diff, render) and `pdf` (expand, wide). |
-| `nmanga/web/ops/ml.py` | `ort`/`torch`/`umzi` conversions, backend listing, ad-hoc `infer`/`peek`; admin-gated. |
-| `nmanga/web/ops/analyze.py` | `lookup`, `calc`, `analyze-peaks`, `analyze-shades`; reports, no mutation. |
-| `nmanga/web/preview.py` | Server thumbnails (gambaran, cached) plus `preview-backup` and `page-versions` lookup. |
-| `nmanga/web/static/` | `index.html`, `app.js`, `app.css`, `pipeline.js` (the drag chain), `preview.js`, `preview-resize.js` (worker). |
-| `pyproject.toml` | `web = ["fastapi", "uvicorn", "httpx"]` (httpx only for the tests). |
+| `nmanga/web/runs.py` | Single-slot queue, child process per run, cancel/kill, log capture. |
+| `nmanga/web/worker.py` | `python -m nmanga.web.worker job.json`; calls the library and emits progress events. |
+| `nmanga/web/events.py` | Bridges the orchestrator terminal to JSON lines so runs are streamable. |
+| `nmanga/web/ops/__init__.py` | Re-exports the registry and runner. |
+| `nmanga/web/ops/registry.py` | The usable action catalog and client action validation. |
+| `nmanga/web/ops/pipeline.py` | Normalises folder fields and runs the action chain over `output/`. |
+| `nmanga/web/static/` | `index.html`, `app.css`, `app.js`, `pipeline.js` (the drag chain), `preview.js`, `preview-resize.js` (worker). |
+
+The other feature adapters (`split`, `release`, `pack`, `archive`, `ml`, `analyze`) are planned
+additions to the same catalog: each will declare its inputs and call the matching library functions.
 
 ## Orchestration editor (one op)
 
@@ -129,9 +122,9 @@ page at the right number of **device** pixels and letting the user compare versi
   up. Keyboard: arrows/PageUp/PageDown/Home/End on the divider, `c` toggles compare.
 - The server supplies the pair: `preview-backup?path=` maps an output page to its source version, and
   `page-versions?path=` lists the other versions to pick from.
-- nmanga has no `backup/` step convention today, so a run writes a deterministic snapshot per step
-  (`steps/<kind-n>/`, hardlinks where possible) and keeps the upload immutable. That gives before/after
-  against the upload *and* any two steps, which the orchestrator editor can drive directly.
+- The upload stays immutable and the run publishes into `output/`, so the first comparison is always
+  upload vs. output. Per-step snapshots (`steps/<kind-n>/`, hardlinks where possible) are a planned
+  addition, which would let the editor compare any two steps.
 
 ### Server thumbnails vs client preview
 
