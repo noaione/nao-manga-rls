@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Buffer, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from os import PathLike
@@ -20,6 +20,7 @@ from .lazy import get_numpy, get_torch
 from .ml.ort import get_onnxruntime
 
 if TYPE_CHECKING:
+    from goresan.gpu import GpuFrame
     from numpy import ndarray
     from onnxruntime import InferenceSession
     from torch import Tensor
@@ -76,13 +77,16 @@ class GoresanColorModel(MangaColorInference):
         """The model revision the pack declares."""
         return self.model.revision
 
+    def detect(self, image: "gambaran.Image | Buffer | GpuFrame") -> tuple[bool, int]:
+        """Classify a decoded RGB page, its buffer, or a frame already uploaded to a Vulkan device."""
+        prediction = self.model.detect(image)
+        return prediction.is_color, int(prediction.confidence)
+
     def predict(self, bgr_image: "ndarray", *, fast_method: bool = False) -> tuple[bool, int]:
         np = get_numpy()
 
         # The pack takes RGB, while the Python kernels were written against OpenCV's BGR order.
-        rgb = np.ascontiguousarray(bgr_image[:, :, ::-1])
-        prediction = self.model.detect(rgb)
-        return prediction.is_color, int(prediction.confidence)
+        return self.detect(np.ascontiguousarray(bgr_image[:, :, ::-1]))
 
 
 class OGSOV(MangaColorInference):

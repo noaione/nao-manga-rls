@@ -41,9 +41,12 @@ from rich.markup import escape
 from rich.table import Table
 
 from nmanga import file_handler, term
+from nmanga.encoder import load_image
 from nmanga.lazy import get_vapoursynth
 from nmanga.ogsov import (
     DetectedColor,
+    GoresanColorModel,
+    detect_image_color,
     detect_image_color_ml_bulk,
     register_color_model,
     register_ogsov_instance,
@@ -90,6 +93,55 @@ class BenchResult:
     @property
     def rate(self) -> float:
         return self.pages / self.best if self.best > 0 else 0.0
+
+
+@dataclass
+class LoadedPage:
+    """One page decoded by gambaran, kept so `--preload` can time the detector alone."""
+
+    path: Path
+    image: Any
+    rgb: np.ndarray
+
+
+def _preload(images: list[Path]) -> list[LoadedPage]:
+    """Decode every page once with gambaran, outside the timed section."""
+
+    pages: list[LoadedPage] = []
+    for path in images:
+        image = load_image(path)
+        pages.append(LoadedPage(path, image, np.ascontiguousarray(np.asarray(image.convert("RGB")))))
+    return pages
+
+
+def _run_preloaded_python(
+    pages: list[LoadedPage], *, kernel: Any, gpu: bool, threads: int
+) -> tuple[int, set[str]]:
+    """Classify preloaded pages, `threads` at a time; only the detector is timed."""
+
+    device = None
+    if gpu:
+        if not isinstance(kernel, GoresanColorModel):
+            raise SystemExit("--gpu only applies to a --model pack, not the torch or ONNX kernels")
+        from goresan import gpu as goresan_gpu
+
+        device = goresan_gpu.Device()
+
+    def work(page: LoadedPage) -> tuple[str, bool]:
+        if not detect_image_color(page.image).is_color:
+            return page.path.name, False
+        if device is not None:
+            return page.path.name, kernel.detect(device.upload(page.rgb))[0]
+        if isinstance(kernel, GoresanColorModel):
+            return page.path.name, kernel.detect(page.rgb)[0]
+        return page.path.name, kernel.predict(page.rgb[:, :, ::-1])[0]
+
+    if threads <= 1:
+        results = [work(page) for page in pages]
+    else:
+        with ThreadPoolExecutor(max_workers=threads, thread_name_prefix="nmanga-preload") as pool:
+            results = list(pool.map(work, pages))
+    return len(pages), {name for name, is_color in results if is_color}
 
 
 def _require_file(parser: argparse.ArgumentParser, value: Path | None, flag: str) -> Path:
@@ -157,10 +209,37 @@ def _run_python_vips(images: list[Path], *, kernel: Any, fast_method: bool, thre
     return {name for name, is_color in results if is_color}
 
 
+def _run_pack_gpu(images: list[Path], *, kernel: Any, threads: int) -> set[str]:
+    """Classify every page on the goresan Vulkan device, `threads` uploads in flight."""
+
+    from goresan import gpu as goresan_gpu
+
+    device = goresan_gpu.Device()
+
+    def work(path: Path) -> tuple[str, bool]:
+        image = load_image(path)
+        # The cheap channel check runs first on the CPU path too, and the device only takes RGB(A).
+        if not detect_image_color(image).is_color:
+            return path.name, False
+        return path.name, kernel.detect(device.upload(image.convert("RGB")))[0]
+
+    if threads <= 1:
+        results = [work(path) for path in images]
+    else:
+        with ThreadPoolExecutor(max_workers=threads, thread_name_prefix="nmanga-gpu") as pool:
+            results = list(pool.map(work, images))
+    return {name for name, is_color in results if is_color}
+
+
 def _run_python(
-    mode: str, images: list[Path], *, kernel: Any, threads: int, decode: str
+    mode: str, images: list[Path], *, kernel: Any, threads: int, decode: str, gpu: bool = False
 ) -> tuple[int, set[str]]:
     """Classify every page with the Python kernel, `threads` pages at a time."""
+
+    if gpu:
+        if not isinstance(kernel, GoresanColorModel):
+            raise SystemExit("--gpu only applies to a --model pack, not the torch or ONNX kernels")
+        return len(images), _run_pack_gpu(images, kernel=kernel, threads=threads)
 
     fast_method = mode.endswith("-fast")
     if decode == "pyvips":
@@ -175,19 +254,61 @@ def _run_python(
     return len(images), color_pages
 
 
+def _vs_clip_from_pages(pages: list[LoadedPage]) -> Any:
+    """Build one RGB24 clip from gambaran decodes, so every mode reads the same pixels."""
+
+    vs = get_vapoursynth()
+    core = vs.core
+    sizes = {page.image.size for page in pages}
+    if len(sizes) != 1:
+        raise SystemExit("--vs-source gambaran needs every page to share one size")
+    width, height = sizes.pop()
+    clip = core.std.BlankClip(width=width, height=height, format=vs.RGB24, length=len(pages))
+
+    def select(n: int, f: Any) -> Any:
+        page = pages[n]
+        fout = (f[n] if isinstance(f, list) else f).copy()
+        for plane in range(3):
+            np.asarray(fout[plane])[:] = page.rgb[:, :, plane]
+        # The plugin's frame props come from imgseqs, so they are filled in here instead.
+        fout.props["ImgSeqPath"] = str(page.path)
+        fout.props["ImgSeqOriginalColorType"] = "L" if page.image.mode == "L" else "RGB"
+        return fout
+
+    return core.std.ModifyFrame(clip=clip, clips=clip, selector=select)
+
+
+def _plugin_takes_gpu(function: Any) -> bool:
+    signature = getattr(function, "signature", "") or ""
+    return "gpu:" in signature
+
+
 def _run_vapoursynth(
-    mode: str, images: list[Path], *, threads: int, prefetch: int, debug: bool
+    mode: str,
+    images: list[Path],
+    *,
+    threads: int,
+    prefetch: int,
+    debug: bool,
+    source: str = "gambaran",
+    preloaded: list[LoadedPage] | None = None,
 ) -> tuple[int, set[str]]:
     """Classify every page with the `mangacolor` plugin, `threads` frames in flight."""
 
     vs = get_vapoursynth()
     core = vs.core
     gpu = mode.endswith("-gpu")
-    clip = vs_prepare_image_bulk_raw(images, debug=debug, prefetch=prefetch)
-    if mode.startswith("ogsov"):
-        analyzed = core.mangacolor.OGSOV(clip, debug=debug, gpu=gpu)
+    if preloaded is not None:
+        clip = _vs_clip_from_pages(preloaded)
+    elif source == "gambaran":
+        clip = _vs_clip_from_pages(_preload(images))
     else:
-        analyzed = core.mangacolor.OGSOX(clip, debug=debug, gpu=gpu)
+        clip = vs_prepare_image_bulk_raw(images, debug=debug, prefetch=prefetch)
+    function = core.mangacolor.OGSOV if mode.startswith("ogsov") else core.mangacolor.OGSOX
+    options: dict[str, Any] = {"debug": debug}
+    if _plugin_takes_gpu(function):
+        options["gpu"] = gpu
+    analyzed = function(clip, **options)
 
     pages = analyzed.num_frames
     color_pages: set[str] = set()
@@ -218,6 +339,11 @@ def _print_header(console: term.Console, images: list[Path], args: argparse.Name
         f"  [dim]threads[/]  {', '.join(str(value) for value in threads)}"
         f"  [dim]decode[/] {args.decode}  [dim]prefetch[/] {args.prefetch}  [dim]repeat[/] {args.repeat}"
     )
+    if args.gpu:
+        from goresan import gpu as goresan_gpu
+
+        device = goresan_gpu.Device().name if goresan_gpu.is_built() else "goresan has no vulkan build"
+        console.console.print(f"  [dim]gpu[/]      {device}")
     console.console.print("  [dim]VS threads are frames in flight; one uses the blocking get_frame.[/]")
 
 
@@ -332,6 +458,33 @@ def _build_parser() -> argparse.ArgumentParser:
         help=("Image decoder for the Python modes (default: gambaran); the vs modes decode through the plugin"),
     )
     parser.add_argument("--prefetch", type=int, default=8, help="VapourSynth decoder readahead (default: 8)")
+    parser.add_argument(
+        "--gpu",
+        action="store_true",
+        default=False,
+        help=(
+            "Upload each page to the goresan Vulkan device before classifying it; needs --model and a "
+            "goresan built with the vulkan feature"
+        ),
+    )
+    parser.add_argument(
+        "--vs-source",
+        choices=["gambaran", "imgseqs"],
+        default="gambaran",
+        help=(
+            "Where the vs modes get their frames: gambaran decodes them, imgseqs lets the plugin read the "
+            "files (default: gambaran, the same pixels the python modes see)"
+        ),
+    )
+    parser.add_argument(
+        "--preload",
+        action="store_true",
+        default=False,
+        help=(
+            "Decode every page with gambaran once, before timing, so the table compares the detectors "
+            "alone instead of decode plus detect"
+        ),
+    )
     parser.add_argument("--repeat", type=int, default=1, help="Runs per mode and thread count (default: 1)")
     parser.add_argument("--limit", type=int, default=0, help="Only classify the first N images")
     parser.add_argument(
@@ -385,6 +538,11 @@ def main() -> int:
     console = term.get_console()
     _print_header(console, images, args, threads)
 
+    preloaded = None
+    if args.preload:
+        console.console.print("  [dim]preloading pages with gambaran...[/]")
+        preloaded = _preload(images)
+
     results: list[BenchResult] = []
     for mode in args.modes:
         console.console.print(f"\n[info]▸ {mode}[/]")
@@ -398,9 +556,14 @@ def main() -> int:
                 classifier=args.classifier,
             )
             if args.warmup:
-                _run_python(mode, images[:1], kernel=kernel, threads=1, decode=args.decode)
+                if preloaded is not None:
+                    _run_preloaded_python(preloaded[:1], kernel=kernel, gpu=args.gpu, threads=1)
+                else:
+                    _run_python(mode, images[:1], kernel=kernel, threads=1, decode=args.decode, gpu=args.gpu)
         elif args.warmup:
-            _run_vapoursynth(mode, images[:1], threads=1, prefetch=args.prefetch, debug=args.debug)
+            _run_vapoursynth(
+                mode, images[:1], threads=1, prefetch=args.prefetch, debug=args.debug, source=args.vs_source
+            )
 
         for thread_count in threads:
             times: list[float] = []
@@ -414,12 +577,23 @@ def main() -> int:
                 ):
                     start = time.perf_counter()
                     if kernel is not None:
-                        pages, color_pages = _run_python(
-                            mode, images, kernel=kernel, threads=thread_count, decode=args.decode
-                        )
+                        if preloaded is not None:
+                            pages, color_pages = _run_preloaded_python(
+                                preloaded, kernel=kernel, gpu=args.gpu, threads=thread_count
+                            )
+                        else:
+                            pages, color_pages = _run_python(
+                                mode, images, kernel=kernel, threads=thread_count, decode=args.decode, gpu=args.gpu
+                            )
                     else:
                         pages, color_pages = _run_vapoursynth(
-                            mode, images, threads=thread_count, prefetch=args.prefetch, debug=args.debug
+                            mode,
+                            images,
+                            threads=thread_count,
+                            prefetch=args.prefetch,
+                            debug=args.debug,
+                            source=args.vs_source,
+                            preloaded=preloaded,
                         )
                     elapsed = time.perf_counter() - start
                 times.append(elapsed)
