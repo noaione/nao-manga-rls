@@ -62,7 +62,7 @@ def action_catalog() -> list[dict[str, Any]]:
         summary = (action_cls.__doc__ or "").strip().splitlines()
         catalog.append({
             "kind": kind.value,
-            "title": action_cls.model_config.get("title") or kind.value.replace("_", " ").title(),
+            "title": kind.value.replace("_", " ").title(),
             "description": summary[0] if summary else "",
             "schema": TypeAdapter(action_cls).json_schema(),
         })

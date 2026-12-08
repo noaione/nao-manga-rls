@@ -57,8 +57,15 @@ async function api(path, options = {}) {
   const headers = { "X-Nmanga": "1", ...(options.headers || {}) };
   const response = await fetch(path, { credentials: "same-origin", ...options, headers });
   if (response.status === 401) {
-    showLogin();
-    throw new Error("Please sign in again.");
+    if (path !== "/api/login") showLogin();
+    let detail = path === "/api/login" ? "invalid key" : "Please sign in again.";
+    try {
+      const body = await response.json();
+      detail = body.detail || detail;
+    } catch {
+      // keep the fallback
+    }
+    throw new Error(detail);
   }
   if (!response.ok) {
     let detail = response.statusText;
@@ -79,6 +86,7 @@ function showLogin() {
   state.runId = null;
   el.app.hidden = true;
   el.login.hidden = false;
+  el.loginError.hidden = true;
   el.loginKey.focus();
 }
 

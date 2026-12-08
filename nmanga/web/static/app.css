@@ -31,6 +31,11 @@
   box-sizing: border-box;
 }
 
+/* Author display rules below would otherwise beat the UA's [hidden] rule. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
