@@ -408,10 +408,16 @@ def detect_nearest_bpc(shades: list[ShadeAnalysis]) -> int:
 
 def posterize_image_by_shades(image: gambaran.Image, shades: GrayShades) -> gambaran.Image:
     """
-    Posterize an image to the shades `analyze_gray_shades_raw` measured.
+    Posterize an image onto the exact shades `analyze_gray_shades_raw` measured, dithered.
+
+    This is not the same as a uniform posterize: a page measured at 20/31/200 keeps those three
+    tones, and the error diffusion keeps the gradients between them readable.
     """
 
     if image.mode != "L":
         image = image.convert("L")
 
-    return posterize.apply(image, shades=shades)
+    levels = [shade.shade for shade in shades.shades]
+    if not levels:
+        return image
+    return image.quantize(palette=levels, dither="floyd-steinberg").convert("L")

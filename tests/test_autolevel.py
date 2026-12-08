@@ -15,11 +15,13 @@ from nmanga.autolevel import (
     ResolvedPageLevels,
     analyze_book_peak_page,
     analyze_gray_shades,
+    analyze_gray_shades_raw,
     apply_levels,
     book_peak_consensus,
     find_local_peak,
     gamma_correction,
     posterize_image_by_bits,
+    posterize_image_by_shades,
     resolve_book_peaks,
 )
 
@@ -91,6 +93,18 @@ def test_posterize_image_by_bits_reduces_the_levels() -> None:
 
     assert posterized.mode == "L"
     assert len({shade for shade in np.asarray(posterized).ravel().tolist()}) <= 2
+
+
+def test_posterize_by_shades_keeps_the_measured_levels_and_dithers() -> None:
+    shades = analyze_gray_shades_raw(_strip({0: 2, 85: 2, 170: 2, 255: 2}), 1.0)
+    flat = gambaran.from_array(np.full((32, 32), 102, dtype=np.uint8))
+
+    posterized = posterize_image_by_shades(flat, shades)
+
+    values = set(np.asarray(posterized).ravel().tolist())
+    assert values <= {0, 85, 170, 255}
+    # Dithering spreads the mid tone over both neighbours instead of snapping it to one.
+    assert values == {85, 170}
 
 
 def test_analyze_gray_shades_sorts_by_share() -> None:
