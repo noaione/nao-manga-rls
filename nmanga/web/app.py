@@ -49,7 +49,7 @@ from .auth import COOKIE, CSRF_HEADER, LoginLimiter, User, client_ip
 from .db import Db
 from .maintenance import cleanup_expired, dir_usage
 from .ops import action_catalog, parse_actions
-from .ops.analyze import broken_pages, non_gray_pages, page_sizes
+from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .runs import RunManager
 from .settings import WebSettings
@@ -248,6 +248,9 @@ def create_app(
     max_storage_gb: float = 20.0,
     max_workspaces: int = 25,
     ttl_hours: float = 48.0,
+    color_model: Path | None = None,
+    color_fast: bool = True,
+    color_threads: int = 4,
 ) -> FastAPI:
     """Build the FastAPI application."""
 
@@ -261,6 +264,9 @@ def create_app(
         ttl_seconds=max(0.0, ttl_hours * 3600),
         trust_proxy=trust_proxy,
         secure_cookies=secure_cookies,
+        color_model=color_model,
+        color_fast=color_fast,
+        color_threads=max(1, color_threads),
     )
 
     async def sweep() -> None:
@@ -343,8 +349,9 @@ def create_app(
         return {"id": user["id"], "name": user["name"], "is_admin": bool(user["is_admin"])}
 
     @app.get("/api/ops")
-    def ops(user: User) -> dict[str, Any]:
-        return {"ops": action_catalog()}
+    def ops(request: Request, user: User) -> dict[str, Any]:
+        settings: WebSettings = request.app.state.settings
+        return {"ops": action_catalog(), "color": settings.color_model is not None}
 
     @app.get("/api/ws")
     def list_workspaces(request: Request, user: User) -> dict[str, Any]:
@@ -459,6 +466,20 @@ def create_app(
             return {"kind": kind, "rows": await asyncio.to_thread(non_gray_pages, target)}
         if kind == "broken":
             return {"kind": kind, "rows": await asyncio.to_thread(broken_pages, target)}
+        if kind == "color":
+            settings: WebSettings = request.app.state.settings
+            if settings.color_model is None:
+                raise HTTPException(400, "color detection is not configured")
+            return {
+                "kind": kind,
+                "rows": await asyncio.to_thread(
+                    color_pages,
+                    target,
+                    settings.color_model,
+                    fast=settings.color_fast,
+                    threads=settings.color_threads,
+                ),
+            }
         raise HTTPException(400, "unknown analysis")
 
     @app.get("/api/ws/{ws_id}/thumb")

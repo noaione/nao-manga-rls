@@ -34,7 +34,7 @@ from natsort import natsorted
 from ...encoder import load_image, open_image
 from ..paths import is_image_name
 
-__all__ = ("broken_pages", "non_gray_pages", "page_sizes")
+__all__ = ("broken_pages", "color_pages", "non_gray_pages", "page_sizes")
 
 
 def _pages(folder: Path) -> list[Path]:
@@ -92,3 +92,24 @@ def broken_pages(folder: Path) -> list[str]:
         except Exception:
             names.append(page.name)
     return names
+
+
+def color_pages(folder: Path, model: Path, *, fast: bool = True, threads: int = 4) -> list[str]:
+    """Pages a goresan `.mclrpack` classifies as color, in page order."""
+
+    pages = _pages(folder)
+    if not pages:
+        return []
+    from ...ogsov import detect_image_color_ml_bulk, register_color_model
+
+    kernel = register_color_model(model)
+    found: set[str] = set()
+    for path, detected in detect_image_color_ml_bulk(
+        pages,
+        kernel=kernel,
+        fast_method=fast,
+        threads=threads,
+    ):
+        if detected.is_color:
+            found.add(path.name)
+    return [page.name for page in pages if page.name in found]

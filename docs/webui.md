@@ -26,7 +26,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 
 | Panel | Commands | What the WebUI adds |
 | --- | --- | --- |
-| Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray and broken-page reports for the selected folder; `colorama` needs a model file, so it stays CLI-only for now. |
+| Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray, broken-page and color reports for the selected folder; Color uses the goresan pack from `--color-model`. |
 | Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The pipeline editor, plus one-card presets for the autolevel/posterize batch runs. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
 | Archive Processing | `epub`, `pdf` | Archive-in/archive-out: EPUB `extract`/`merge-images`/`diff`/`render`, PDF `expand`/`wide`. |
@@ -144,6 +144,10 @@ bounded (megapixels/side, entry count/size/ratio), and `--max-storage-gb`, `--ma
 The sweep deletes idle workspaces every ten minutes. The preview/thumbnail decode uses the same
 megapixel cap rather than the CLI's much larger `MAX_IMAGE_PIXELS`. Runs stay single-slot because the
 GPU/ONNX state is the bottleneck.
+
+`--color-model path.mclrpack` enables the Analyze → Color report through the goresan native
+kernel; `--color-fast` (on by default) asks for its fast algorithm and `--color-threads` sets how
+many pages classify at once. The pack loads once and stays cached.
 
 ## Internet exposure
 

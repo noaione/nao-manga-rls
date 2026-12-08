@@ -12,7 +12,7 @@ from nmanga.encoder import save_image
 from nmanga.web.auth import client_ip
 from nmanga.web.db import Db
 from nmanga.web.maintenance import cleanup_expired, dir_usage
-from nmanga.web.ops.analyze import broken_pages, non_gray_pages, page_sizes
+from nmanga.web.ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from nmanga.web.paths import BadPathError, check_name, resolve_within
 
 
@@ -129,3 +129,7 @@ def test_broken_pages_flags_undecodable(tmp_path: Path):
     (tmp_path / "bad.png").write_bytes(b"not a png")
 
     assert broken_pages(tmp_path) == ["bad.png"]
+
+
+def test_color_pages_empty_folder_skips_the_model(tmp_path: Path):
+    assert color_pages(tmp_path, tmp_path / "missing.mclrpack") == []

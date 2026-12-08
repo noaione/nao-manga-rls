@@ -93,6 +93,20 @@ def web_group() -> None:
     type=click.FloatRange(min=0),
     help="Delete workspaces idle this long; 0 disables the sweep",
 )
+@click.option(
+    "--color-model",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="A goresan .mclrpack; enables the Color report",
+)
+@click.option("--color-fast/--no-color-fast", default=True, show_default=True, help="Use the model's fast algorithm")
+@click.option(
+    "--color-threads",
+    default=4,
+    show_default=True,
+    type=click.IntRange(min=1),
+    help="Pages to classify at once",
+)
 def serve(
     host: str,
     port: int,
@@ -102,6 +116,9 @@ def serve(
     max_storage_gb: float,
     max_workspaces: int,
     ttl_hours: float,
+    color_model: Path | None,
+    color_fast: bool,
+    color_threads: int,
 ) -> None:
     """Run the Web UI with uvicorn."""
 
@@ -114,9 +131,14 @@ def serve(
         console.info("Install it with `uv sync --extra web` or `pip install 'nmanga[web]'`.")
         raise click.ClickException("the web extra is missing") from exc
 
+    if color_model is not None and color_model.suffix.lower() != ".mclrpack":
+        raise click.ClickException("--color-model expects a goresan .mclrpack")
+
     data = data_dir or default_data_dir()
     data.mkdir(parents=True, exist_ok=True)
     console.info(f"Serving nmanga web from {data}")
+    if color_model is not None:
+        console.info(f"Color detection: {color_model.name}")
     uvicorn.run(
         create_app(
             data,
@@ -125,6 +147,9 @@ def serve(
             max_storage_gb=max_storage_gb,
             max_workspaces=max_workspaces,
             ttl_hours=ttl_hours,
+            color_model=color_model,
+            color_fast=color_fast,
+            color_threads=color_threads,
         ),
         host=host,
         port=port,
