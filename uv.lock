@@ -482,6 +482,23 @@ wheels = [
 ]
 
 [[package]]
+name = "fasthx"
+version = "3.2.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastapi" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a4/83/208144ce9adadf38fe16afdafdf5ddf36d165fafd009c99ede440923e5c2/fasthx-3.2.4.tar.gz", hash = "sha256:a35c760246f87e54dec0b0aafc2c84b33549dfc8277ab4be7fb373c54c57493d", size = 20853, upload-time = "2026-10-22T13:43:23.607Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/46/65/55cf863be4df45ce2ff43cef8ec6f4c8cb5ff4c9efb13bfbc4169b33747c/fasthx-3.2.4-py3-none-any.whl", hash = "sha256:ca39faf082cc071d55cb24c99093534c1f661fc005f30a051a3c139624ff3891", size = 20344, upload-time = "2026-10-22T13:43:22.435Z" },
+]
+
+[package.optional-dependencies]
+htmy = [
+    { name = "htmy", extra = ["lxml"] },
+]
+
+[[package]]
 name = "filelock"
 version = "3.20.0"
 source = { registry = "https://pypi.org/simple" }
@@ -602,6 +619,43 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/01/ee/02a2c011bdab74c6fb3c75474d40b3052059d95df7e73351460c8588d963/h11-0.16.0.tar.gz", hash = "sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1", size = 101250, upload-time = "2025-04-24T03:35:25.427Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl", hash = "sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86", size = 37515, upload-time = "2025-04-24T03:35:24.344Z" },
+]
+
+[[package]]
+name = "htmy"
+version = "0.13.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "markdown" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/11/6b/b8b895f95bd54c1aa2a4bbb5463f22b0b1bfed25e6b4d4ca052bd1d422c3/htmy-0.13.6.tar.gz", hash = "sha256:a01900dda8b2fee7d1acc565e33c522fcf22b5b312c42e3cc2919b19d34c67bd", size = 41593, upload-time = "2026-10-23T21:40:52.622Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/c7/36994a1fb6063d1097ad151c6a3fe20ab1e64e0fe66d3c2264dfbf6a5c86/htmy-0.13.6-py3-none-any.whl", hash = "sha256:8a32850b81bb6793853a41b8e0eb97a2e8ea968a276a18c03ca260a70b7504bf", size = 41978, upload-time = "2026-10-23T21:40:51.45Z" },
+]
+
+[package.optional-dependencies]
+lxml = [
+    { name = "lxml" },
+]
+rs = [
+    { name = "htmy-rs" },
+]
+
+[[package]]
+name = "htmy-rs"
+version = "0.1.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "htmy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b8/8b/df4f39d3f3316abca34cfc1ba08b9703ba37a61acb4746c2f8ab2bcd73bb/htmy_rs-0.1.3.tar.gz", hash = "sha256:c2876ee2a617b674cb5b2d56aee62b4850fbe827975d099d30b9d7ed02fa4d43", size = 15549, upload-time = "2026-09-03T07:43:38.27Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/16/5a/2b41552f2a241fe49064f0d4fe01f6f04866800b2ef1f20883f0fc2c1bca/htmy_rs-0.1.3-cp311-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl", hash = "sha256:f0e7b7202138cbcc752e2588c1d371cb15b384a7b9496144528d295bafe49963", size = 536123, upload-time = "2026-09-03T07:43:32.825Z" },
+    { url = "https://files.pythonhosted.org/packages/26/c2/ba924171f54cc0230aa2b9297337517d4fd39fe7d938e03ac9bfb8c1449a/htmy_rs-0.1.3-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:4718e5cf29f088cb85bf49be04e071f0d89ff9911650cf093bc3d163eca28541", size = 306269, upload-time = "2026-09-03T07:43:34.428Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/d7/5d18784bb4795dcac705ad79e6bbf07854b090e56b5bdffef2a5c339ec6e/htmy_rs-0.1.3-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:3a4529ffcb17c30f527996ff22ca70d80561647ce7292b9df08d5fb80f90e2c6", size = 312104, upload-time = "2026-09-03T07:43:35.848Z" },
+    { url = "https://files.pythonhosted.org/packages/44/e1/a6322ff9db7dc96e3b04f9436d4c993d5c37a19c68f2d0c89e7ea1822f0e/htmy_rs-0.1.3-cp311-abi3-win_amd64.whl", hash = "sha256:d3b23b7257765998287ffc79ec4de0ee3703ee7b7ede48f3ac0732746b374fff", size = 167219, upload-time = "2026-09-03T07:43:37.027Z" },
 ]
 
 [[package]]
@@ -777,6 +831,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/75/8053cf0712b14881c757751d34d4ecda22d96d6944d2d778659ff096ff60/lxml-6.2.1-cp314-cp314t-win32.whl", hash = "sha256:eb13891b69cc9c9af4fa6c4ec2dff69f0b705b2732d28830c91a581a3b05a0c1", size = 3975014, upload-time = "2026-11-30T04:38:28.282Z" },
     { url = "https://files.pythonhosted.org/packages/e2/64/85e6650068ae39efb2d0b0ee886c4b47c0ce7cd5832b9e9141924a8ae73e/lxml-6.2.1-cp314-cp314t-win_amd64.whl", hash = "sha256:312d704582549a616bc43d49b8a9a8414678784bcbf265146590a1f8bb89c633", size = 4478223, upload-time = "2026-11-30T04:38:30.056Z" },
     { url = "https://files.pythonhosted.org/packages/11/f0/537fa81ea8806c1cd7a44d7695234c7595bbac1a4e7e689f4f8017c71739/lxml-6.2.1-cp314-cp314t-win_arm64.whl", hash = "sha256:96006fc4ce76790f8d3c40a1a2ea7b5a3238ba7233ad17540460452c65720358", size = 3984224, upload-time = "2026-11-30T04:38:31.999Z" },
+]
+
+[[package]]
+name = "markdown"
+version = "3.11.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/ff/8644daa33bfdf552c9cfec8d1fc2c690f57a347808f62c406ac6557329c2/markdown-3.11.4.tar.gz", hash = "sha256:c911a757f33d64a2578bed2d20c57e007b2aedd8a67bceabd593b31143d54ead", size = 505340, upload-time = "2026-11-25T16:26:12.029Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/61/54/188fcc228c71a4ae33244008af08c2e7b1945b657390f56d82dfbe4059f0/markdown-3.11.4-py3-none-any.whl", hash = "sha256:2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075", size = 119551, upload-time = "2026-11-25T16:26:10.692Z" },
 ]
 
 [[package]]
@@ -999,6 +1062,9 @@ vapoursynth = [
 ]
 web = [
     { name = "fastapi" },
+    { name = "fasthx", extra = ["htmy"] },
+    { name = "htmy", extra = ["rs"] },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 
@@ -1009,9 +1075,11 @@ requires-dist = [
     { name = "click-pwsh", specifier = "==0.9.7" },
     { name = "defusedxml", specifier = "==0.7.1" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.165" },
+    { name = "fasthx", extras = ["htmy"], marker = "extra == 'web'", specifier = ">=3.2.4" },
     { name = "ftfy", specifier = "==6.3.1" },
     { name = "gambaran", specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
     { name = "goresan", specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
+    { name = "htmy", extras = ["rs"], marker = "extra == 'web'", specifier = ">=0.13.6" },
     { name = "inquirer", specifier = "==3.4.1" },
     { name = "lukisan", specifier = "==0.0.6", index = "https://pypi.serik.at/simple/" },
     { name = "lxml", specifier = "==6.2.1" },
@@ -1035,6 +1103,7 @@ requires-dist = [
     { name = "pyside6", marker = "extra == 'gui'", specifier = ">=6.7" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==9.2.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
+    { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.9" },
     { name = "resselt", marker = "extra == 'denoiser'", specifier = ">=1.4.1" },
     { name = "rich", specifier = "==15.0.0" },
     { name = "rich-click", specifier = "==1.9.9" },
@@ -1899,6 +1968,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b1/51/a849f96e117386044471c8ec2bd6cfebacda285da9525c9106aeb28da671/pytest_cov-7.1.0.tar.gz", hash = "sha256:30674f2b5f6351aa09702a9c8c364f6a01c27aae0c1366ae8016160d1efc56b2", size = 55592, upload-time = "2026-03-21T20:11:16.284Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9d/7a/d968e294073affff457b041c2be9868a40c1c71f4a35fcc1e45e5493067b/pytest_cov-7.1.0-py3-none-any.whl", hash = "sha256:a0461110b7865f9a271aa1b51e516c9a95de9d696734a2f71e3e78f46e1d4678", size = 22876, upload-time = "2026-03-21T20:11:14.438Z" },
+]
+
+[[package]]
+name = "python-multipart"
+version = "0.0.34"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/c0/c753d487a83d873f6946cee6cbc26cea3fe59a476ad0de99a14938a2fbd8/python_multipart-0.0.34.tar.gz", hash = "sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a", size = 52456, upload-time = "2026-11-16T10:40:38.261Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/0e/090c52b122d8ec5fa37942c1410fea9cf04ce98bca0c84dde7f0aa11594d/python_multipart-0.0.34-py3-none-any.whl", hash = "sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91", size = 32585, upload-time = "2026-11-16T10:40:37.119Z" },
 ]
 
 [[package]]

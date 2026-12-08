@@ -7,8 +7,8 @@ second implementation of them.
 
 ## Principles
 
-- **No build step.** Plain HTML/CSS/JS under `nmanga/web/static/`, served as-is. No Node, bundler,
-  or framework. A framework is only worth it if the editor later grows past a linear chain.
+- **No build step.** `htmy` components render HTML on the server and HTMX swaps fragments; the only
+  client JS is the HiDPI preview and the vendored `htmx.min.js`. No Node, bundler, or SPA framework.
 - **Standard library first.** SQLite (`sqlite3`) for users, workspaces and runs; no ORM, no Redis,
   no external queue. One process serves the app and runs one job at a time.
 - **Optional and lazy.** Everything lives behind the `web` extra and imports FastAPI inside
@@ -17,11 +17,23 @@ second implementation of them.
   `file_handler`), never click commands, so prompts and rich console stay out of the request path.
 - **Never mutate the upload.** Every run writes to a per-run workspace folder; saving is an explicit
   download/export.
-- **Only the active view is mounted.** Login is static; the signed-in shell, settings and preview live
-  in `<template>` and are cloned in only when needed, so nothing from the app is in the DOM before
-  login.
+- **Server-rendered, not an SPA.** A page request renders the active view; the signed-in shell does not
+  exist in the document before login, and HTMX fetches only the fragments it swaps.
+- **HTMX + `htmy`.** `fasthx.htmy.HTMY` provides the render context, `htmy[rs]` accelerates the
+  renderer, and the JSON API stays for scripts and tests.
 - **Versioned schema.** `nmanga/web/migrations.py` owns every schema change; each step runs once and
   is recorded in `PRAGMA user_version`.
+
+## Rendering
+
+- **Components.** `nmanga/web/components.py` builds the page with `htmy`; `views.py` is the router.
+  `fasthx.htmy.HTMY` supplies the request/app context, and `htmy[rs]` transparently accelerates tags.
+- **Partials.** Workspaces, pages, analysis, pipeline, runs and settings return fragments; HTMX swaps
+  them into place. Run progress polls a fragment once a second; terminal runs fire `pages-changed`.
+- **No app shell before login.** `GET /` renders either setup or login. The shell only exists after a
+  valid session, so there is no hidden signed-in DOM to leak.
+- **JS.** `preview.js` still does the DPR/canvas math and the before/after slider; `preview-resize.js`
+  is its worker. Everything else is server-rendered.
 
 ## Feature coverage
 
@@ -38,7 +50,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | Naming/metadata ops; the series/volume panel supplies the `context` these need. |
 | Packing Utilities | `pack`, `packepub`, `packcomment` | Archive outputs built from pages + context (filenames, tags). |
 | Splitting Utilities | `autosplit`, `manualsplit`, `merge` | The visual chapter editor over `chapter_split`, plus chapter merge. |
-| Image Utilities | `forcegray`, `posterize`, `posterize2`, `rescale`, `rescale2`, `jpegify`, `jxlify`, `spreads`, `optimize`, `mixmatch`, `imops` | Per-page ops, one form each, also draggable as pipeline cards. |
+| Image Utilities | `forcegray`, `posterize`, `posterize2`, `rescale`, `rescale2`, `jpegify`, `jxlify`, `spreads`, `optimize`, `mixmatch`, `imops` | Per-page ops, one form each, also addable as pipeline cards. |
 | Configuration | `config`, `install-completion`, `version` | CLI-only; the web app shows `version` in its footer and leaves config to the admin. |
 
 ## Modules
@@ -47,9 +59,12 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | --- | --- |
 | `nmanga/web/__init__.py` | Package marker; FastAPI is imported by `serve`, never by the CLI import path. |
 | `nmanga/web/cli.py` | `nmanga web serve` plus user management (`add-user`, `rotate-key`, `disable-user`, `remove-user`). |
-| `nmanga/web/app.py` | FastAPI app, routes, auth dependency, uploads/thumbnails/downloads, security headers, SSE. |
+| `nmanga/web/app.py` | FastAPI app, JSON API, auth dependency, security headers, CSRF, router/static mounts. |
+| `nmanga/web/components.py` | `htmy` components for layout, auth, shell, pages, pipeline, runs, settings and preview. |
+| `nmanga/web/views.py` | Server-rendered HTMX pages and fragments; auth/setup, workspaces, upload, runs, settings. |
+| `nmanga/web/storage.py` | Upload, archive extraction, page listing, thumbnails and bulk zips. |
 | `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`, login throttle. |
-| `nmanga/web/db.py` | SQLite schema and helpers for users, workspaces and runs. |
+| `nmanga/web/db.py` | SQLite helpers for users, workspaces (including the pipeline draft) and runs. |
 | `nmanga/web/migrations.py` | Versioned schema migrations tracked in `PRAGMA user_version`. |
 | `nmanga/web/paths.py` | One safe-name/containment check for every client-supplied name. No FastAPI import. |
 | `nmanga/web/maintenance.py` | Storage accounting and the idle-workspace sweep. |
@@ -61,7 +76,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/ops/registry.py` | The usable action catalog and client action validation. |
 | `nmanga/web/ops/pipeline.py` | Normalises folder fields and runs the action chain over `output/`. |
 | `nmanga/web/ops/analyze.py` | Read-only page sizes, non-gray and broken-page reports. |
-| `nmanga/web/static/` | `index.html`, `app.css`, `app.js`, `pipeline.js` (the drag chain), `preview.js`, `preview-resize.js` (worker). |
+| `nmanga/web/static/` | `app.css`, `preview.js`, `preview-resize.js` (worker), and the vendored `vendor/htmx.min.js`. |
 
 The other feature adapters (`split`, `release`, `pack`, `archive`, `ml`, `analyze`) are planned
 additions to the same catalog: each will declare its inputs and call the matching library functions.
@@ -73,11 +88,11 @@ a **per-folder linear chain**, because that is what the engine is: `Orchestrator
 ordered list and `_run_volume` walks it in order.
 
 - One **source** node (uploaded volume folder) and one **sink** node (output folder + Save).
-- Each action is a draggable card; its form is generated from `orchestrator.jsonschema`.
-- Reordering the cards reorders `actions`; the JSON stays the source of truth, so the editor and the
-  CLI read and write the same config.
-- **Run to here** runs `actions[:n]`, so an intermediate result can be previewed before continuing.
-- Disabling a card adds a `SkipActionConfig` for that `kind-n` step for the current volume.
+- Each action is a card; its fields are rendered from `orchestrator.jsonschema`, and ↑/↓ buttons
+  reorder the draft stored on the workspace row.
+- The draft is JSON in SQLite; running validates it with `parse_actions`, so the editor and the CLI
+  read and write the same action config.
+- **Run to here** and per-card disable are planned; today Run executes the whole draft.
 
 ### Two input kinds
 
@@ -129,8 +144,8 @@ page at the right number of **device** pixels and letting the user compare versi
 - Three modes: single, side-by-side, and a slider overlay; a draggable divider drives
   `clip-path: inset(...)` on the "before" layer. Both panes share zoom and scroll so the divider lines
   up. Keyboard: arrows/PageUp/PageDown/Home/End on the divider, `c` toggles compare.
-- The server supplies the pair: `preview-backup?path=` maps an output page to its source version, and
-  `page-versions?path=` lists the other versions to pick from.
+- The server supplies the pair: the output page and the matching upload page, carried on the modal's
+  data attributes and loaded by `preview.js`.
 - The upload stays immutable and the run publishes into `output/`, so the first comparison is always
   upload vs. output. Per-step snapshots (`steps/<kind-n>/`, hardlinks where possible) are a planned
   addition, which would let the editor compare any two steps.
@@ -144,7 +159,10 @@ page at the right number of **device** pixels and letting the user compare versi
 
 ## Extras and limits
 
-`web` is opt-in and never a default group. Runtime is FastAPI + uvicorn + `sqlite3` only. Uploads are
+`web` is opt-in and never a default group. Runtime is FastAPI + uvicorn + `sqlite3` + `fasthx[htmy]`
++ `htmy[rs]` + `python-multipart`; HTMX is vendored under `static/vendor/` so the CSP stays
+`script-src 'self'`. The JSON API remains for scripts and tests; the browser uses server-rendered
+pages and HTMX partials. Uploads are
 bounded (megapixels/side, entry count/size/ratio), and `--max-storage-gb`, `--max-workspaces` and
 `--ttl-hours` cap a user's storage, workspace count and idle lifetime; pass `0` to disable any of them.
 The sweep deletes idle workspaces every ten minutes. The preview/thumbnail decode uses the same
@@ -186,7 +204,7 @@ server; existing databases apply only the missing versions, each in its own tran
 1. Skeleton: extra, `web` command group, app, SQLite, auth, paths, security headers.
 2. Runner: queue, child process, cancel, JSON-line progress, quarantine ingest.
 3. Op registry: one adapter per feature area, with single-card forms for the image ops.
-4. Editor: source/sink, draggable chain from the schema, run-to-node, HiDPI preview with before/after, manual save.
+4. Editor: source/sink, schema-rendered chain with ↑/↓ reordering, HiDPI preview with before/after, manual save.
 5. Release tooling: release/pack/tag forms, then the visual chapter/merge editor.
 6. Hardening and tests: traversal, archive limits, auth, and the no-GPU test rule.
 

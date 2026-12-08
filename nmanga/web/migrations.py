@@ -84,7 +84,16 @@ class Migration:
     apply: Callable[[sqlite3.Connection], None]
 
 
-MIGRATIONS: tuple[Migration, ...] = (Migration(1, "initial schema", _initial),)
+def _pipeline_draft(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}
+    if "pipeline" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN pipeline TEXT NOT NULL DEFAULT '[]'")
+
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(1, "initial schema", _initial),
+    Migration(2, "pipeline draft", _pipeline_draft),
+)
 
 
 def _validate() -> None:
