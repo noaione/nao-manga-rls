@@ -15,6 +15,7 @@ off one `nmanga` command tree defined in `nmanga/cmd.py`.
 uv sync --locked --extra dev            # what CI installs
 uv run ruff check .                     # lint gate
 uv run ruff format .                    # format
+uv run pyrefly check .                  # type-checking
 uv run pytest -q                        # tests
 make test                               # tests with coverage, as CI runs them
 uv run python tools/generate-schema.py  # regenerate orchestrator.jsonschema
