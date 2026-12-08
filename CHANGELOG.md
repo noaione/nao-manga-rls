@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Nothing yet!
+
+## [0.34.0] (2026-12-08)
+
 **New Features**
 - `nmanga orchestra process` - Run a reusable image action chain on a folder or recursively on nested folders, writing the results to a separate output tree
 - `nmanga spreads detect` and the orchestration `spreads` action's `detect` - Find the two-page spreads of a volume from the pages themselves, reading either direction, and print the pairs `spreads join` takes
