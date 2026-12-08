@@ -70,6 +70,12 @@ new code imports from `nmanga.ml.*`.
 `InferenceBackend` from `nmanga/ml/backends.py`. Raw `<Vendor>ExecutionProvider` strings must not
 reach a CLI option, a config file or a pydantic model.
 
+**Images go through the toolkit.** Decode with `nmanga.encoder.open_image`/`load_image` (gambaran),
+write with `save_image`/`encode_*_bytes` (lukisan), analyse pages with `goresan`, and read or write
+metadata with `prasasti-gambar`. Pillow, wand, ImageMagick and exiftool are not dependencies; do not
+reintroduce them, and do not import `gambaran`, `lukisan`, `goresan` or `prasasti_gambar` lazily since
+none of them pull a heavy runtime in.
+
 **Adding a CLI command** means: a module in `nmanga/cli/` with `@click.command(...)` and
 `cls=NMangaCommandHandler`, an import plus `main.add_command(...)` in `nmanga/cmd.py`, and the command
 name added to the matching `@click.command_panel(commands=[...])` list. Shared options live in
