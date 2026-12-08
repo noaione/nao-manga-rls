@@ -37,6 +37,7 @@ const state = {
   workspaces: [],
   current: null,
   kind: "upload",
+  color: false,
   eventSource: null,
   runId: null,
   doneRuns: new Set(),
@@ -215,9 +216,12 @@ function resetAnalysis() {
 
 function renderAnalysis(kind, rows) {
   if (!rows.length) {
-    el.analysis.replaceChildren(
-      analysisNote(kind === "nongray" ? "Every page is grayscale." : kind === "broken" ? "No broken pages." : "No pages."),
-    );
+    const empty = {
+      nongray: "Every page is grayscale.",
+      broken: "No broken pages.",
+      color: "No color pages.",
+    }[kind];
+    el.analysis.replaceChildren(analysisNote(empty || "No pages."));
     return;
   }
   if (kind !== "sizes") {
@@ -264,6 +268,10 @@ function renderAnalysis(kind, rows) {
 
 async function runAnalysis(kind) {
   if (!state.current) return;
+  if (kind === "color" && !state.color) {
+    el.analysis.replaceChildren(analysisNote("Start the server with --color-model <pack.mclrpack> to enable this."));
+    return;
+  }
   for (const button of document.querySelectorAll("[data-analysis]")) {
     button.classList.toggle("on", button.dataset.analysis === kind);
   }
@@ -448,8 +456,11 @@ async function enter() {
   el.empty.hidden = false;
   const [ops, listing, version] = await Promise.all([api("/api/ops"), api("/api/ws"), api("/api/version")]);
   state.ops = ops.ops;
+  state.color = Boolean(ops.color);
   state.workspaces = listing.workspaces;
   editor.setOps(state.ops);
+  const colorButton = document.querySelector('[data-analysis="color"]');
+  colorButton.title = state.color ? "Classify pages with the goresan pack" : "Needs --color-model";
   el.whoName.textContent = state.me.name;
   el.version.textContent = `v${version.version}`;
   renderWorkspaces();

@@ -27,6 +27,7 @@ SOFTWARE.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 __all__ = ("WebSettings",)
 
@@ -49,3 +50,12 @@ class WebSettings:
 
     secure_cookies: bool = False
     """Only send the login cookie over HTTPS."""
+
+    color_model: Path | None = None
+    """A goresan `.mclrpack`; enables the Color report."""
+
+    color_fast: bool = True
+    """Use the model's fast algorithm."""
+
+    color_threads: int = 4
+    """Pages to classify at once."""
