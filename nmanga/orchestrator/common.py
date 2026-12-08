@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, FilePath, model_validator
 from pydantic_core import PydanticCustomError
 
-from ..ogsov import MangaColorInference, register_ogsov_instance, register_ogsox_instance
+from ..ogsov import MangaColorInference, register_color_model, register_ogsov_instance, register_ogsox_instance
 
 if TYPE_CHECKING:
     from ..term import ConsoleInterface
@@ -154,12 +154,25 @@ class ColorDetectionOGSOVConfig(BaseColorDetectionConfig):
 
     kind: Literal[ColorDetectionKind.OGSOV] = Field(ColorDetectionKind.OGSOV, title="Color Detection Kind")
     """The kind of the color model"""
-    weights_table: FilePath = Field(..., title="Weights Table Path")
-    """Path to the npz for the weights table"""
+    model: FilePath | None = Field(None, title="Model Pack Path")
+    """Path to the `.mclrpack`, which runs on goresan without torch"""
+    weights_table: FilePath | None = Field(None, title="Weights Table Path")
+    """Path to the npz for the weights table, the torch kernel"""
 
     @model_validator(mode="after")
-    def ensure_lookup_table_provided(self) -> Self:
-        resolved_weights = Path(self.weights_table).resolve()
+    def ensure_weights_provided(self) -> Self:
+        if (self.model is None) == (self.weights_table is None):
+            raise PydanticCustomError(
+                "color_model_missing", "Provide either `model` or `weights_table`, but not both", {}
+            )
+        if self.model is not None:
+            resolved_model = Path(self.model).resolve()
+            if not resolved_model.is_file():
+                raise PydanticCustomError(
+                    "model_not_found", "Model pack file not found: {path}", {"path": resolved_model}
+                )
+            return self
+        resolved_weights = Path(self.weights_table).resolve()  # type: ignore[arg-type]
         if not resolved_weights.is_file():
             raise PydanticCustomError(
                 "weights_table_not_found", "Weights table file not found: {path}", {"path": resolved_weights}
@@ -167,7 +180,9 @@ class ColorDetectionOGSOVConfig(BaseColorDetectionConfig):
         return self
 
     def get_kernel(self) -> MangaColorInference:
-        return register_ogsov_instance(self.weights_table)
+        if self.model is not None:
+            return register_color_model(self.model)
+        return register_ogsov_instance(self.weights_table)  # type: ignore[arg-type]
 
 
 class ColorDetectionOGSOXConfig(BaseColorDetectionConfig):
@@ -184,13 +199,30 @@ class ColorDetectionOGSOXConfig(BaseColorDetectionConfig):
 
     kind: Literal[ColorDetectionKind.OGSOX] = Field(ColorDetectionKind.OGSOX, title="Color Detection Kind")
     """The kind of the color model"""
-    lookup_table: FilePath = Field(..., title="Lookup Table Path")
-    """Path to the npz file for mask lookup table"""
-    classifier: FilePath = Field(..., title="Classifier Path")
+    model: FilePath | None = Field(None, title="Model Pack Path")
+    """Path to the `.mclrpack`, which runs on goresan without ONNX Runtime"""
+    lookup_table: FilePath | None = Field(None, title="Lookup Table Path")
+    """Path to the npz file for mask lookup table, the ONNX kernel"""
+    classifier: FilePath | None = Field(None, title="Classifier Path")
     """Path to the ONNX model for the classifier"""
 
     @model_validator(mode="after")
     def ensure_lookup_table_provided(self) -> Self:
+        if self.model is not None:
+            if self.lookup_table is not None or self.classifier is not None:
+                raise PydanticCustomError(
+                    "color_model_conflict", "`model` cannot be combined with `lookup_table` or `classifier`", {}
+                )
+            resolved_model = Path(self.model).resolve()
+            if not resolved_model.is_file():
+                raise PydanticCustomError(
+                    "model_not_found", "Model pack file not found: {path}", {"path": resolved_model}
+                )
+            return self
+        if self.lookup_table is None or self.classifier is None:
+            raise PydanticCustomError(
+                "color_model_missing", "Provide either `model`, or both `lookup_table` and `classifier`", {}
+            )
         resolved_lookup = Path(self.lookup_table).resolve()
         if not resolved_lookup.is_file():
             raise PydanticCustomError(
@@ -204,7 +236,9 @@ class ColorDetectionOGSOXConfig(BaseColorDetectionConfig):
         return self
 
     def get_kernel(self) -> MangaColorInference:
-        return register_ogsox_instance(self.lookup_table, self.classifier)
+        if self.model is not None:
+            return register_color_model(self.model)
+        return register_ogsox_instance(self.lookup_table, self.classifier)  # type: ignore[arg-type]
 
 
 ColorDetectionConfig = Annotated[

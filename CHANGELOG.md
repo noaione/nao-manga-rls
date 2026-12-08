@@ -4,6 +4,7 @@
 
 **New Features**
 - `nmanga spreads detect` and the orchestration `spreads` action's `detect` - Find the two-page spreads of a volume from the pages themselves, reading either direction, and print the pairs `spreads join` takes
+- Colour detection - `lookup colorama`, the orchestrator colour model and its actions accept an OGSOV or OGSOX `.mclrpack` through the new `model` field; the pack runs on goresan's native kernels, so neither torch nor ONNX Runtime is needed
 - Orchestrator `jpegify` and `jxlify` actions - Convert every image of a volume to JPEG or JPEG XL, with `threads`, the usual skip actions, a dry-run summary, and `color_only` (default `false`) to restrict them to the detected color pages
 - Orchestrator `color_jpegify` - Still converts only the color pages; it is now the `jpegify` action with `color_only` on by default
 
@@ -26,6 +27,10 @@
   - `--aggressive`/`aggresive` now means "spend more effort": PNG gets the highest oxipng preset plus every lossless reduction, and a JPEG is re-encoded at quality 97 when that comes out smaller
 - **Breaking:** `--pingo-exec` and the `pingo_path` configuration entry are gone, and `optimize` no longer rewrites WebP files, since pingo is no longer used
 - **Breaking:** `--cjpegli-exec`/`--cjxl-exec` and the `cjpegli_path`/`cjxl_path` configuration entries are gone, since no external JPEG or JPEG XL encoder is needed anymore
+
+**Fixes**
+- Orchestrator `color_detect` - A volume that lists its colour pages no longer crashes while recording them
+- `nmanga lookup colorama` - The default `--method` is `ogsov`, which the option actually accepts
 
 ## [0.33.0] (2026-11-28)
 

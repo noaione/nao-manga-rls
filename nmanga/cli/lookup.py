@@ -36,7 +36,12 @@ from .. import file_handler, term
 from ..common import lowest_or, threaded_worker
 from ..encoder import load_image, open_image, save_image
 from ..lazy import get_vapoursynth
-from ..ogsov import detect_image_color_ml_bulk, register_ogsov_instance, register_ogsox_instance
+from ..ogsov import (
+    detect_image_color_ml_bulk,
+    register_color_model,
+    register_ogsov_instance,
+    register_ogsox_instance,
+)
 from ..vapour import (
     vs_analyze_ogsov_frame,
     vs_attach_logger,
@@ -240,8 +245,8 @@ def lookup_nongray_images(
     "--method",
     "lookup_method",
     type=click.Choice(["ogsov", "ogsox", "vs-ogsox", "vs-ogsov"]),
-    help="The method to use for lookup, orig and fast is the same with different algo, vs-* is VapourSynth",
-    default="fast",
+    help="The method to use for lookup, a .mclrpack model implies the family, vs-* is VapourSynth",
+    default="ogsov",
 )
 @click.option(
     "--gpu",
@@ -322,7 +327,14 @@ def lookup_color_images(
         if vs_gpu:
             console.info("Using GPU for VapourSynth processing.")
 
-    if lookup_method == "ogsox":
+    is_model_pack = color_model_path.suffix.lower() == ".mclrpack"
+    if is_model_pack and lookup_method.startswith("vs-"):
+        raise click.BadParameter(
+            "A .mclrpack model runs on goresan, pick `ogsov` or `ogsox` instead of the VapourSynth methods.",
+            param_hint="lookup_method",
+        )
+
+    if lookup_method == "ogsox" and not is_model_pack:
         if classifier_model_path is None:
             raise click.BadParameter(
                 "Classifier model path is required for ogsox method.",
@@ -390,7 +402,9 @@ def lookup_color_images(
             del clip
             del analyzed
         else:
-            if lookup_method == "ogsox" and classifier_model_path is not None:
+            if is_model_pack:
+                instance = register_color_model(color_model_path)
+            elif lookup_method == "ogsox" and classifier_model_path is not None:
                 instance = register_ogsox_instance(color_model_path, classifier_model_path)
             else:
                 instance = register_ogsov_instance(color_model_path)

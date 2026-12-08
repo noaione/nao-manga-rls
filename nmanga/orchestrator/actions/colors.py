@@ -197,15 +197,16 @@ def _color_kernel_tools(orchestrator: "OrchestratorConfig") -> dict[str, ToolsKi
     """
     The packages the configured color detection kernel imports.
 
-    Only the ML kernels need anything beyond numpy: OGSOV runs torch, OGSOX runs ONNX
-    Runtime. A volume that lists its color pages needs neither.
+    Only the python kernels need anything beyond numpy: OGSOV runs torch, OGSOX runs ONNX
+    Runtime. A pack is run by goresan, which is always installed, and a volume that lists its
+    color pages needs neither.
 
     :param orchestrator: The orchestrator configuration
     :return: A dictionary of package names and their kinds
     """
 
     color_model = orchestrator.metafields.color_model
-    if color_model is None:
+    if color_model is None or color_model.model is not None:
         return {}
     if color_model.kind == ColorDetectionKind.OGSOX:
         return {
@@ -677,7 +678,8 @@ class ActionColorDetect(BaseAction, ActionColorMixin):
             return
 
         if isinstance(volume.colors, list):
-            context.push_detected_colors(*volume.colors)
+            for page in volume.colors:
+                context.push_detected_colors(page)
             context.terminal.info(f"Volume has color page information from config: {sorted(volume.colors)}")
             return
 

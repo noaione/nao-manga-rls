@@ -2087,15 +2087,33 @@
                     "title": "Color Detection Kind",
                     "type": "string"
                 },
+                "model": {
+                    "anyOf": [
+                        {
+                            "format": "file-path",
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Model Pack Path"
+                },
                 "weights_table": {
-                    "format": "file-path",
-                    "title": "Weights Table Path",
-                    "type": "string"
+                    "anyOf": [
+                        {
+                            "format": "file-path",
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Weights Table Path"
                 }
             },
-            "required": [
-                "weights_table"
-            ],
             "title": "nmanga Orchestrator - Color Detection - OGSOV kernel",
             "type": "object"
         },
@@ -2114,21 +2132,46 @@
                     "title": "Color Detection Kind",
                     "type": "string"
                 },
+                "model": {
+                    "anyOf": [
+                        {
+                            "format": "file-path",
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Model Pack Path"
+                },
                 "lookup_table": {
-                    "format": "file-path",
-                    "title": "Lookup Table Path",
-                    "type": "string"
+                    "anyOf": [
+                        {
+                            "format": "file-path",
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Lookup Table Path"
                 },
                 "classifier": {
-                    "format": "file-path",
-                    "title": "Classifier Path",
-                    "type": "string"
+                    "anyOf": [
+                        {
+                            "format": "file-path",
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": null,
+                    "title": "Classifier Path"
                 }
             },
-            "required": [
-                "lookup_table",
-                "classifier"
-            ],
             "title": "nmanga Orchestrator - Color Detection - OGSOX kernel",
             "type": "object"
         },

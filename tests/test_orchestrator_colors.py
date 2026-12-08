@@ -56,8 +56,12 @@ VAPOURSYNTH_TOOLS = {
 
 
 NO_COLOR_MODEL = SimpleNamespace(metafields=SimpleNamespace(color_model=None))
-OGSOV_MODEL = SimpleNamespace(metafields=SimpleNamespace(color_model=SimpleNamespace(kind=ColorDetectionKind.OGSOV)))
-OGSOX_MODEL = SimpleNamespace(metafields=SimpleNamespace(color_model=SimpleNamespace(kind=ColorDetectionKind.OGSOX)))
+OGSOV_MODEL = SimpleNamespace(
+    metafields=SimpleNamespace(color_model=SimpleNamespace(kind=ColorDetectionKind.OGSOV, model=None))
+)
+OGSOX_MODEL = SimpleNamespace(
+    metafields=SimpleNamespace(color_model=SimpleNamespace(kind=ColorDetectionKind.OGSOX, model=None))
+)
 
 
 def test_vapoursynth_mode_requests_the_mangacolor_plugins():

@@ -28,11 +28,13 @@ if TYPE_CHECKING:
 __all__ = (
     "OGSOV",
     "DetectedColor",
+    "GoresanColorModel",
     "detect_image_color",
     "detect_image_color_ml",
     "detect_image_color_ml_bulk",
     "detect_image_color_ml_from_path",
     "is_grayscale_palette",
+    "register_color_model",
     "register_ogsov_instance",
     "register_ogsox_instance",
 )
@@ -54,6 +56,33 @@ class MangaColorInference(Protocol):
     """The root protocol inference"""
 
     def predict(self, bgr_image: "ndarray", *, fast_method: bool = False) -> tuple[bool, int]: ...
+
+
+class GoresanColorModel(MangaColorInference):
+    """An OGSOV or OGSOX `.mclrpack`, run by goresan's native kernels instead of torch or ONNX Runtime."""
+
+    def __init__(self, model_path: PathLike) -> None:
+        from goresan import color
+
+        self.model = color.load_model(model_path)
+
+    @property
+    def family(self) -> str:
+        """The model family the pack declares, `OGSOV` or `OGSOX`."""
+        return self.model.family
+
+    @property
+    def revision(self) -> int:
+        """The model revision the pack declares."""
+        return self.model.revision
+
+    def predict(self, bgr_image: "ndarray", *, fast_method: bool = False) -> tuple[bool, int]:
+        np = get_numpy()
+
+        # The pack takes RGB, while the Python kernels were written against OpenCV's BGR order.
+        rgb = np.ascontiguousarray(bgr_image[:, :, ::-1])
+        prediction = self.model.detect(rgb)
+        return bool(prediction.is_color), int(prediction.confidence)
 
 
 class OGSOV(MangaColorInference):
@@ -573,6 +602,25 @@ class OGSOX(MangaColorInference):
 
 __preload_ogsov_instance__: dict[str, OGSOV] = {}
 __preload_ogsox_instance__: dict[str, OGSOX] = {}
+__preload_color_model__: dict[str, GoresanColorModel] = {}
+
+
+def register_color_model(model_path: PathLike) -> GoresanColorModel:
+    """
+    Load a `.mclrpack` color model, keeping one instance per resolved path.
+
+    :param model_path: The pack to load
+    :return: The loaded model
+    """
+
+    global __preload_color_model__
+
+    model_str = str(Path(model_path).resolve()) if isinstance(model_path, Path) else str(model_path)
+    instance = __preload_color_model__.get(model_str)
+    if instance is None:
+        instance = GoresanColorModel(model_path)
+        __preload_color_model__[model_str] = instance
+    return instance
 
 
 def register_ogsov_instance(weights_file: PathLike) -> OGSOV:
