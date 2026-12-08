@@ -26,6 +26,7 @@ SOFTWARE.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ import prasasti_gambar as pg
 __all__ = (
     "ALLOWED_TAG_EXTENSIONS",
     "COLOR_SPACE_TAGS",
+    "PNG_DATE_TAGS",
     "TAG_EDITS",
     "strip_image_metadata",
     "tag_image",
@@ -57,6 +59,9 @@ TAG_EDITS = (
 The ``XP*`` trio is what Windows Explorer shows as title/author/comment, and it is what exiftool
 wrote before; the XMP and IFD0 tags are the ones non-Windows readers look at.
 """
+
+PNG_DATE_TAGS = ("PNG:CreationTime", "PNG:CreateDate", "PNG:ModDate")
+"""The PNG textual chunks that carry a date, all stamped from the file's own timestamp."""
 
 COLOR_SPACE_TAGS = ("ExifIFD:ColorSpace", "ExifIFD:Gamma", "InteropIFD:InteropIndex")
 """The Exif tags that describe the colour space.
@@ -82,6 +87,18 @@ def _edits(title: str, email: str) -> dict[pg.TagSelector | str, Any]:
     }
 
 
+def _png_date_edits(path: Path) -> dict[str, str]:
+    """
+    The PNG date chunks for `path`, taken from the file's own timestamp.
+
+    Using the file's mtime instead of the clock keeps a rerun byte-identical, and it is the date
+    the page was actually written. UTC keeps the value the same on any machine.
+    """
+
+    stamp = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {name: stamp for name in PNG_DATE_TAGS}
+
+
 def tag_image(path: Path, *, title: str, email: str) -> bool:
     """
     Write the release title and address into an image in place.
@@ -92,7 +109,10 @@ def tag_image(path: Path, *, title: str, email: str) -> bool:
     :return: Whether the file was rewritten
     """
 
-    report = pg.rewrite_path(path, path, _edits(title, email), preserve_timestamps=True, **_WRAP_JXL)
+    edits = _edits(title, email)
+    if path.suffix.lower() == ".png":
+        edits.update(_png_date_edits(path))
+    report = pg.rewrite_path(path, path, edits, preserve_timestamps=True, **_WRAP_JXL)
     return report.changed
 
 

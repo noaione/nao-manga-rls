@@ -12,12 +12,15 @@ Nothing yet!
 - Colour detection - `lookup colorama`, the orchestrator colour model and its actions accept an OGSOV or OGSOX `.mclrpack` through the new `model` field; the pack runs on goresan's native kernels, so neither torch nor ONNX Runtime is needed
 - Orchestrator `jpegify` and `jxlify` actions - Convert every image of a volume to JPEG or JPEG XL, with `threads`, the usual skip actions, a dry-run summary, and `color_only` (default `false`) to restrict them to the detected color pages
 - Orchestrator `color_jpegify` - Still converts only the color pages; it is now the `jpegify` action with `color_only` on by default
+- `nmanga jxlify`, the `jxlify`/`color_jxlify` actions - Record the encoder settings each page was written with (`JXLDistance`, `JXLEffort`), so a `.jxl` release can be reproduced or audited long after the fact
+- `nmanga tag` - Stamp the PNG `CreationTime`, `CreateDate` and `ModDate` chunks from the page's own timestamp, so a tagged PNG carries a date Windows and ExifTool readers can show
 
 **Changes**
 - Every image path now goes through the [serik.at image toolkit](https://github.com/noaione/gambaran-python): Pillow, wand, cykooz.resizer and jixelli are gone, together with their Python implementations of decoding, resizing, levelling, posterizing and deblurring
   - Decoding, conversion, resizing and colour management come from `gambaran`, and encoding and lossless optimization from `lukisan`
   - Auto levels, posterization and deblurring come from `goresan`, which also brings the new book-wide peak handling
   - Metadata reading and writing comes from `prasasti-gambar`, so exiftool is no longer needed; `tag` writes the Windows Explorer `XPTitle`/`XPAuthor`/`XPComment` tags again; a bare JPEG XL codestream is wrapped in a container to hold its tags, as exiftool did, and `strip --keep-colorspace` keeps the Exif colour space tags (ColorSpace, Gamma, InteropIndex) alongside the ICC profile
+- `jxlify` output is now an ISO BMFF container rather than a bare JPEG XL codestream, because that is where the new provenance tags live; the pixels and the encode settings are unchanged, and it costs about 100 bytes a page
 - ImageMagick is no longer needed either: `spreads join`, `forcegray` and the posterize actions are done in-process, which removes the `magick`, `--use-pil`, `--use-magick` and posterize `magick` paths
 - **Breaking:** `--magick-exec`, `--exiftool-exec` and the `executables` configuration section are gone, since no external binary is used any more
 - **Breaking:** `spreads join`/`split` and the `spreads` action no longer take `--use-pil` or `pillow`; the action's new `detect` field reuses that spot

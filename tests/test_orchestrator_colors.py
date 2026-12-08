@@ -235,15 +235,16 @@ def test_jpegify_converts_every_image_without_a_color_check(tmp_path: Path):
     assert terminal.progress.completed == 3
 
 
-def test_jxlify_converts_every_image_into_a_jxl_codestream(tmp_path: Path):
+def test_jxlify_converts_every_image_into_a_jxl_container(tmp_path: Path):
     context, volume, output_dir, terminal = _color_convert_setup(tmp_path)
 
     ActionJxlify(base_path="final", threads=2, distance=0.0).run(
         context, volume, SimpleNamespace(metafields=SimpleNamespace(color_model=None))
     )
 
+    # The container is what carries the recorded encoder settings.
     for page in ("p02.jxl", "p03.jxl", "cover.jxl"):
-        assert (output_dir / page).read_bytes().startswith(b"\xff\x0a")
+        assert (output_dir / page).read_bytes().startswith(bytes.fromhex("0000000c4a584c200d0a870a"))
     assert terminal.progress.completed == 3
 
 

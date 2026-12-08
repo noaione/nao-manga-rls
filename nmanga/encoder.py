@@ -33,6 +33,7 @@ from typing import Any, Literal, cast
 
 import gambaran
 import lukisan
+import prasasti_gambar as pg
 
 __all__ = (
     "JXL_EFFORT_SPEEDS",
@@ -264,6 +265,18 @@ def encode_jpeg_bytes(image: gambaran.Image, *, quality: int, progressive_search
     return encode_image_bytes(image, image_format="jpeg", **options)
 
 
+def _stamp_jxl_provenance(data: bytes, *, distance: float, effort: int) -> bytes:
+    """
+    Record the encoder settings in the page, next to the codestream.
+
+    The tags live in Exif, and a bare codestream has nowhere to put them, so the output becomes
+    an ISO BMFF container. That costs about a hundred bytes a page.
+    """
+
+    edits: dict[pg.TagSelector | str, Any] = {"IFD0:JXLDistance": round(distance, 4), "IFD0:JXLEffort": effort}
+    return bytes(pg.rewrite(data, edits, wrap_jxl_codestream=True))
+
+
 def encode_jxl_bytes(
     image: gambaran.Image,
     *,
@@ -278,18 +291,24 @@ def encode_jxl_bytes(
     :param image: The image to encode
     :param quality: The libjpeg-style quality, 1 to 100; takes priority over `distance`
     :param distance: The butteraugli distance, a distance of 0 encodes losslessly
-    :param effort: The cjxl-style effort level, 1 to 10
+    :param effort: The cjxl-style effort level, 1 to 10, recorded in the page's Exif
     :param threads: How many encoder threads one page may use
-    :return: The encoded JPEG XL
+    :return: The encoded JPEG XL, in a container carrying the distance and effort it used
     """
 
     speed = jxl_effort_to_speed(effort)
     num_threads = max(1, threads)
     if quality is not None:
-        return encode_image_bytes(image, "jxl", quality=quality, speed=speed, num_threads=num_threads)
-    if distance <= 0:
-        return encode_image_bytes(image, "jxl", lossless=True, speed=speed, num_threads=num_threads)
-    return encode_image_bytes(image, "jxl", distance=distance, speed=speed, num_threads=num_threads)
+        # jpegli-style quality is mapped onto a distance, and that distance is what gets recorded.
+        resolved = lukisan.quality_to_distance(quality)
+        data = encode_image_bytes(image, "jxl", quality=quality, speed=speed, num_threads=num_threads)
+    elif distance <= 0:
+        resolved = 0.0
+        data = encode_image_bytes(image, "jxl", lossless=True, speed=speed, num_threads=num_threads)
+    else:
+        resolved = distance
+        data = encode_image_bytes(image, "jxl", distance=distance, speed=speed, num_threads=num_threads)
+    return _stamp_jxl_provenance(data, distance=resolved, effort=effort)
 
 
 def save_image(

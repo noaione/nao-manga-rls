@@ -96,10 +96,11 @@ def test_encode_jpeg_with_progressive_search_writes_a_progressive_jpeg():
         {"quality": 90},
     ],
 )
-def test_encode_jxl_writes_a_codestream(options: dict[str, float]):
+def test_encode_jxl_writes_a_container(options: dict[str, float]):
     data = encode_jxl_bytes(gambaran.new("RGB", (16, 16), (10, 20, 30)), **options)
 
-    assert data.startswith(b"\xff\x0a")
+    # The provenance tags need somewhere to live, so the codestream is wrapped in a container.
+    assert data.startswith(bytes.fromhex("0000000c4a584c200d0a870a"))
 
 
 @pytest.mark.parametrize(
@@ -122,6 +123,35 @@ def test_jxl_threads_split_the_machine_across_pages(
     monkeypatch.setattr("nmanga.encoder.os.process_cpu_count", lambda: 10)
 
     assert jxl_threads_per_page(workers, page_count) == threads
+
+
+@pytest.mark.parametrize(
+    ("options", "distance"),
+    [
+        ({"distance": 1.5, "effort": 7}, 1.5),
+        ({"distance": 0.0, "effort": 4}, 0.0),
+        ({"quality": 90, "effort": 9}, 1.0),
+    ],
+    ids=["distance", "lossless", "quality"],
+)
+def test_encode_jxl_records_what_it_used(tmp_path: Path, options: dict, distance: float):
+    import prasasti_gambar as pg
+
+    path = tmp_path / "p01.jxl"
+    path.write_bytes(encode_jxl_bytes(gambaran.new("RGB", (16, 16), (10, 20, 30)), **options))
+
+    metadata = pg.read_path(path)
+    assert float(metadata.get("IFD0:JXLDistance").display_value) == pytest.approx(distance)  # type: ignore[union-attr]
+    assert int(metadata.get("IFD0:JXLEffort").display_value) == options["effort"]  # type: ignore[union-attr]
+
+
+def test_encode_jxl_keeps_the_pixels(tmp_path: Path):
+    page = gambaran.new("RGB", (32, 24), (10, 20, 30))
+
+    path = tmp_path / "p01.jxl"
+    path.write_bytes(encode_jxl_bytes(page, quality=100, effort=1))
+
+    assert gambaran.open(path).size == (32, 24)
 
 
 def test_load_image_decodes_the_page(tmp_path: Path):
