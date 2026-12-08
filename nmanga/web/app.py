@@ -27,6 +27,7 @@ SOFTWARE.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 import sqlite3
@@ -37,18 +38,20 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from natsort import natsorted
 from pydantic import BaseModel
 
 from .._metadata import __version__
 from ..encoder import open_image, save_image
-from .auth import COOKIE, LoginLimiter, User
+from .auth import COOKIE, CSRF_HEADER, LoginLimiter, User, client_ip
 from .db import Db
+from .maintenance import cleanup_expired, dir_usage
 from .ops import action_catalog, parse_actions
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .runs import RunManager
+from .settings import WebSettings
 
 STATIC = Path(__file__).parent / "static"
 MEDIA_TYPES = {
@@ -116,6 +119,12 @@ def _ws_dir(request: Request, workspace: sqlite3.Row) -> Path:
     return Path(request.app.state.data) / "workspaces" / str(workspace["id"])
 
 
+def _used_storage(request: Request, user_id: str) -> int:
+    db: Db = request.app.state.db
+    data: Path = request.app.state.data
+    return sum(dir_usage(data / "workspaces" / str(row["id"])) for row in db.list_workspaces(user_id))
+
+
 def _folder(workspace_dir: Path, kind: str) -> Path:
     if kind not in {"upload", "output"}:
         raise HTTPException(400, "unknown folder")
@@ -155,32 +164,39 @@ def _validate_folder(folder: Path) -> int:
     return valid
 
 
-def _extract_archive(archive: Path, target: Path) -> int:
+def _extract_archive(archive: Path, target: Path) -> list[str]:
     if not zipfile.is_zipfile(archive):
         raise ValueError("upload is not a readable cbz/zip")
     total = 0
     entries = 0
+    written: list[str] = []
     seen: set[str] = set()
-    with zipfile.ZipFile(archive) as bundle:
-        for info in bundle.infolist():
-            if info.is_dir():
-                continue
-            entries += 1
-            total += info.file_size
-            if entries > MAX_ZIP_ENTRIES or total > MAX_ZIP_BYTES:
-                raise ValueError("archive is too large")
-            name = check_name(Path(info.filename).name)
-            if name in seen or not is_image_name(name):
-                continue
-            seen.add(name)
-            with bundle.open(info) as source, (target / name).open("wb") as destination:
-                shutil.copyfileobj(source, destination)
-    if not seen:
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            for info in bundle.infolist():
+                if info.is_dir():
+                    continue
+                entries += 1
+                total += info.file_size
+                if entries > MAX_ZIP_ENTRIES or total > MAX_ZIP_BYTES:
+                    raise ValueError("archive is too large")
+                name = check_name(Path(info.filename).name)
+                if name in seen or not is_image_name(name):
+                    continue
+                seen.add(name)
+                with bundle.open(info) as source, (target / name).open("wb") as destination:
+                    shutil.copyfileobj(source, destination)
+                written.append(name)
+    except Exception:
+        for name in written:
+            (target / name).unlink(missing_ok=True)
+        raise
+    if not written:
         raise ValueError("archive has no images")
-    return len(seen)
+    return written
 
 
-async def _receive(request: Request, destination: Path) -> int:
+async def _receive(request: Request, destination: Path, *, limit: int | None = None) -> int:
     handle = await asyncio.to_thread(destination.open, "wb")
     total = 0
     try:
@@ -188,6 +204,8 @@ async def _receive(request: Request, destination: Path) -> int:
             total += len(chunk)
             if total > MAX_UPLOAD:
                 raise HTTPException(413, "upload too large")
+            if limit is not None and total > limit:
+                raise HTTPException(413, "storage limit reached")
             await asyncio.to_thread(handle.write, chunk)
     finally:
         await asyncio.to_thread(handle.close)
@@ -217,20 +235,48 @@ def _read_new(path: Path, offset: int) -> tuple[list[str], int]:
     return lines, offset + len(text) - len(remainder)
 
 
-def create_app(data_dir: Path, *, secure_cookies: bool = False) -> FastAPI:
+MAINTENANCE_INTERVAL = 600
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def create_app(
+    data_dir: Path,
+    *,
+    secure_cookies: bool = False,
+    trust_proxy: bool = False,
+    max_storage_gb: float = 20.0,
+    max_workspaces: int = 25,
+    ttl_hours: float = 48.0,
+) -> FastAPI:
     """Build the FastAPI application."""
 
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "workspaces").mkdir(parents=True, exist_ok=True)
     db = Db(data_dir / "web.sqlite3")
     manager = RunManager(data_dir, db)
+    settings = WebSettings(
+        max_storage_bytes=int(max_storage_gb * 1_000_000_000),
+        max_workspaces=max(0, max_workspaces),
+        ttl_seconds=max(0.0, ttl_hours * 3600),
+        trust_proxy=trust_proxy,
+        secure_cookies=secure_cookies,
+    )
+
+    async def sweep() -> None:
+        while True:
+            await asyncio.to_thread(cleanup_expired, db, data_dir, settings.ttl_seconds)
+            await asyncio.sleep(MAINTENANCE_INTERVAL)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        maintenance = asyncio.create_task(sweep())
         await app.state.manager.start()
         try:
             yield
         finally:
+            maintenance.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await maintenance
             await app.state.manager.stop()
 
     app = FastAPI(title="nmanga web", version=__version__, lifespan=lifespan)
@@ -238,13 +284,24 @@ def create_app(data_dir: Path, *, secure_cookies: bool = False) -> FastAPI:
     app.state.data = data_dir
     app.state.manager = manager
     app.state.limiter = LoginLimiter()
+    app.state.settings = settings
 
-    @app.middleware("http")
-    async def security_headers(request: Request, call_next: Any) -> Response:
-        response: Response = await call_next(request)
+    def apply_headers(response: Response) -> Response:
         for name, value in SECURITY_HEADERS.items():
             response.headers[name] = value
         return response
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next: Any) -> Response:
+        bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+        if (
+            request.method in UNSAFE_METHODS
+            and request.url.path != "/api/login"
+            and not bearer
+            and request.headers.get(CSRF_HEADER) != "1"
+        ):
+            return apply_headers(JSONResponse({"detail": "missing request header"}, status_code=403))
+        return apply_headers(await call_next(request))
 
     @app.get("/api/version")
     def version() -> dict[str, str]:
@@ -252,7 +309,7 @@ def create_app(data_dir: Path, *, secure_cookies: bool = False) -> FastAPI:
 
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
-        address = request.client.host if request.client else "unknown"
+        address = client_ip(request, trust_proxy=settings.trust_proxy)
         limiter: LoginLimiter = request.app.state.limiter
         if not limiter.allowed(address):
             raise HTTPException(429, "too many attempts")
@@ -260,12 +317,16 @@ def create_app(data_dir: Path, *, secure_cookies: bool = False) -> FastAPI:
         if user is None:
             limiter.note_failure(address)
             raise HTTPException(401, "invalid key")
+        secure = settings.secure_cookies
+        if settings.trust_proxy:
+            proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+            secure = secure or proto == "https"
         response.set_cookie(
             COOKIE,
             body.key,
             httponly=True,
             samesite="lax",
-            secure=secure_cookies,
+            secure=secure,
             max_age=30 * 24 * 60 * 60,
             path="/",
         )
@@ -294,6 +355,12 @@ def create_app(data_dir: Path, *, secure_cookies: bool = False) -> FastAPI:
         name = body.name.strip()[:80]
         if not name:
             raise HTTPException(400, "a workspace needs a name")
+        settings: WebSettings = request.app.state.settings
+        if (
+            settings.max_workspaces
+            and len(request.app.state.db.list_workspaces(str(user["id"]))) >= settings.max_workspaces
+        ):
+            raise HTTPException(409, "workspace limit reached")
         ws_id = request.app.state.db.create_workspace(str(user["id"]), name)
         folder = Path(request.app.state.data) / "workspaces" / ws_id
         for child in ("upload", "output", "thumbs", "runs"):
@@ -334,18 +401,27 @@ def create_app(data_dir: Path, *, secure_cookies: bool = False) -> FastAPI:
         upload_dir = _ws_dir(request, workspace) / "upload"
         upload_dir.mkdir(parents=True, exist_ok=True)
         destination = upload_dir / safe
+        settings: WebSettings = request.app.state.settings
+        limit: int | None = None
+        if settings.max_storage_bytes:
+            limit = max(0, settings.max_storage_bytes - _used_storage(request, str(user["id"])))
         try:
-            await _receive(request, destination)
+            await _receive(request, destination, limit=limit)
         except HTTPException:
             destination.unlink(missing_ok=True)
             raise
+        written: list[str] = []
         if destination.suffix.lower() in {".zip", ".cbz"}:
             try:
-                await asyncio.to_thread(_extract_archive, destination, upload_dir)
+                written = await asyncio.to_thread(_extract_archive, destination, upload_dir)
             except ValueError as exc:
                 destination.unlink(missing_ok=True)
                 raise HTTPException(400, str(exc)) from exc
             destination.unlink(missing_ok=True)
+            if settings.max_storage_bytes and _used_storage(request, str(user["id"])) > settings.max_storage_bytes:
+                for name in written:
+                    (upload_dir / name).unlink(missing_ok=True)
+                raise HTTPException(413, "storage limit reached")
         elif not is_image_name(destination.name):
             destination.unlink(missing_ok=True)
             raise HTTPException(400, "unsupported file")

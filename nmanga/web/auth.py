@@ -34,9 +34,11 @@ from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request
 
-__all__ = ("COOKIE", "LoginLimiter", "get_user")
+__all__ = ("COOKIE", "CSRF_HEADER", "LoginLimiter", "client_ip", "get_user")
 
 COOKIE = "nmanga_key"
+CSRF_HEADER = "x-nmanga"
+"""A header a cross-site form cannot set; the page adds it to every request."""
 FAILURES_PER_MINUTE = 10
 
 
@@ -63,6 +65,23 @@ class LoginLimiter:
 
         with self._lock:
             self._fails[address].append(time.monotonic())
+
+
+def client_ip(request: Request, *, trust_proxy: bool = False) -> str:
+    """
+    The address a request really came from.
+
+    :param request: The incoming request
+    :param trust_proxy: Whether to read the first X-Forwarded-For hop
+    :return: The address, or "unknown"
+    """
+
+    if trust_proxy:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
 
 
 def get_user(request: Request) -> sqlite3.Row:

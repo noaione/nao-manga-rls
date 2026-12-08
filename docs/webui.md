@@ -46,6 +46,8 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`, login throttle. |
 | `nmanga/web/db.py` | SQLite schema and helpers for users, workspaces and runs. |
 | `nmanga/web/paths.py` | One safe-name/containment check for every client-supplied name. No FastAPI import. |
+| `nmanga/web/maintenance.py` | Storage accounting and the idle-workspace sweep. |
+| `nmanga/web/settings.py` | Server limits and proxy settings. |
 | `nmanga/web/runs.py` | Single-slot queue, child process per run, cancel/kill, log capture. |
 | `nmanga/web/worker.py` | `python -m nmanga.web.worker job.json`; calls the library and emits progress events. |
 | `nmanga/web/events.py` | Bridges the orchestrator terminal to JSON lines so runs are streamable. |
@@ -136,16 +138,22 @@ page at the right number of **device** pixels and letting the user compare versi
 ## Extras and limits
 
 `web` is opt-in and never a default group. Runtime is FastAPI + uvicorn + `sqlite3` only. Uploads are
-bounded (storage per user, megapixels/side, entry count/size/ratio, disk reserve) before anything is
-written; the preview/thumbnail decode uses the same megapixel cap rather than the CLI's much larger
-`MAX_IMAGE_PIXELS`. Runs stay single-slot because the GPU/ONNX state is the bottleneck.
+bounded (megapixels/side, entry count/size/ratio), and `--max-storage-gb`, `--max-workspaces` and
+`--ttl-hours` cap a user's storage, workspace count and idle lifetime; pass `0` to disable any of them.
+The sweep deletes idle workspaces every ten minutes. The preview/thumbnail decode uses the same
+megapixel cap rather than the CLI's much larger `MAX_IMAGE_PIXELS`. Runs stay single-slot because the
+GPU/ONNX state is the bottleneck.
 
 ## Internet exposure
 
 Exposure is the security envelope, not the framework: auth is mandatory (no anonymous mode), every
-client path goes through `paths.py`, uploads land in quarantine first, and the app runs behind a TLS
+client path goes through `paths.py`, uploads are validated before use, and the app runs behind a TLS
 reverse proxy with security headers and a strict CSP. Do not bind uvicorn to a public interface
 directly.
+
+Behind that proxy, pass `--trust-proxy` so the login throttle keys on `X-Forwarded-For` and the cookie
+turns `Secure` when `X-Forwarded-Proto: https`. Cookie-authenticated writes need the `X-Nmanga: 1`
+header (the page sends it), which blocks cross-site form posts; Bearer-token scripts are exempt.
 
 ## Phases
 

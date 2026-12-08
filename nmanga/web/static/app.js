@@ -54,7 +54,8 @@ function notify(message) {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, { credentials: "same-origin", ...options });
+  const headers = { "X-Nmanga": "1", ...(options.headers || {}) };
+  const response = await fetch(path, { credentials: "same-origin", ...options, headers });
   if (response.status === 401) {
     showLogin();
     throw new Error("Please sign in again.");
@@ -338,6 +339,7 @@ async function uploadFiles(files) {
       const response = await fetch(`/api/ws/${id}/upload?name=${encodeURIComponent(file.name)}`, {
         method: "PUT",
         credentials: "same-origin",
+        headers: { "X-Nmanga": "1" },
         body: file,
       });
       if (!response.ok) {
