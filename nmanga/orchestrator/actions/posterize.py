@@ -40,7 +40,7 @@ from ...autolevel import (
     posterize_image_by_bits,
 )
 from ...common import default_cpu_threads, lowest_or, threaded_worker
-from ...encoder import open_image, save_image
+from ...encoder import convert_to_mode, open_image, save_image
 from ...lazy import get_vapoursynth
 from ...vapour import (
     PngWriteWindow,
@@ -117,7 +117,7 @@ def _runner_posterize_threaded(
 
     if ssimulacra2 is not None and ssimulacra2.enabled:
         cnsl = term.with_thread_queue(log_q)
-        distorted_test = quant.convert(img.mode) if img.mode != quant.mode else quant
+        distorted_test = convert_to_mode(quant, img.mode)
         img_reference = vs_prepare_image(img)
         img_distorted = vs_prepare_image(distorted_test)
         cnsl.log(f"Reference ({img.mode}): {img_reference!r}")

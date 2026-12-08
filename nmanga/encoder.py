@@ -27,8 +27,9 @@ SOFTWARE.
 from __future__ import annotations
 
 import os
+from collections.abc import Buffer
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import gambaran
 import lukisan
@@ -36,6 +37,7 @@ import lukisan
 __all__ = (
     "JXL_EFFORT_SPEEDS",
     "MAX_IMAGE_PIXELS",
+    "convert_to_mode",
     "encode_image_bytes",
     "encode_jpeg_bytes",
     "encode_jxl_bytes",
@@ -63,6 +65,9 @@ JXL_EFFORT_SPEEDS: dict[int, str] = {
 
 MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
 """Refuse images larger than ~4/3 GPx, which is about 4 GiB once decoded to 24-bit."""
+
+_ConvertibleMode = Literal["L", "LA", "F", "RGB", "RGBA", "CMYK", "CMYKA", "LAB", "LABA", "XYZ", "XYZA", "YUV", "YUVA"]
+"""Pixel modes `gambaran.Image.convert` can produce; `P` is built by `quantize` instead."""
 
 _ENCODERS: dict[str, str] = {
     "jpg": "jpeg",
@@ -120,32 +125,44 @@ def image_format_name(image_format: str) -> str:
     return name
 
 
-def open_image(path: Path | str) -> gambaran.Image:
+def open_image(source: str | os.PathLike[str] | Buffer) -> gambaran.Image:
     """
     Open an image header without decoding its pixels yet.
 
-    :param path: The image to open
+    :param source: The path or the encoded bytes to open
     :return: The lazily decoded image
     """
 
-    return gambaran.open(path, max_pixels=MAX_IMAGE_PIXELS)
+    return gambaran.open(source, max_pixels=MAX_IMAGE_PIXELS)
 
 
-def load_image(path: Path | str) -> gambaran.Image:
+def load_image(source: str | os.PathLike[str] | Buffer) -> gambaran.Image:
     """
     Read a page fully into memory so an encoder thread never touches the file handle.
 
-    :param path: The image to read
+    :param source: The path or the encoded bytes to read
     :return: The decoded image
     """
 
-    return open_image(path).load()
+    return open_image(source).load()
+
+
+def convert_to_mode(image: gambaran.Image, mode: str) -> gambaran.Image:
+    """
+    Convert `image` to `mode`, returning it unchanged when it is already there.
+
+    A palette target is read as `RGB`, because a palette is built with `quantize`, not `convert`.
+    """
+    target = cast(_ConvertibleMode, "RGB" if mode == "P" else mode)
+    if image.mode == target:
+        return image
+    return image.convert(target)
 
 
 _FLOAT_INCAPABLE = frozenset({"png", "webp", "avif"})
 """Formats whose encoder cannot take 32-bit float samples."""
 
-_JPEG_ALPHA_MODES = {"LA": "L", "CMYKA": "CMYK"}
+_JPEG_ALPHA_MODES: dict[str, _ConvertibleMode] = {"LA": "L", "CMYKA": "CMYK"}
 """Packed JPEG modes that carry alpha, and the mode to drop it into."""
 
 

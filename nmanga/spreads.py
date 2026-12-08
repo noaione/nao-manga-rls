@@ -162,5 +162,5 @@ def detect_spreads(
         The spreads found, each naming the page on its left and right side.
     """
 
-    features: dict[int, EdgeFeatures | None] = goresan_spreads.compute_features(dict(pages), threads=threads)
+    features: dict[int, EdgeFeatures] = goresan_spreads.compute_features(dict(pages), threads=threads)
     return goresan_spreads.detect_from_features(features, rtl=rtl, pairs=list(pairs), detect=detect, params=params)

@@ -48,7 +48,7 @@ exiftool also wrote the Windows Explorer ``XP*`` tags, which prasasti-gambar can
 """
 
 
-def _edits(title: str, email: str) -> dict[str, Any]:
+def _edits(title: str, email: str) -> dict[pg.TagSelector | str, Any]:
     return {
         "IFD0:Artist": email,
         "XMP:Creator": email,

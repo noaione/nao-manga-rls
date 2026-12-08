@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import gambaran
 
+from ..encoder import convert_to_mode
 from ..lazy import get_numpy
 from .onnx_session import resolve_model_input_sizes
 from .tiler import TileBox, TilingPolicy, feather_ramp_values, group_tiles_by_shape, plan_tiles
@@ -384,7 +385,7 @@ def _denoise_image(
         if input_image.mode == "P":
             output_image = output_image.convert(mode="RGB").quantize(palette=input_image, dither=None)
         else:
-            output_image = output_image.convert(mode=orig_img_mode)
+            output_image = convert_to_mode(output_image, orig_img_mode)
     else:
         output_image = output_image.convert(mode="L")
 

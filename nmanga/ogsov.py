@@ -82,7 +82,7 @@ class GoresanColorModel(MangaColorInference):
         # The pack takes RGB, while the Python kernels were written against OpenCV's BGR order.
         rgb = np.ascontiguousarray(bgr_image[:, :, ::-1])
         prediction = self.model.detect(rgb)
-        return bool(prediction.is_color), int(prediction.confidence)
+        return prediction.is_color, int(prediction.confidence)
 
 
 class OGSOV(MangaColorInference):

@@ -91,7 +91,7 @@ class PosterizePointMethod(str, Enum):
         else:
             raise ValueError(f"Unknown PosterizePointMethod string: {type_str}")
 
-    def to_int(self) -> int:
+    def to_int(self) -> posterize.Method:
         """The method number goresan and the VapourSynth plugin both use."""
         if self == PosterizePointMethod.EVEN:
             return posterize.Method.EVENLY_SPACED

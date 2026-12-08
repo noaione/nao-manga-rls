@@ -46,7 +46,7 @@ from ..autolevel import (
     posterize_image_by_shades,
 )
 from ..common import lowest_or, threaded_worker
-from ..encoder import open_image, save_image
+from ..encoder import convert_to_mode, open_image, save_image
 from ..lazy import get_vapoursynth
 from ..vapour import (
     METRIC_DEFAULT_MINIMUM,
@@ -244,10 +244,7 @@ def _posterize_simple_wrapper(
     dest_path = dest_output / img_path.with_suffix(".png").name
     if ssim.enabled:
         cnsl = term.with_thread_queue(log_q)
-        if img.mode != posterized.mode:
-            distorted_test = posterized.convert(img.mode)  # convert to same mode
-        else:
-            distorted_test = posterized
+        distorted_test = convert_to_mode(posterized, img.mode)
         img_reference = vs_prepare_image(img)
         img_distorted = vs_prepare_image(distorted_test)
         cnsl.log(f"Reference ({img.mode}): {img_reference!r}")
