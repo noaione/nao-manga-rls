@@ -29,6 +29,7 @@
 - **Breaking:** `--cjpegli-exec`/`--cjxl-exec` and the `cjpegli_path`/`cjxl_path` configuration entries are gone, since no external JPEG or JPEG XL encoder is needed anymore
 
 **Fixes**
+- `nmanga autoposterize` - Posterized pages are written as indexed PNG again, onto the exact shades the page measured and error diffused, so a four-level page stays a few hundred kilobytes instead of megabytes
 - `nmanga rescale` and `nmanga rescale2` - `-fr`/`--factor` with a fractional factor (e.g. `0.5`) was rejected by the target validation, and now scales as asked
 - Orchestrator `color_detect` - A volume that lists its colour pages no longer crashes while recording them
 - `nmanga lookup colorama` - The default `--method` is `ogsov`, which the option actually accepts

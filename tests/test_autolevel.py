@@ -101,7 +101,8 @@ def test_posterize_by_shades_keeps_the_measured_levels_and_dithers() -> None:
 
     posterized = posterize_image_by_shades(flat, shades)
 
-    values = set(np.asarray(posterized).ravel().tolist())
+    assert posterized.mode == "P"
+    values = set(np.asarray(posterized.convert("L")).ravel().tolist())
     assert values <= {0, 85, 170, 255}
     # Dithering spreads the mid tone over both neighbours instead of snapping it to one.
     assert values == {85, 170}

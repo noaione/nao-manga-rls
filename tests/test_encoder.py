@@ -142,3 +142,32 @@ def test_load_image_raises_on_a_truncated_page(tmp_path: Path):
 
     with pytest.raises(gambaran.DecodeError):
         load_image(path)
+
+
+def test_palette_image_is_written_as_an_indexed_png():
+    from nmanga.encoder import encode_image_bytes
+
+    palette = np.array([[0, 0, 0], [85, 85, 85], [170, 170, 170], [255, 255, 255]], dtype=np.uint8)
+    indices = np.tile(np.array([0, 1, 2, 3], dtype=np.uint8), (64, 64))
+    page = gambaran.from_array(indices, "P", palette=palette)
+
+    data = encode_image_bytes(page, "png")
+
+    written = gambaran.open(data).load()
+    assert written.mode == "P"
+    np.testing.assert_array_equal(np.asarray(written.convert("L")), np.asarray(page.convert("L")))
+    # Indexed is much smaller than the same page as 8-bit gray.
+    assert len(data) < len(encode_image_bytes(page.convert("L"), "png"))
+
+
+def test_palette_transparency_becomes_trns():
+    from nmanga.encoder import encode_image_bytes
+
+    palette = np.array([[255, 0, 0, 255], [0, 255, 0, 0], [0, 0, 255, 128]], dtype=np.uint8)
+    indices = np.tile(np.array([0, 1, 2], dtype=np.uint8), (4, 4))
+    page = gambaran.from_array(indices, "P", palette=palette)
+
+    written = gambaran.open(encode_image_bytes(page, "png")).load()
+
+    assert written.hasalpha() is True
+    assert np.asarray(written.convert("RGBA"))[0, :3, 3].tolist() == [255, 0, 128]

@@ -163,6 +163,9 @@ def convert_to_mode(image: gambaran.Image, mode: str) -> gambaran.Image:
     return image.convert(target)
 
 
+_INDEX_BIT_DEPTHS = (1, 2, 4, 8)
+"""The index depths a PNG palette may use; anything wider is an 8-bit table."""
+
 _FLOAT_INCAPABLE = frozenset({"png", "webp", "avif"})
 """Formats whose encoder cannot take 32-bit float samples."""
 
@@ -188,6 +191,46 @@ def _encodable(image: gambaran.Image, name: str) -> gambaran.Image:
     return image
 
 
+def _indexed_png(image: gambaran.Image, **options: Any) -> bytes:
+    """
+    Encode a palette page as an indexed PNG, keeping its indices and colour table.
+
+    A palette page cannot go through `lukisan.encode`, which expands it to RGB first; the
+    indices and the table are handed to the PNG encoder directly instead.
+    """
+
+    palette = image.palette
+    if palette is None:
+        raise ValueError("a palette image without a palette cannot be encoded as png")
+    colours = memoryview(palette)
+    if colours.format != "B":
+        raise ValueError("png palettes are 8-bit; call convert() first")
+    entries = len(colours)
+    bit_depth = next((depth for depth in _INDEX_BIT_DEPTHS if entries <= 1 << depth), None)
+    if bit_depth is None:
+        raise ValueError(f"png cannot index {entries} colours; call convert() first")
+
+    options.setdefault("icc_profile", image.icc_profile)
+    if image.exif is not None:
+        options.setdefault("exif", image.exif.removeprefix(b"Exif\0\0"))
+
+    table = bytearray(colours.tobytes())
+    if colours.nbytes // entries == 4:
+        # PNG keeps alpha in tRNS, which may stop at the last entry that is not opaque.
+        options.setdefault("transparency", bytes(table[3::4]).rstrip(b"\xff") or None)
+        del table[3::4]
+
+    return lukisan.png.encode(
+        image.tobytes(),
+        image.width,
+        image.height,
+        format="indexed",
+        bit_depth=bit_depth,
+        palette=bytes(table),
+        **options,
+    )
+
+
 def encode_image_bytes(image: gambaran.Image, image_format: str, **options: Any) -> bytes:
     """
     Encode an image into the named format, carrying its ICC profile and Exif along.
@@ -199,6 +242,8 @@ def encode_image_bytes(image: gambaran.Image, image_format: str, **options: Any)
     """
 
     name = image_format_name(image_format)
+    if name == "png" and image.mode == "P":
+        return _indexed_png(image, **options)
     return lukisan.encode(_encodable(image, name), name, **options)
 
 
