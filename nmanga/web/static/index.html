@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>nmanga web</title>
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body>
+    <section id="login" class="login" hidden>
+      <form id="login-form" class="login-card">
+        <h1>nmanga <span>web</span></h1>
+        <p>Paste the key from <code>nmanga web add-user</code>.</p>
+        <input id="login-key" type="password" autocomplete="current-password" placeholder="User key" required />
+        <button class="btn primary" type="submit">Sign in</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </section>
+
+    <div id="app" class="app" hidden>
+      <aside class="sidebar">
+        <div class="brand">nmanga <span>web</span></div>
+        <div class="who"><span id="who-name"></span><button id="logout" class="btn tiny">Out</button></div>
+        <button id="new-ws" class="btn block">New workspace</button>
+        <nav id="ws-list" class="ws-list"></nav>
+        <div class="spacer"></div>
+        <small id="version" class="muted"></small>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <h1 id="ws-title">No workspace</h1>
+          <div class="top-actions">
+            <label class="btn" for="file-input">Upload</label>
+            <input id="file-input" type="file" multiple hidden />
+            <a id="download" class="btn" href="#" aria-disabled="true">Download</a>
+          </div>
+        </header>
+
+        <p id="empty" class="empty">Create a workspace to start.</p>
+
+        <div id="workspace" class="workspace" hidden>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Pipeline</h2>
+              <span class="muted">Drag to reorder · click a step to add</span>
+            </div>
+            <div id="palette" class="palette"></div>
+            <ol id="pipeline-list" class="pipeline-list"></ol>
+            <div class="run-bar">
+              <button id="run" class="btn primary">Run</button>
+              <button id="cancel" class="btn danger" hidden>Cancel</button>
+              <span id="run-state" class="muted">Idle</span>
+              <progress id="run-progress" hidden></progress>
+            </div>
+            <pre id="log" class="log" aria-live="polite"></pre>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Pages</h2>
+              <div class="seg">
+                <button type="button" data-kind="upload" class="on">Uploaded</button>
+                <button type="button" data-kind="output">Output</button>
+              </div>
+            </div>
+            <div id="pages" class="pages"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div id="preview" class="preview" hidden>
+      <div class="preview-bar">
+        <strong id="preview-title"></strong>
+        <div class="preview-tools">
+          <button id="preview-compare" class="btn tiny" type="button">Compare</button>
+          <button id="preview-actual" class="btn tiny" type="button">1:1</button>
+          <button id="preview-close" class="btn tiny" type="button">Close</button>
+        </div>
+      </div>
+      <div id="preview-stage" class="preview-stage">
+        <div id="pane-after" class="preview-pane"><canvas></canvas></div>
+        <div id="pane-before" class="preview-pane before"><canvas></canvas></div>
+        <input id="preview-divider" class="preview-divider" type="range" min="0" max="100" value="50" hidden />
+      </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

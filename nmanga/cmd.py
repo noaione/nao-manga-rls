@@ -69,6 +69,7 @@ from .term.shell import (
     install_completion_for_pwsh,
     install_completion_for_zsh,
 )
+from .web.cli import web_group
 
 support_pwsh_shell_completion()  # Import and register PowerShell 7 shell completion support for Click commands
 
@@ -235,6 +236,11 @@ signal.signal(signal.SIGTERM, exit_143)
     help="Commands for configuring nmanga",
     commands=["config", "install-completion", "version"],
 )
+@click.command_panel(
+    name="Web UI",
+    help="Commands for the browser interface",
+    commands=["web"],
+)
 def main(ctx: click.Context, verbose: bool):
     """
     nmanga is a CLI tools to post/pre-process manga releases.
@@ -341,6 +347,7 @@ main.add_command(calc_group)
 main.add_command(show_version)
 main.add_command(install_completion)
 main.add_command(simulate_progress)
+main.add_command(web_group)
 
 
 if __name__ == "__main__":
