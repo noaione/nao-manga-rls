@@ -74,6 +74,13 @@ def test_encode_jpeg_encodes_grayscale_pages_without_a_jfif_marker():
     assert b"JFIF" not in data[:32]
 
 
+def test_encode_jpeg_is_progressive_by_default():
+    # cjpegli wrote progressive JPEGs, and they are a few percent smaller than baseline ones.
+    data = encode_jpeg_bytes(gambaran.new("RGB", (64, 64), (10, 20, 30)), quality=90)
+
+    assert b"\xff\xc2" in data
+
+
 def test_encode_jpeg_with_progressive_search_writes_a_progressive_jpeg():
     data = encode_jpeg_bytes(gambaran.new("RGB", (64, 64), (10, 20, 30)), quality=90, progressive_search=True)
 

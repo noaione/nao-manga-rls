@@ -208,13 +208,10 @@ def encode_jpeg_bytes(image: gambaran.Image, *, quality: int, progressive_search
     :return: The encoded JPEG
     """
 
-    # cjpegli wrote no JFIF marker, so skipping it keeps the output close to the old pipeline.
+    # cjpegli wrote no JFIF marker but did write progressive JPEGs, so both defaults stay.
     options: dict[str, Any] = {"quality": quality, "jfif": False}
     if progressive_search:
         options["progressive_search"] = True
-    else:
-        # jpegli defaults to progressive, while cjpegli wrote a baseline JPEG unless asked.
-        options["progressive_level"] = 0
     return encode_image_bytes(image, "jpeg", **options)
 
 
