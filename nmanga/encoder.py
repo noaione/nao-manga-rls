@@ -258,10 +258,10 @@ def encode_jpeg_bytes(image: gambaran.Image, *, quality: int, progressive_search
     """
 
     # cjpegli wrote no JFIF marker but did write progressive JPEGs, so both defaults stay.
-    options: dict[str, Any] = {"quality": quality, "jfif": False}
+    options: dict[str, Any] = {"quality": quality, "jfif": False, "yuv": True}
     if progressive_search:
         options["progressive_search"] = True
-    return encode_image_bytes(image, "jpeg", **options)
+    return encode_image_bytes(image, image_format="jpeg", **options)
 
 
 def encode_jxl_bytes(
