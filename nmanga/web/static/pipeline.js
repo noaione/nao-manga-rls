@@ -13,6 +13,22 @@ function typeOf(prop) {
   return Array.isArray(type) ? type.find((entry) => entry !== "null") : type;
 }
 
+function variantsOf(prop) {
+  return prop?.anyOf || prop?.oneOf || [];
+}
+
+function isNullable(prop) {
+  return prop?.type === "null" || variantsOf(prop).some((variant) => variant.type === "null");
+}
+
+/** Collapse `anyOf: [{type: "string"}, {type: "null"}]` back to one concrete shape. */
+function concrete(prop) {
+  if (prop?.type) return prop;
+  const typed = variantsOf(prop).filter((variant) => variant.type && variant.type !== "null");
+  if (typed.length === 1) return { ...prop, ...typed[0] };
+  return prop;
+}
+
 function defaultsFor(schema) {
   const values = {};
   for (const [key, prop] of Object.entries(schema.properties || {})) {
@@ -32,44 +48,48 @@ function coerce(prop, raw) {
 
 function controlFor(schema, key, original, value, onChange) {
   const prop = resolveRef(schema, original);
-  const type = typeOf(prop);
+  const shape = concrete(prop);
+  const type = typeOf(shape);
+  const nullable = isNullable(prop);
+  const choices = shape.enum || prop.enum;
+  const required = Array.isArray(schema.required) && schema.required.includes(key);
+
   const row = document.createElement("label");
   row.className = "field";
 
   const name = document.createElement("span");
   name.className = "field-name";
-  const required = original.default === undefined && !prop.anyOf;
-  name.textContent = `${original.title || prop.title || key}${required ? " *" : ""}`;
+  name.textContent = `${original.title || shape.title || key}${required ? " *" : ""}`;
   row.append(name);
 
   let input;
   if (type === "boolean") {
     input = document.createElement("input");
     input.type = "checkbox";
-    input.checked = Boolean(value ?? prop.default);
+    input.checked = Boolean(value ?? shape.default);
     input.addEventListener("change", () => onChange(input.checked));
-  } else if (Array.isArray(prop.enum)) {
+  } else if (Array.isArray(choices)) {
     input = document.createElement("select");
-    for (const choice of prop.enum) {
+    for (const choice of choices) {
       const option = document.createElement("option");
       option.value = String(choice);
       option.textContent = String(choice);
       input.append(option);
     }
-    const current = value ?? prop.default;
+    const current = value ?? shape.default;
     if (current !== undefined) input.value = String(current);
-    input.addEventListener("change", () => onChange(coerce(prop, input.value)));
+    input.addEventListener("change", () => onChange(coerce(shape, input.value)));
   } else if (type === "integer" || type === "number") {
     input = document.createElement("input");
     input.type = "number";
     if (type === "number") input.step = "any";
-    const current = value ?? prop.default;
+    const current = value ?? shape.default;
     if (current !== undefined && current !== null) input.value = String(current);
     input.addEventListener("change", () => onChange(input.value === "" ? null : Number(input.value)));
-  } else if (type === "array" || type === "object" || original.$ref || prop.anyOf || prop.oneOf) {
+  } else if (type === "array" || type === "object" || prop.$ref || shape.$ref || (!type && variantsOf(prop).length)) {
     input = document.createElement("textarea");
     input.rows = 3;
-    const current = value ?? prop.default ?? null;
+    const current = value ?? shape.default ?? null;
     input.value = JSON.stringify(current, null, 2);
     input.addEventListener("change", () => {
       try {
@@ -82,16 +102,16 @@ function controlFor(schema, key, original, value, onChange) {
   } else {
     input = document.createElement("input");
     input.type = "text";
-    const current = value ?? prop.default;
+    const current = value ?? shape.default;
     if (current !== undefined && current !== null) input.value = String(current);
-    input.addEventListener("change", () => onChange(input.value));
+    input.addEventListener("change", () => onChange(input.value === "" && nullable ? null : input.value));
   }
 
   row.append(input);
-  if (original.description || prop.description) {
+  if (original.description || shape.description) {
     const help = document.createElement("small");
     help.className = "muted";
-    help.textContent = original.description || prop.description;
+    help.textContent = original.description || shape.description;
     row.append(help);
   }
   return row;
