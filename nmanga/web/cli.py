@@ -71,7 +71,38 @@ def web_group() -> None:
     help="Where to keep the database and workspaces",
 )
 @click.option("--secure-cookies", is_flag=True, help="Only send the login cookie over HTTPS")
-def serve(host: str, port: int, data_dir: Path | None, secure_cookies: bool) -> None:
+@click.option("--trust-proxy", is_flag=True, help="Read X-Forwarded-For/-Proto from a reverse proxy")
+@click.option(
+    "--max-storage-gb",
+    default=20.0,
+    show_default=True,
+    type=click.FloatRange(min=0),
+    help="Storage per user; 0 disables the check",
+)
+@click.option(
+    "--max-workspaces",
+    default=25,
+    show_default=True,
+    type=click.IntRange(min=0),
+    help="Workspaces per user; 0 disables the check",
+)
+@click.option(
+    "--ttl-hours",
+    default=48.0,
+    show_default=True,
+    type=click.FloatRange(min=0),
+    help="Delete workspaces idle this long; 0 disables the sweep",
+)
+def serve(
+    host: str,
+    port: int,
+    data_dir: Path | None,
+    secure_cookies: bool,
+    trust_proxy: bool,
+    max_storage_gb: float,
+    max_workspaces: int,
+    ttl_hours: float,
+) -> None:
     """Run the Web UI with uvicorn."""
 
     try:
@@ -86,7 +117,19 @@ def serve(host: str, port: int, data_dir: Path | None, secure_cookies: bool) -> 
     data = data_dir or default_data_dir()
     data.mkdir(parents=True, exist_ok=True)
     console.info(f"Serving nmanga web from {data}")
-    uvicorn.run(create_app(data, secure_cookies=secure_cookies), host=host, port=port, log_level="info")
+    uvicorn.run(
+        create_app(
+            data,
+            secure_cookies=secure_cookies,
+            trust_proxy=trust_proxy,
+            max_storage_gb=max_storage_gb,
+            max_workspaces=max_workspaces,
+            ttl_hours=ttl_hours,
+        ),
+        host=host,
+        port=port,
+        log_level="info",
+    )
 
 
 @web_group.command("add-user", help="Create a user; the key is printed once")
