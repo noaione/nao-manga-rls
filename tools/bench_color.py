@@ -45,6 +45,7 @@ from nmanga.lazy import get_vapoursynth
 from nmanga.ogsov import (
     DetectedColor,
     detect_image_color_ml_bulk,
+    register_color_model,
     register_ogsov_instance,
     register_ogsox_instance,
 )
@@ -102,12 +103,15 @@ def _require_file(parser: argparse.ArgumentParser, value: Path | None, flag: str
 def _resolve_kernel(
     mode: str,
     *,
+    model_pack: Path | None,
     color_model: Path,
     lookup_table: Path | None,
     classifier: Path | None,
 ) -> Any:
     """Load (or fetch the cached) Python kernel for the mode, outside the timed section."""
 
+    if model_pack is not None:
+        return register_color_model(model_pack)
     if mode.startswith("ogsov"):
         return register_ogsov_instance(color_model)
     if lookup_table is None or classifier is None:
@@ -317,14 +321,15 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[1],
         help="Thread counts to run each mode with (default: 1)",
     )
+    parser.add_argument("--model", dest="model_pack", type=Path, help="OGSOV or OGSOX model pack (.mclrpack)")
     parser.add_argument("--color-model", type=Path, help="OGSOV weights table (.npz)")
     parser.add_argument("--lookup-table", type=Path, help="OGSOX lookup table (.npz)")
     parser.add_argument("--classifier", type=Path, help="OGSOX classifier (.onnx)")
     parser.add_argument(
         "--decode",
-        choices=["pillow", "pyvips"],
-        default="pillow",
-        help=("Image decoder for the Python modes (default: pillow); the vs modes decode through the plugin"),
+        choices=["gambaran", "pyvips"],
+        default="gambaran",
+        help=("Image decoder for the Python modes (default: gambaran); the vs modes decode through the plugin"),
     )
     parser.add_argument("--prefetch", type=int, default=8, help="VapourSynth decoder readahead (default: 8)")
     parser.add_argument("--repeat", type=int, default=1, help="Runs per mode and thread count (default: 1)")
@@ -360,11 +365,14 @@ def main() -> int:
     needs_ogsov_python = any(mode in ("ogsov-base", "ogsov-fast") for mode in args.modes)
     needs_ogsox_python = any(mode in ("ogsox-base", "ogsox-fast") for mode in args.modes)
 
-    if needs_ogsov_python:
-        _require_file(parser, args.color_model, "--color-model")
-    if needs_ogsox_python:
-        _require_file(parser, args.lookup_table, "--lookup-table")
-        _require_file(parser, args.classifier, "--classifier")
+    if needs_ogsov_python or needs_ogsox_python:
+        if args.model_pack is not None:
+            _require_file(parser, args.model_pack, "--model")
+        elif needs_ogsov_python:
+            _require_file(parser, args.color_model, "--color-model")
+        if args.model_pack is None and needs_ogsox_python:
+            _require_file(parser, args.lookup_table, "--lookup-table")
+            _require_file(parser, args.classifier, "--classifier")
     if args.decode == "pyvips" and pyvips is None:
         parser.error("--decode pyvips needs pyvips (try: uv run --with pyvips python tools/bench_color.py ...)")
     if any(mode in VAPOURSYNTH_MODES for mode in args.modes):
@@ -384,6 +392,7 @@ def main() -> int:
         if mode in PYTHON_MODES:
             kernel = _resolve_kernel(
                 mode,
+                model_pack=args.model_pack,
                 color_model=args.color_model,
                 lookup_table=args.lookup_table,
                 classifier=args.classifier,
