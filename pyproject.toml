@@ -104,6 +104,10 @@ denoiser-mlx = [
     "onnxruntime-ep-mlx==0.31.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 epub-render = ["playwright~=1.66.0"]
+web = [
+    "fastapi>=0.165",
+    "uvicorn>=0.56",
+]
 
 [tool.setuptools.dynamic]
 version = {attr = "nmanga._metadata.__version__"}
