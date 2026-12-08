@@ -26,6 +26,7 @@ SOFTWARE.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Generator
@@ -229,6 +230,25 @@ class Db:
         """Fetch one workspace."""
 
         return self.one("SELECT * FROM workspaces WHERE id = ?", ws_id)
+
+    def get_pipeline(self, ws_id: str) -> list[dict[str, Any]]:
+        """The saved pipeline draft for a workspace."""
+
+        row = self.one("SELECT pipeline FROM workspaces WHERE id = ?", ws_id)
+        if row is None:
+            return []
+        try:
+            data = json.loads(str(row["pipeline"]))
+        except ValueError:
+            return []
+        return data if isinstance(data, list) else []
+
+    def set_pipeline(self, ws_id: str, pipeline: list[dict[str, Any]]) -> None:
+        """Replace a workspace's pipeline draft."""
+
+        self.run(
+            "UPDATE workspaces SET pipeline = ?, updated = ? WHERE id = ?", json.dumps(pipeline), time.time(), ws_id
+        )
 
     def touch_workspace(self, ws_id: str) -> None:
         """Mark a workspace as used."""

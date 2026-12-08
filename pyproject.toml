@@ -106,6 +106,9 @@ denoiser-mlx = [
 epub-render = ["playwright~=1.66.0"]
 web = [
     "fastapi>=0.165",
+    "fasthx[htmy]>=3.2.4",
+    "htmy[rs]>=0.13.6",
+    "python-multipart>=0.0.9",
     "uvicorn>=0.56",
 ]
 

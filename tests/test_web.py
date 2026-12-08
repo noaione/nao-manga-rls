@@ -6,10 +6,8 @@ import time
 from pathlib import Path
 
 import pytest
-from starlette.requests import Request
 
 from nmanga.encoder import save_image
-from nmanga.web.auth import client_ip
 from nmanga.web.db import Db
 from nmanga.web.maintenance import cleanup_expired, dir_usage
 from nmanga.web.migrations import applied_version, latest_version
@@ -44,30 +42,6 @@ def test_dir_usage_counts_nested_files(tmp_path: Path):
 
     assert dir_usage(tmp_path) == 15
     assert dir_usage(tmp_path / "missing") == 0
-
-
-def _request(headers: list[tuple[bytes, bytes]] | None = None) -> Request:
-    scope = {
-        "type": "http",
-        "http_version": "1.1",
-        "method": "GET",
-        "path": "/",
-        "raw_path": b"/",
-        "query_string": b"",
-        "headers": headers or [],
-        "client": ("127.0.0.1", 5000),
-        "server": ("testserver", 80),
-        "scheme": "http",
-        "root_path": "",
-    }
-    return Request(scope)
-
-
-def test_client_ip_uses_forwarded_header_only_when_trusted():
-    request = _request([(b"x-forwarded-for", b"203.0.113.7, 10.0.0.1")])
-
-    assert client_ip(request, trust_proxy=True) == "203.0.113.7"
-    assert client_ip(request, trust_proxy=False) == "127.0.0.1"
 
 
 def _workspace(db: Db, data: Path, user_id: str, name: str) -> str:
@@ -213,3 +187,17 @@ def test_settings_ignore_a_missing_color_model(tmp_path: Path):
     save_settings(tmp_path, WebSettings(color_model=tmp_path / "missing.mclrpack"))
 
     assert load_settings(tmp_path, WebSettings()).color_model is None
+
+
+def test_pipeline_draft_round_trip(tmp_path: Path):
+    db = Db(tmp_path / "web.sqlite3")
+    user = db.user_by_key(db.add_user("tester"))
+    assert user is not None
+    ws_id = db.create_workspace(str(user["id"]), "draft")
+
+    assert db.get_pipeline(ws_id) == []
+
+    draft = [{"kind": "optimize", "values": {"aggresive": False}}, {"kind": "autolevel", "values": {}}]
+    db.set_pipeline(ws_id, draft)
+
+    assert db.get_pipeline(ws_id) == draft

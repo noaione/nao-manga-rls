@@ -1,0 +1,749 @@
+"""
+MIT License
+
+Copyright (c) 2022-present noaione
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+# Server-rendered HTMX routes: pages and fragments backed by `htmy` components.
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import sqlite3
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fasthx.htmy import HTMY
+from htmy import Component, ComponentType, Context, XBool, html
+
+from .auth import COOKIE
+from .components import (
+    AnalysisProps,
+    AppProps,
+    AuthProps,
+    PagesProps,
+    PipelineProps,
+    PreviewProps,
+    RunProps,
+    SettingsProps,
+    WebContext,
+    analysis_fragment,
+    analysis_panel,
+    app_page,
+    auth_card,
+    auth_page,
+    pages_fragment,
+    pages_panel,
+    pipeline_panel,
+    preview_modal,
+    run_fragment,
+    settings_modal,
+)
+from .maintenance import dir_usage
+from .ops import action_catalog, parse_actions
+from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
+from .paths import BadPathError, check_name, is_image_name, resolve_within
+from .settings import WebSettings, save_settings
+from .storage import extract_archive, list_pages, make_thumb, receive_upload, validate_folder
+
+router = APIRouter()
+
+
+def _optional_user(request: Request) -> sqlite3.Row | None:
+    key = request.cookies.get(COOKIE, "")
+    if not key:
+        return None
+    user: sqlite3.Row | None = request.app.state.db.user_by_key(key)
+    return user
+
+
+def _web_context(request: Request) -> Context:
+    state = request.app.state
+    return {
+        WebContext: WebContext(
+            db=state.db,
+            settings=state.settings,
+            data=Path(state.data),
+            user=_optional_user(request),
+        )
+    }
+
+
+htmy = HTMY(request_processors=[_web_context])
+
+
+async def _render(request: Request, component: Component) -> HTMLResponse:
+    return HTMLResponse(await htmy.render_component(component, request))
+
+
+def _require_user(request: Request) -> sqlite3.Row:
+    user = _optional_user(request)
+    if user is None:
+        raise HTTPException(303, headers={"Location": "/login"})
+    return user
+
+
+HtmlUser = Annotated[sqlite3.Row, Depends(_require_user)]
+
+
+def _db(request: Request) -> Any:
+    return request.app.state.db
+
+
+def _data(request: Request) -> Path:
+    return Path(request.app.state.data)
+
+
+def _settings(request: Request) -> WebSettings:
+    settings: WebSettings = request.app.state.settings
+    return settings
+
+
+def _set_cookie(response: Response, request: Request, key: str, settings: WebSettings) -> None:
+    secure = settings.secure_cookies
+    if settings.trust_proxy:
+        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        secure = secure or proto == "https"
+    response.set_cookie(
+        COOKIE,
+        key,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        max_age=30 * 24 * 60 * 60,
+        path="/",
+    )
+
+
+def _redirect(url: str) -> Response:
+    return Response(status_code=200, headers={"HX-Redirect": url})
+
+
+def _workspace(request: Request, user: sqlite3.Row, ws_id: str) -> sqlite3.Row:
+    row = _db(request).get_workspace(ws_id)
+    if row is None or str(row["user_id"]) != str(user["id"]):
+        raise HTTPException(404, "workspace not found")
+    return row
+
+
+def _ws_dir(request: Request, workspace: sqlite3.Row) -> Path:
+    return _data(request) / "workspaces" / str(workspace["id"])
+
+
+# MARK: Auth
+
+
+@router.get("/")
+async def index(request: Request) -> Response:
+    if _db(request).count_users() == 0:
+        return await _render(request, auth_page(AuthProps(setup=True)))
+    if _optional_user(request) is not None:
+        return RedirectResponse("/app", status_code=303)
+    return await _render(request, auth_page(AuthProps()))
+
+
+@router.get("/login")
+async def login_page(request: Request) -> Response:
+    if _db(request).count_users() == 0:
+        return RedirectResponse("/", status_code=303)
+    if _optional_user(request) is not None:
+        return RedirectResponse("/app", status_code=303)
+    return await _render(request, auth_page(AuthProps()))
+
+
+@router.get("/setup")
+async def setup_page(request: Request) -> Response:
+    if _db(request).count_users() > 0:
+        return RedirectResponse("/login", status_code=303)
+    return await _render(request, auth_page(AuthProps(setup=True)))
+
+
+@router.post("/login")
+async def login_submit(request: Request, key: Annotated[str, Form()]) -> Response:
+    user = _db(request).user_by_key(key)
+    if user is None:
+        return await _render(request, auth_card(AuthProps(error="invalid key")))
+    response = _redirect("/app")
+    _set_cookie(response, request, key, _settings(request))
+    return response
+
+
+@router.post("/setup")
+async def setup_submit(request: Request, name: Annotated[str, Form()]) -> Response:
+    clean = name.strip()[:80]
+    if not clean:
+        return await _render(request, auth_card(AuthProps(setup=True, error="a name is required")))
+    key = _db(request).create_first_admin(clean)
+    if key is None:
+        return await _render(request, auth_card(AuthProps(setup=True, error="already initialized")))
+    body = await htmy.render_component(auth_card(AuthProps(key=key)), request)
+    response = HTMLResponse(body)
+    _set_cookie(response, request, key, _settings(request))
+    return response
+
+
+@router.post("/logout")
+async def logout() -> Response:
+    response = _redirect("/")
+    response.delete_cookie(COOKIE, path="/")
+    return response
+
+
+# MARK: App shell
+
+
+def _pages_props(
+    request: Request, workspace: sqlite3.Row, kind: str = "upload", error: str | None = None
+) -> PagesProps:
+    ws_dir = _ws_dir(request, workspace)
+    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(ws_dir / "upload")}
+    pages = list_pages(ws_dir / "output" if kind == "output" else ws_dir / "upload")
+    for page in pages:
+        page["before"] = uploads.get(page["name"].rsplit(".", 1)[0].lower()) if kind == "output" else None
+    return PagesProps(workspace=workspace, kind=kind, pages=pages, error=error)
+
+
+def _events(request: Request, workspace: sqlite3.Row, run_id: str) -> list[dict[str, Any]]:
+    path = _ws_dir(request, workspace) / "runs" / run_id / "events.jsonl"
+    if not path.is_file():
+        return []
+    events: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]:
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    return events
+
+
+def _run_props(
+    request: Request, workspace: sqlite3.Row, run: sqlite3.Row | None = None, error: str | None = None
+) -> RunProps:
+    if run is None:
+        rows = _db(request).list_runs(str(workspace["id"]), 1)
+        run = rows[0] if rows else None
+    events = _events(request, workspace, str(run["id"])) if run is not None else []
+    active = run is not None and str(run["state"]) in {"queued", "running"}
+    return RunProps(workspace=workspace, run=run, events=events, active=active, error=error)
+
+
+def _pipeline_props(request: Request, workspace: sqlite3.Row, error: str | None = None) -> PipelineProps:
+    return PipelineProps(
+        workspace=workspace,
+        catalog=action_catalog(),
+        draft=_db(request).get_pipeline(str(workspace["id"])),
+        error=error,
+    )
+
+
+def _pipeline_component(request: Request, workspace: sqlite3.Row, error: str | None = None) -> ComponentType:
+    return pipeline_panel(_pipeline_props(request, workspace, error), run_fragment(_run_props(request, workspace)))
+
+
+def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
+    ws_id = str(workspace["id"])
+    topbar = html.header(
+        html.h1(str(workspace["name"])),
+        html.div(
+            html.label("Upload", for_="file-input", class_="btn"),
+            html.input_(
+                id="file-input",
+                type="file",
+                name="file",
+                multiple=XBool.true,
+                hidden=XBool.true,
+                hx_post=f"/app/ws/{ws_id}/upload",
+                hx_encoding="multipart/form-data",
+                hx_target="#pages",
+                hx_swap="outerHTML",
+                hx_trigger="change",
+            ),
+            html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
+            class_="top-actions",
+        ),
+        class_="topbar",
+    )
+    analysis = analysis_panel(
+        AnalysisProps(
+            workspace=workspace,
+            kind="",
+            rows=[],
+            color=_settings(request).color_model is not None,
+        )
+    )
+    return html.div(
+        topbar,
+        html.div(
+            _pipeline_component(request, workspace),
+            pages_panel(_pages_props(request, workspace)),
+            analysis,
+            class_="workspace",
+        ),
+    )
+
+
+def _app_props(request: Request, user: sqlite3.Row, selected: sqlite3.Row | None) -> AppProps:
+    workspaces = _db(request).list_workspaces(str(user["id"]))
+    if selected is None and workspaces:
+        selected = workspaces[0]
+    body: ComponentType = (
+        _workspace_body(request, selected)
+        if selected is not None
+        else html.p("Create a workspace to start.", class_="empty")
+    )
+    return AppProps(user=user, workspaces=workspaces, selected=selected, body=body)
+
+
+@router.get("/app")
+async def app_index(request: Request, user: HtmlUser) -> Response:
+    return await _render(request, app_page(_app_props(request, user, None)))
+
+
+@router.get("/app/ws/{ws_id}")
+async def app_workspace(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    return await _render(request, app_page(_app_props(request, user, _workspace(request, user, ws_id))))
+
+
+@router.post("/app/ws")
+async def create_workspace(request: Request, user: HtmlUser, name: Annotated[str, Form()]) -> Response:
+    clean = name.strip()[:80]
+    if not clean:
+        return _redirect("/app")
+    settings = _settings(request)
+    if settings.max_workspaces and len(_db(request).list_workspaces(str(user["id"]))) >= settings.max_workspaces:
+        return _redirect("/app")
+    ws_id = _db(request).create_workspace(str(user["id"]), clean)
+    folder = _data(request) / "workspaces" / ws_id
+    for child in ("upload", "output", "thumbs", "runs"):
+        (folder / child).mkdir(parents=True, exist_ok=True)
+    return _redirect(f"/app/ws/{ws_id}")
+
+
+@router.post("/app/ws/{ws_id}/delete")
+async def delete_workspace(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    shutil.rmtree(_ws_dir(request, workspace), ignore_errors=True)
+    _db(request).delete_workspace(ws_id)
+    return _redirect("/app")
+
+
+# MARK: Pages / upload / preview
+
+
+@router.get("/app/ws/{ws_id}/pages")
+async def pages(ws_id: str, request: Request, user: HtmlUser, kind: Annotated[str, Query()] = "upload") -> Response:
+    workspace = _workspace(request, user, ws_id)
+    return await _render(request, pages_fragment(_pages_props(request, workspace, kind)))
+
+
+@router.post("/app/ws/{ws_id}/upload")
+async def upload(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    files: Annotated[list[UploadFile], File(alias="file")],
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    upload_dir = _ws_dir(request, workspace) / "upload"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    settings = _settings(request)
+    error: str | None = None
+
+    for upload_file in files:
+        if not upload_file.filename:
+            continue
+        try:
+            safe = check_name(upload_file.filename)
+        except BadPathError as exc:
+            error = str(exc)
+            break
+        destination = upload_dir / safe
+        used = sum(
+            dir_usage(_data(request) / "workspaces" / str(row["id"]))
+            for row in _db(request).list_workspaces(str(user["id"]))
+        )
+        limit = max(0, settings.max_storage_bytes - used) if settings.max_storage_bytes else None
+        try:
+            await receive_upload(upload_file, destination, limit=limit)
+        except HTTPException as exc:
+            destination.unlink(missing_ok=True)
+            error = exc.detail
+            break
+        written: list[str] = []
+        if destination.suffix.lower() in {".zip", ".cbz"}:
+            try:
+                written = await asyncio.to_thread(extract_archive, destination, upload_dir)
+            except ValueError as exc:
+                destination.unlink(missing_ok=True)
+                error = str(exc)
+                break
+            destination.unlink(missing_ok=True)
+            used = sum(
+                dir_usage(_data(request) / "workspaces" / str(row["id"]))
+                for row in _db(request).list_workspaces(str(user["id"]))
+            )
+            if settings.max_storage_bytes and used > settings.max_storage_bytes:
+                for name in written:
+                    (upload_dir / name).unlink(missing_ok=True)
+                error = "storage limit reached"
+                break
+        elif not is_image_name(destination.name):
+            destination.unlink(missing_ok=True)
+            error = "unsupported file"
+            break
+
+    if error is None:
+        try:
+            await asyncio.to_thread(validate_folder, upload_dir)
+        except ValueError as exc:
+            error = str(exc)
+        _db(request).touch_workspace(ws_id)
+    return await _render(request, pages_fragment(_pages_props(request, workspace, "upload", error)))
+
+
+@router.get("/app/ws/{ws_id}/thumb")
+async def thumb(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    name: Annotated[str, Query()],
+    kind: Annotated[str, Query()] = "upload",
+    size: Annotated[int, Query(ge=32, le=2048)] = 256,
+) -> FileResponse:
+    workspace = _workspace(request, user, ws_id)
+    folder = _ws_dir(request, workspace) / ("output" if kind == "output" else "upload")
+    try:
+        source = resolve_within(folder, name)
+    except BadPathError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not source.is_file():
+        raise HTTPException(404, "page not found")
+    cache = _ws_dir(request, workspace) / "thumbs" / kind / f"{source.name}.{size}.webp"
+    if not cache.is_file():
+        await asyncio.to_thread(make_thumb, source, cache, size)
+    return FileResponse(cache, media_type="image/webp")
+
+
+@router.get("/app/ws/{ws_id}/preview")
+async def preview(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    kind: Annotated[str, Query()],
+    name: Annotated[str, Query()],
+    before: Annotated[str, Query()] = "",
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    return await _render(
+        request, preview_modal(PreviewProps(workspace=workspace, kind=kind, name=name, before=before or None))
+    )
+
+
+@router.get("/app/empty")
+async def empty() -> HTMLResponse:
+    return HTMLResponse("")
+
+
+# MARK: Analysis
+
+
+@router.get("/app/ws/{ws_id}/analyze")
+async def analyze(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    kind: Annotated[str, Query()],
+    folder: Annotated[str, Query()] = "upload",
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    target = _ws_dir(request, workspace) / ("output" if folder == "output" else "upload")
+    error: str | None = None
+    rows: list[Any] = []
+    if kind == "sizes":
+        rows = await asyncio.to_thread(page_sizes, target)
+    elif kind == "nongray":
+        rows = await asyncio.to_thread(non_gray_pages, target)
+    elif kind == "broken":
+        rows = await asyncio.to_thread(broken_pages, target)
+    elif kind == "color":
+        model = _settings(request).color_model
+        if model is None:
+            error = "Color detection is not configured; an admin can set it in Settings."
+        else:
+            rows = await asyncio.to_thread(
+                color_pages,
+                target,
+                model,
+                fast=_settings(request).color_fast,
+                threads=_settings(request).color_threads,
+            )
+    else:
+        raise HTTPException(400, "unknown analysis")
+    return await _render(
+        request,
+        analysis_fragment(
+            AnalysisProps(
+                workspace=workspace,
+                kind=kind,
+                rows=rows,
+                color=_settings(request).color_model is not None,
+                folder=folder,
+                error=error,
+            )
+        ),
+    )
+
+
+# MARK: Pipeline
+
+
+def _catalog() -> dict[str, dict[str, Any]]:
+    return {str(item["kind"]): item for item in action_catalog()}
+
+
+def _concrete(prop: dict[str, Any]) -> dict[str, Any]:
+    if prop.get("type"):
+        return prop
+    typed = [v for v in prop.get("anyOf", []) if v.get("type") and v.get("type") != "null"]
+    return {**prop, **typed[0]} if len(typed) == 1 else prop
+
+
+def _type_of(prop: dict[str, Any]) -> str | None:
+    value = prop.get("type")
+    if isinstance(value, list):
+        return next((item for item in value if item != "null"), None)
+    return value
+
+
+def _coerce(prop: dict[str, Any], key: str, form: Any) -> Any:
+    shape = _concrete(prop)
+    type_name = _type_of(shape)
+    if type_name == "boolean":
+        return key in form
+    raw = form.get(key)
+    if raw is None:
+        return None
+    raw = str(raw).strip()
+    choices = shape.get("enum") or prop.get("enum")
+    if isinstance(choices, list) and choices:
+        return next((choice for choice in choices if str(choice) == raw), raw)
+    if type_name == "integer":
+        return None if raw == "" else int(raw)
+    if type_name == "number":
+        return None if raw == "" else float(raw)
+    if (
+        "$ref" in prop
+        or "$ref" in shape
+        or type_name in ("array", "object")
+        or prop.get("oneOf")
+        or (not type_name and prop.get("anyOf"))
+    ):
+        return None if raw == "" else json.loads(raw)
+    return None if raw == "" else raw
+
+
+def _defaults(schema: dict[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for key, prop in schema.get("properties", {}).items():
+        if key in ("kind", "conditions"):
+            continue
+        if "default" in prop:
+            values[key] = prop["default"]
+    return values
+
+
+async def _render_component(request: Request, component: Component) -> str:
+    return await htmy.render_component(component, request)
+
+
+@router.get("/app/ws/{ws_id}/pipeline")
+async def pipeline_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    return await _render(request, _pipeline_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/add")
+async def pipeline_add(ws_id: str, request: Request, user: HtmlUser, kind: Annotated[str, Form()]) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    catalog = _catalog()
+    if kind not in catalog:
+        return await _render(request, _pipeline_component(request, workspace, "unknown step"))
+    draft = _db(request).get_pipeline(ws_id)
+    draft.append({"kind": kind, "values": _defaults(catalog[kind].get("schema", {}))})
+    _db(request).set_pipeline(ws_id, draft)
+    return await _render(request, _pipeline_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/remove")
+async def pipeline_remove(ws_id: str, request: Request, user: HtmlUser, index: Annotated[int, Form()]) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    draft = _db(request).get_pipeline(ws_id)
+    if 0 <= index < len(draft):
+        draft.pop(index)
+        _db(request).set_pipeline(ws_id, draft)
+    return await _render(request, _pipeline_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/move")
+async def pipeline_move(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    index: Annotated[int, Form()],
+    delta: Annotated[int, Form()],
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    draft = _db(request).get_pipeline(ws_id)
+    if 0 <= index < len(draft):
+        step = draft.pop(index)
+        draft.insert(max(0, min(len(draft), index + delta)), step)
+        _db(request).set_pipeline(ws_id, draft)
+    return await _render(request, _pipeline_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/step")
+async def pipeline_step(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    form = await request.form()
+    try:
+        index = int(str(form.get("index", "-1")))
+    except ValueError:
+        return await _render(request, _pipeline_component(request, workspace, "invalid step"))
+    draft = _db(request).get_pipeline(ws_id)
+    if not 0 <= index < len(draft):
+        return await _render(request, _pipeline_component(request, workspace, "invalid step"))
+    catalog = _catalog()
+    step = draft[index]
+    schema = catalog.get(str(step["kind"]), {}).get("schema", {})
+    values = dict(step.get("values", {}))
+    try:
+        for key, prop in schema.get("properties", {}).items():
+            if key in ("kind", "conditions"):
+                continue
+            values[key] = _coerce(prop, key, form)
+    except ValueError as exc:
+        return await _render(request, _pipeline_component(request, workspace, f"invalid value: {exc}"))
+    step["values"] = values
+    _db(request).set_pipeline(ws_id, draft)
+    return await _render(request, _pipeline_component(request, workspace))
+
+
+# MARK: Runs
+
+
+@router.post("/app/ws/{ws_id}/run")
+async def start_run(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    draft = _db(request).get_pipeline(ws_id)
+    actions = [{"kind": step.get("kind"), **step.get("values", {})} for step in draft]
+    try:
+        parse_actions(actions)
+    except ValueError as exc:
+        return await _render(request, run_fragment(_run_props(request, workspace, run=None, error=str(exc))))
+    run_id = _db(request).create_run(ws_id, json.dumps(actions))
+    request.app.state.manager.enqueue(run_id)
+    return await _render(request, run_fragment(_run_props(request, workspace, _db(request).get_run(run_id))))
+
+
+def _run_for(request: Request, user: sqlite3.Row, run_id: str) -> tuple[sqlite3.Row, sqlite3.Row]:
+    run = _db(request).get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "run not found")
+    workspace = _workspace(request, user, str(run["workspace_id"]))
+    return run, workspace
+
+
+@router.get("/app/runs/{run_id}")
+async def run_status(run_id: str, request: Request, user: HtmlUser) -> Response:
+    run, workspace = _run_for(request, user, run_id)
+    props = _run_props(request, workspace, run)
+    body = await _render_component(request, run_fragment(props))
+    response = HTMLResponse(body)
+    if not props.active:
+        response.headers["HX-Trigger"] = "pages-changed"
+    return response
+
+
+@router.post("/app/runs/{run_id}/cancel")
+async def cancel_run(run_id: str, request: Request, user: HtmlUser) -> Response:
+    run, workspace = _run_for(request, user, run_id)
+    await request.app.state.manager.cancel(run_id)
+    return await _render(request, run_fragment(_run_props(request, workspace, _db(request).get_run(str(run["id"])))))
+
+
+# MARK: Settings
+
+
+def _admin(user: sqlite3.Row) -> None:
+    if not bool(user["is_admin"]):
+        raise HTTPException(403, "admin only")
+
+
+def _validate_model(raw: str) -> tuple[Path | None, str | None]:
+    candidate = Path(raw.strip()).expanduser()
+    if candidate.suffix.lower() != ".mclrpack":
+        return None, "expected a .mclrpack"
+    if not candidate.is_file():
+        return None, "color model not found"
+    return candidate.resolve(), None
+
+
+@router.get("/app/settings")
+async def settings_view(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    return await _render(request, settings_modal(SettingsProps(settings=_settings(request))))
+
+
+@router.post("/app/settings")
+async def settings_save(
+    request: Request,
+    user: HtmlUser,
+    max_storage_gb: Annotated[float, Form()],
+    max_workspaces: Annotated[int, Form()],
+    ttl_hours: Annotated[float, Form()],
+    color_model: Annotated[str, Form()] = "",
+    color_fast: Annotated[bool, Form()] = False,
+    color_threads: Annotated[int, Form()] = 4,
+) -> Response:
+    _admin(user)
+    current = _settings(request)
+    model: Path | None = None
+    if color_model.strip():
+        model, model_error = await asyncio.to_thread(_validate_model, color_model)
+        if model_error is not None:
+            return await _render(request, settings_modal(SettingsProps(settings=current, error=model_error)))
+    updated = WebSettings(
+        max_storage_bytes=int(max_storage_gb * 1_000_000_000),
+        max_workspaces=max(0, max_workspaces),
+        ttl_seconds=max(0.0, ttl_hours * 3600),
+        trust_proxy=current.trust_proxy,
+        secure_cookies=current.secure_cookies,
+        color_model=model,
+        color_fast=color_fast,
+        color_threads=max(1, color_threads),
+    )
+    save_settings(_data(request), updated)
+    request.app.state.settings = updated
+    return await _render(request, settings_modal(SettingsProps(settings=updated, saved=True)))

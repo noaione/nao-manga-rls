@@ -1,0 +1,853 @@
+"""
+MIT License
+
+Copyright (c) 2022-present noaione
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+# `htmy` components for the server-rendered Web UI.
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+from htmy import Component, ComponentType, Context, XBool, html
+
+from .._metadata import __version__
+from .db import Db
+from .settings import WebSettings
+
+__all__ = (
+    "AnalysisProps",
+    "AppProps",
+    "AuthProps",
+    "PagesProps",
+    "PipelineProps",
+    "PreviewProps",
+    "RunProps",
+    "SettingsProps",
+    "analysis_fragment",
+    "analysis_panel",
+    "app_page",
+    "app_shell",
+    "auth_card",
+    "auth_page",
+    "pages_fragment",
+    "pages_panel",
+    "pipeline_panel",
+    "preview_modal",
+    "run_fragment",
+    "settings_modal",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class WebContext:
+    db: Db
+    settings: WebSettings
+    data: Path
+    user: sqlite3.Row | None
+
+    @classmethod
+    def from_context(cls, context: Context) -> "WebContext":
+        value = context[cls]
+        if isinstance(value, cls):
+            return value
+        raise TypeError("invalid WebContext")
+
+
+def _seq(*children: ComponentType | None) -> list[ComponentType]:
+    return [child for child in children if child is not None]
+
+
+def _stem(name: str) -> str:
+    return name.rsplit(".", 1)[0].lower()
+
+
+def _hx_headers() -> str:
+    return json.dumps({"X-Nmanga": "1"})
+
+
+# MARK: Layout
+
+
+def base_page(title: str, body: ComponentType) -> Component:
+    return (
+        html.DOCTYPE.html,
+        html.html(
+            html.head(
+                html.meta(charset="utf-8"),
+                html.meta(name="viewport", content="width=device-width, initial-scale=1"),
+                html.title(title),
+                html.link(rel="stylesheet", href="/static/app.css"),
+            ),
+            html.body(
+                body,
+                html.div(id="toast", class_="toast", hidden=XBool.true),
+                html.script(src="/static/vendor/htmx.min.js"),
+                html.script(type="module", src="/static/preview.js"),
+                hx_headers=_hx_headers(),
+            ),
+            lang="en",
+        ),
+    )
+
+
+# MARK: Auth
+
+
+@dataclass(frozen=True, slots=True)
+class AuthProps:
+    error: str | None = None
+    setup: bool = False
+    key: str | None = None
+
+
+def _login_card(error: str | None) -> ComponentType:
+    children: list[ComponentType] = [
+        html.h1("nmanga ", html.span("web")),
+        html.p("Paste the key from ", html.code("nmanga web add-user"), "."),
+        html.input_(
+            id="login-key",
+            name="key",
+            type="password",
+            placeholder="User key",
+            autocomplete="current-password",
+            required=XBool.true,
+        ),
+        html.button("Sign in", type="submit", class_="btn primary"),
+    ]
+    if error:
+        children.append(html.p(error, class_="error"))
+    return html.form(
+        *children,
+        id="login-form",
+        class_="login-card",
+        hx_post="/login",
+        hx_target="#view",
+        hx_swap="innerHTML",
+    )
+
+
+def _setup_card(error: str | None) -> ComponentType:
+    children: list[ComponentType] = [
+        html.h1("Set up nmanga ", html.span("web")),
+        html.p("Create the first admin account. Server options can be changed afterwards."),
+        html.input_(id="bootstrap-name", name="name", type="text", placeholder="Admin name", required=XBool.true),
+        html.button("Create admin", type="submit", class_="btn primary"),
+    ]
+    if error:
+        children.append(html.p(error, class_="error"))
+    return html.form(
+        *children,
+        id="bootstrap-form",
+        class_="login-card",
+        hx_post="/setup",
+        hx_target="#view",
+        hx_swap="innerHTML",
+    )
+
+
+def _key_card(key: str) -> ComponentType:
+    return html.div(
+        html.h1("Save your key"),
+        html.p("This key is shown once. Keep it to sign in on other devices."),
+        html.code(key, class_="key"),
+        html.div(
+            html.button("Copy", type="button", class_="btn tiny", data_copy=key),
+            html.a("Continue", href="/app", class_="btn primary"),
+            class_="row",
+        ),
+        id="bootstrap-key",
+        class_="login-card",
+    )
+
+
+def auth_card(props: AuthProps) -> ComponentType:
+    if props.key:
+        return _key_card(props.key)
+    if props.setup:
+        return _setup_card(props.error)
+    return _login_card(props.error)
+
+
+def auth_page(props: AuthProps) -> Component:
+    return base_page("nmanga web", html.div(auth_card(props), id="view"))
+
+
+# MARK: Shell
+
+
+@dataclass(frozen=True, slots=True)
+class AppProps:
+    user: sqlite3.Row
+    workspaces: list[sqlite3.Row]
+    selected: sqlite3.Row | None
+    body: ComponentType
+
+
+def _sidebar(props: AppProps) -> ComponentType:
+    links: list[ComponentType] = []
+    for workspace in props.workspaces:
+        ws_id = str(workspace["id"])
+        links.append(
+            html.div(
+                html.a(
+                    str(workspace["name"]),
+                    href=f"/app/ws/{ws_id}",
+                    class_="pick on"
+                    if props.selected is not None and props.selected["id"] == workspace["id"]
+                    else "pick",
+                ),
+                html.button(
+                    "\u00d7",
+                    type="button",
+                    class_="drop",
+                    title="Delete workspace",
+                    hx_post=f"/app/ws/{ws_id}/delete",
+                    hx_confirm=f'Delete "{workspace["name"]}"?',
+                    hx_swap="none",
+                ),
+                class_="ws",
+            )
+        )
+
+    tools: list[ComponentType] = [
+        html.form(
+            html.input_(name="name", placeholder="New workspace", required=XBool.true),
+            html.button("Add", type="submit", class_="btn tiny"),
+            class_="ws-new",
+            hx_post="/app/ws",
+            hx_target="body",
+            hx_swap="none",
+        )
+    ]
+    if bool(props.user["is_admin"]):
+        tools.append(
+            html.button(
+                "Settings",
+                type="button",
+                class_="btn block",
+                hx_get="/app/settings",
+                hx_target="#modal",
+                hx_swap="innerHTML",
+            )
+        )
+
+    return html.aside(
+        html.div("nmanga ", html.span("web"), class_="brand"),
+        html.div(
+            html.span(str(props.user["name"])),
+            html.button("Out", type="button", class_="btn tiny", hx_post="/logout", hx_swap="none"),
+            class_="who",
+        ),
+        *tools,
+        html.nav(*links, class_="ws-list"),
+        html.div(class_="spacer"),
+        html.small(f"v{__version__}", class_="muted"),
+        class_="sidebar",
+    )
+
+
+def app_shell(props: AppProps) -> ComponentType:
+    return html.div(
+        _sidebar(props),
+        html.main(
+            props.body,
+            html.div(id="modal"),
+            class_="main",
+        ),
+        id="app",
+        class_="app",
+    )
+
+
+def app_page(props: AppProps) -> Component:
+    return base_page("nmanga web", app_shell(props))
+
+
+# MARK: Pages
+
+
+@dataclass(frozen=True, slots=True)
+class PagesProps:
+    workspace: sqlite3.Row
+    kind: str
+    pages: list[dict[str, Any]]
+    error: str | None = None
+
+
+def pages_fragment(props: PagesProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    query = urlencode({"kind": props.kind})
+    cards: list[ComponentType] = []
+    for page in props.pages:
+        params = urlencode({
+            "kind": props.kind,
+            "name": page["name"],
+            "before": page.get("before") or "",
+        })
+        cards.append(
+            html.button(
+                html.img(
+                    src=f"/app/ws/{ws_id}/thumb?{urlencode({'kind': props.kind, 'name': page['name'], 'size': 256})}",
+                    alt=page["name"],
+                ),
+                html.span(page["name"]),
+                type="button",
+                class_="page",
+                hx_get=f"/app/ws/{ws_id}/preview?{params}",
+                hx_target="#modal",
+                hx_swap="innerHTML",
+            )
+        )
+    if props.error:
+        cards.append(html.p(props.error, class_="error"))
+    elif not cards:
+        cards.append(
+            html.p(
+                "Drop pages here, or use Upload." if props.kind == "upload" else "Run a pipeline to produce output.",
+                class_="muted",
+            )
+        )
+    return html.div(
+        *cards,
+        id="pages",
+        class_="pages",
+        hx_get=f"/app/ws/{ws_id}/pages?{query}",
+        hx_trigger="pages-changed from:body",
+        hx_swap="outerHTML",
+    )
+
+
+def pages_panel(props: PagesProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    return html.section(
+        html.div(
+            html.h2("Pages"),
+            html.div(
+                html.button(
+                    "Uploaded",
+                    type="button",
+                    class_="on" if props.kind == "upload" else "",
+                    hx_get=f"/app/ws/{ws_id}/pages?kind=upload",
+                    hx_target="#pages",
+                    hx_swap="outerHTML",
+                ),
+                html.button(
+                    "Output",
+                    type="button",
+                    class_="on" if props.kind == "output" else "",
+                    hx_get=f"/app/ws/{ws_id}/pages?kind=output",
+                    hx_target="#pages",
+                    hx_swap="outerHTML",
+                ),
+                class_="seg",
+            ),
+            class_="panel-head",
+        ),
+        pages_fragment(props),
+        class_="panel",
+    )
+
+
+# MARK: Analysis
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisProps:
+    workspace: sqlite3.Row
+    kind: str
+    rows: list[Any]
+    color: bool
+    folder: str = "upload"
+    error: str | None = None
+
+
+def analysis_fragment(props: AnalysisProps) -> ComponentType:
+    if props.error:
+        body: ComponentType = html.p(props.error, class_="error")
+    elif not props.kind:
+        body = html.p("Pick a report for the current folder.", class_="muted")
+    elif not props.rows:
+        message = {
+            "nongray": "Every page is grayscale.",
+            "broken": "No broken pages.",
+            "color": "No color pages.",
+        }.get(props.kind, "No pages.")
+        body = html.p(message, class_="muted")
+    elif props.kind == "sizes":
+        rows: list[ComponentType] = []
+        for row in props.rows:
+            rows.append(
+                html.tr(
+                    html.td(row["name"]),
+                    html.td("—" if row.get("error") else f"{row['width']}\u00d7{row['height']}", class_="num"),
+                    html.td(row.get("error") or row.get("mode", "—")),
+                    html.td(str(row.get("bits") or "—"), class_="num"),
+                    html.td(f"{row['bytes']:,}" if row.get("bytes") is not None else "—", class_="num"),
+                )
+            )
+        body = html.table(
+            html.thead(html.tr(html.th("Page"), html.th("Size"), html.th("Mode"), html.th("Bits"), html.th("Bytes"))),
+            html.tbody(*rows),
+        )
+    else:
+        body = html.ul(*[html.li(str(name)) for name in props.rows])
+    return html.div(body, id="analysis", class_="analysis")
+
+
+def analysis_panel(props: AnalysisProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    buttons: list[ComponentType] = []
+    for kind, label in (("sizes", "Sizes"), ("nongray", "Non-gray"), ("broken", "Broken")):
+        buttons.append(
+            html.button(
+                label,
+                type="button",
+                class_="btn tiny on" if props.kind == kind else "btn tiny",
+                data_analysis=kind,
+                hx_get=f"/app/ws/{ws_id}/analyze?{urlencode({'kind': kind, 'folder': props.folder})}",
+                hx_target="#analysis",
+                hx_swap="outerHTML",
+            )
+        )
+    buttons.append(
+        html.button(
+            "Color",
+            type="button",
+            class_="btn tiny on" if props.kind == "color" else "btn tiny",
+            title="Classify pages with the goresan pack" if props.color else "Needs --color-model",
+            data_analysis="color",
+            hx_get=f"/app/ws/{ws_id}/analyze?{urlencode({'kind': 'color', 'folder': props.folder})}",
+            hx_target="#analysis",
+            hx_swap="outerHTML",
+        )
+    )
+    return html.section(
+        html.div(html.h2("Analyze"), html.span("Read-only", class_="muted"), class_="panel-head"),
+        html.div(*buttons, class_="analysis-actions"),
+        analysis_fragment(props),
+        class_="panel analyze",
+    )
+
+
+# MARK: Pipeline
+
+
+@dataclass(frozen=True, slots=True)
+class PipelineProps:
+    workspace: sqlite3.Row
+    catalog: list[dict[str, Any]]
+    draft: list[dict[str, Any]]
+    error: str | None = None
+
+
+def _type_of(prop: dict[str, Any]) -> str | None:
+    value = prop.get("type")
+    if isinstance(value, list):
+        return next((item for item in value if item != "null"), None)
+    return value
+
+
+def _concrete(prop: dict[str, Any]) -> dict[str, Any]:
+    if prop.get("type"):
+        return prop
+    typed = [v for v in prop.get("anyOf", []) if v.get("type") and v.get("type") != "null"]
+    return {**prop, **typed[0]} if len(typed) == 1 else prop
+
+
+def _is_json(prop: dict[str, Any]) -> bool:
+    shape = _concrete(prop)
+    return (
+        "$ref" in prop
+        or "$ref" in shape
+        or _type_of(shape) in ("array", "object")
+        or bool(prop.get("oneOf"))
+        or (not _type_of(shape) and bool(prop.get("anyOf")))
+    )
+
+
+def _field(key: str, prop: dict[str, Any], value: Any) -> ComponentType:
+    shape = _concrete(prop)
+    title = str(prop.get("title") or shape.get("title") or key)
+    type_name = _type_of(shape)
+    input_component: Component
+    choices = shape.get("enum") or prop.get("enum")
+    if type_name == "boolean":
+        input_component = html.input_(
+            type="checkbox",
+            name=key,
+            checked=XBool.true if value else XBool.false,
+        )
+    elif isinstance(choices, list) and choices:
+        input_component = html.select(
+            *[
+                html.option(
+                    str(choice),
+                    value=str(choice),
+                    selected=XBool.true if str(value) == str(choice) else XBool.false,
+                )
+                for choice in choices
+            ],
+            name=key,
+        )
+    elif type_name in ("integer", "number"):
+        number_attrs = {"step": "any"} if type_name == "number" else {}
+        input_component = html.input_(
+            type="number",
+            name=key,
+            value="" if value is None else str(value),
+            **number_attrs,
+        )
+    elif _is_json(prop):
+        input_component = html.textarea(
+            json.dumps(value, indent=2) if value is not None else "null",
+            name=key,
+            rows="3",
+        )
+    else:
+        input_component = html.input_(type="text", name=key, value="" if value is None else str(value))
+    return html.label(html.span(title, class_="field-name"), input_component, class_="field")
+
+
+def _step_card(ws_id: str, index: int, step: dict[str, Any], catalog: dict[str, dict[str, Any]]) -> ComponentType:
+    kind = str(step.get("kind", ""))
+    op = catalog.get(kind, {})
+    schema = op.get("schema", {})
+    values = step.get("values", {})
+    fields: list[ComponentType] = [html.input_(type="hidden", name="index", value=str(index))]
+    for key, prop in schema.get("properties", {}).items():
+        if key in ("kind", "conditions"):
+            continue
+        fields.append(_field(key, prop, values.get(key, prop.get("default"))))
+    return html.li(
+        html.div(
+            html.span("⠿", class_="grip"),
+            html.strong(str(op.get("title") or kind)),
+            html.button(
+                "↑",
+                type="button",
+                class_="drop",
+                hx_post=f"/app/ws/{ws_id}/pipeline/move",
+                hx_vals=json.dumps({"index": index, "delta": -1}),
+                hx_target="#pipeline",
+                hx_swap="outerHTML",
+            ),
+            html.button(
+                "↓",
+                type="button",
+                class_="drop",
+                hx_post=f"/app/ws/{ws_id}/pipeline/move",
+                hx_vals=json.dumps({"index": index, "delta": 1}),
+                hx_target="#pipeline",
+                hx_swap="outerHTML",
+            ),
+            html.button(
+                "\u00d7",
+                type="button",
+                class_="drop",
+                title="Remove step",
+                hx_post=f"/app/ws/{ws_id}/pipeline/remove",
+                hx_vals=json.dumps({"index": index}),
+                hx_target="#pipeline",
+                hx_swap="outerHTML",
+            ),
+            class_="step-head",
+        ),
+        html.form(
+            *fields,
+            html.button("Save", type="submit", class_="btn tiny"),
+            class_="fields",
+            hx_post=f"/app/ws/{ws_id}/pipeline/step",
+            hx_target="#pipeline",
+            hx_swap="outerHTML",
+        ),
+        class_="step",
+    )
+
+
+def pipeline_panel(props: PipelineProps, run: ComponentType | None = None) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    catalog = {str(item["kind"]): item for item in props.catalog}
+    palette = [
+        html.button(
+            str(item["title"]),
+            type="button",
+            class_="chip",
+            title=str(item.get("description") or item["kind"]),
+            hx_post=f"/app/ws/{ws_id}/pipeline/add",
+            hx_vals=json.dumps({"kind": item["kind"]}),
+            hx_target="#pipeline",
+            hx_swap="outerHTML",
+        )
+        for item in props.catalog
+    ]
+    steps = [_step_card(ws_id, index, step, catalog) for index, step in enumerate(props.draft)]
+    return html.section(
+        html.div(
+            html.h2("Pipeline"),
+            html.span("Click a step to add · ↑↓ to reorder", class_="muted"),
+            class_="panel-head",
+        ),
+        html.div(*palette, class_="palette"),
+        html.ol(*steps, class_="pipeline-list"),
+        *_seq(html.p(props.error, class_="error") if props.error else None, run),
+        id="pipeline",
+        class_="panel",
+    )
+
+
+# MARK: Runs
+
+
+@dataclass(frozen=True, slots=True)
+class RunProps:
+    workspace: sqlite3.Row
+    run: sqlite3.Row | None
+    events: list[dict[str, Any]]
+    active: bool
+    error: str | None = None
+
+
+def _progress(events: list[dict[str, Any]]) -> tuple[float, float] | None:
+    latest = None
+    for event in events:
+        if event.get("type") == "progress" and isinstance(event.get("total"), (int, float)):
+            latest = (float(event["completed"]), float(event["total"]))
+    return latest
+
+
+def run_fragment(props: RunProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    if props.run is None:
+        return html.div(
+            *_seq(
+                html.p(props.error, class_="error") if props.error else None,
+                html.button(
+                    "Run",
+                    type="button",
+                    class_="btn primary",
+                    hx_post=f"/app/ws/{ws_id}/run",
+                    hx_target="#run",
+                    hx_swap="outerHTML",
+                ),
+                html.span("Idle", class_="muted"),
+            ),
+            id="run",
+            class_="run-bar",
+        )
+
+    run_id = str(props.run["id"])
+    state = str(props.run["state"])
+    log_lines: list[ComponentType] = []
+    progress = _progress(props.events)
+    for event in props.events[-80:]:
+        kind = event.get("type")
+        if kind == "log":
+            level = str(event.get("level", "log"))
+            log_lines.append(
+                html.span(
+                    f"[{level}] {event.get('message', '')}\n",
+                    class_="err" if level == "error" else ("warn" if level == "warning" else ""),
+                )
+            )
+        elif kind == "step":
+            index = event.get("index", 0) + 1
+            total = event.get("total", 0)
+            log_lines.append(html.span(f"[log] {index}/{total} {event.get('kind')} {event.get('state')}\n"))
+        elif kind == "error":
+            log_lines.append(html.span(f"[error] {event.get('message', '')}\n", class_="err"))
+
+    attrs: dict[str, Any] = {}
+    if props.active:
+        attrs = {
+            "hx_get": f"/app/runs/{run_id}",
+            "hx_trigger": "every 1s",
+            "hx_target": "this",
+            "hx_swap": "outerHTML",
+        }
+
+    bar: list[ComponentType] = [
+        html.span(state, class_="muted"),
+        html.button(
+            "Cancel",
+            type="button",
+            class_="btn danger",
+            hx_post=f"/app/runs/{run_id}/cancel",
+            hx_target="#run",
+            hx_swap="outerHTML",
+        )
+        if props.active
+        else None,
+    ]
+    if progress is not None:
+        completed, total = progress
+        bar.append(html.progress(value=str(completed), max=str(total)))
+
+    return html.div(
+        html.div(*_seq(*bar), class_="run-bar"),
+        html.pre(*log_lines, class_="log"),
+        id="run",
+        **attrs,
+    )
+
+
+# MARK: Settings
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsProps:
+    settings: WebSettings
+    error: str | None = None
+    saved: bool = False
+
+
+def settings_modal(props: SettingsProps) -> ComponentType:
+    settings = props.settings
+    return html.div(
+        html.form(
+            html.div(
+                html.h2("Server settings"),
+                html.button(
+                    "Close",
+                    type="button",
+                    class_="btn tiny",
+                    hx_get="/app/empty",
+                    hx_target="#modal",
+                    hx_swap="innerHTML",
+                ),
+                class_="panel-head",
+            ),
+            html.label(
+                html.span("Color model (.mclrpack)", class_="field-name"),
+                html.input_(
+                    id="set-color-model",
+                    name="color_model",
+                    type="text",
+                    value=str(settings.color_model) if settings.color_model else "",
+                    placeholder="/path/to/pack.mclrpack",
+                ),
+                html.small("Leave empty to disable the Color report.", class_="muted"),
+                class_="field",
+            ),
+            html.label(
+                html.span("Fast color algorithm", class_="field-name"),
+                html.input_(
+                    type="checkbox", name="color_fast", checked=XBool.true if settings.color_fast else XBool.false
+                ),
+                class_="field",
+            ),
+            html.label(
+                html.span("Color threads", class_="field-name"),
+                html.input_(type="number", name="color_threads", min="1", max="64", value=str(settings.color_threads)),
+                class_="field",
+            ),
+            html.label(
+                html.span("Storage per user (GB)", class_="field-name"),
+                html.input_(
+                    type="number",
+                    name="max_storage_gb",
+                    min="0",
+                    step="0.1",
+                    value=str(settings.max_storage_bytes / 1_000_000_000),
+                ),
+                class_="field",
+            ),
+            html.label(
+                html.span("Workspaces per user", class_="field-name"),
+                html.input_(type="number", name="max_workspaces", min="0", value=str(settings.max_workspaces)),
+                class_="field",
+            ),
+            html.label(
+                html.span("Idle TTL (hours)", class_="field-name"),
+                html.input_(type="number", name="ttl_hours", min="0", step="1", value=str(settings.ttl_seconds / 3600)),
+                class_="field",
+            ),
+            html.p(
+                "Saved to settings.json and applied immediately. 0 disables a limit; "
+                "proxy and cookie flags stay on the CLI.",
+                class_="muted",
+            ),
+            *_seq(
+                html.p(props.error, class_="error") if props.error else None,
+                html.p("Saved.", class_="muted") if props.saved else None,
+            ),
+            html.button("Save", type="submit", class_="btn primary"),
+            class_="settings-card",
+            hx_post="/app/settings",
+            hx_target="#modal",
+            hx_swap="innerHTML",
+        ),
+        id="settings",
+        class_="settings",
+    )
+
+
+# MARK: Preview
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewProps:
+    workspace: sqlite3.Row
+    kind: str
+    name: str
+    before: str | None
+
+
+def preview_modal(props: PreviewProps) -> ComponentType:
+    return html.div(
+        html.div(
+            html.strong(props.name),
+            html.div(
+                html.button("Compare", type="button", class_="btn tiny", id="preview-compare"),
+                html.button("1:1", type="button", class_="btn tiny", id="preview-actual"),
+                html.button("Close", type="button", class_="btn tiny", id="preview-close"),
+                class_="preview-tools",
+            ),
+            class_="preview-bar",
+        ),
+        html.div(
+            html.div(html.canvas(), id="pane-after", class_="preview-pane"),
+            html.div(html.canvas(), id="pane-before", class_="preview-pane before"),
+            html.input_(
+                type="range",
+                min="0",
+                max="100",
+                value="50",
+                id="preview-divider",
+                class_="preview-divider",
+                hidden=XBool.true,
+            ),
+            id="preview-stage",
+            class_="preview-stage",
+        ),
+        id="preview",
+        class_="preview",
+        data_workspace=str(props.workspace["id"]),
+        data_kind=props.kind,
+        data_name=props.name,
+        data_before=props.before or "",
+    )

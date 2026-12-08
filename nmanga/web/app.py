@@ -31,7 +31,6 @@ import contextlib
 import json
 import shutil
 import sqlite3
-import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -40,11 +39,9 @@ from typing import Annotated, Any
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from natsort import natsorted
 from pydantic import BaseModel, Field
 
 from .._metadata import __version__
-from ..encoder import open_image, save_image
 from .auth import COOKIE, CSRF_HEADER, LoginLimiter, User, client_ip
 from .db import Db
 from .maintenance import cleanup_expired, dir_usage
@@ -53,20 +50,33 @@ from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .runs import RunManager
 from .settings import WebSettings, load_settings, save_settings, settings_payload
+from .storage import (
+    MEDIA_TYPES,
+)
+from .storage import (
+    extract_archive as _extract_archive,
+)
+from .storage import (
+    list_pages as _list_pages,
+)
+from .storage import (
+    make_thumb as _make_thumb,
+)
+from .storage import (
+    read_new as _read_new,
+)
+from .storage import (
+    receive_stream as _receive,
+)
+from .storage import (
+    validate_folder as _validate_folder,
+)
+from .storage import (
+    zip_folder as _zip_folder,
+)
+from .views import router as views_router
 
 STATIC = Path(__file__).parent / "static"
-MEDIA_TYPES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-    ".avif": "image/avif",
-    ".jxl": "image/jxl",
-    ".gif": "image/gif",
-    ".bmp": "image/bmp",
-    ".tif": "image/tiff",
-    ".tiff": "image/tiff",
-}
 TERMINAL = frozenset({"done", "failed", "cancelled"})
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; "
@@ -77,11 +87,6 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
-MAX_UPLOAD = 1 << 30
-MAX_ZIP_ENTRIES = 5000
-MAX_ZIP_BYTES = 1 << 30
-MAX_MEGAPIXELS = 200
-
 __all__ = ("create_app",)
 
 
@@ -166,110 +171,6 @@ def _folder(workspace_dir: Path, kind: str) -> Path:
     return workspace_dir / kind
 
 
-def _list_pages(folder: Path) -> list[dict[str, Any]]:
-    if not folder.is_dir():
-        return []
-    pages = [page for page in folder.iterdir() if page.is_file() and is_image_name(page.name)]
-    return [{"name": page.name, "size": page.stat().st_size} for page in natsorted(pages, key=lambda p: p.name)]
-
-
-def _make_thumb(source: Path, cache: Path, size: int) -> None:
-    image = open_image(source)
-    thumb = image.thumbnail((size, size))
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    save_image(thumb, cache, "webp")
-
-
-def _validate_folder(folder: Path) -> int:
-    valid = 0
-    for page in folder.iterdir():
-        if not page.is_file() or not is_image_name(page.name):
-            continue
-        try:
-            image = open_image(page)
-            if image.width * image.height > MAX_MEGAPIXELS * 1_000_000:
-                page.unlink(missing_ok=True)
-                continue
-        except Exception:
-            page.unlink(missing_ok=True)
-            continue
-        valid += 1
-    if valid == 0:
-        raise ValueError("no usable pages")
-    return valid
-
-
-def _extract_archive(archive: Path, target: Path) -> list[str]:
-    if not zipfile.is_zipfile(archive):
-        raise ValueError("upload is not a readable cbz/zip")
-    total = 0
-    entries = 0
-    written: list[str] = []
-    seen: set[str] = set()
-    try:
-        with zipfile.ZipFile(archive) as bundle:
-            for info in bundle.infolist():
-                if info.is_dir():
-                    continue
-                entries += 1
-                total += info.file_size
-                if entries > MAX_ZIP_ENTRIES or total > MAX_ZIP_BYTES:
-                    raise ValueError("archive is too large")
-                name = check_name(Path(info.filename).name)
-                if name in seen or not is_image_name(name):
-                    continue
-                seen.add(name)
-                with bundle.open(info) as source, (target / name).open("wb") as destination:
-                    shutil.copyfileobj(source, destination)
-                written.append(name)
-    except Exception:
-        for name in written:
-            (target / name).unlink(missing_ok=True)
-        raise
-    if not written:
-        raise ValueError("archive has no images")
-    return written
-
-
-async def _receive(request: Request, destination: Path, *, limit: int | None = None) -> int:
-    handle = await asyncio.to_thread(destination.open, "wb")
-    total = 0
-    try:
-        async for chunk in request.stream():
-            total += len(chunk)
-            if total > MAX_UPLOAD:
-                raise HTTPException(413, "upload too large")
-            if limit is not None and total > limit:
-                raise HTTPException(413, "storage limit reached")
-            await asyncio.to_thread(handle.write, chunk)
-    finally:
-        await asyncio.to_thread(handle.close)
-    return total
-
-
-def _zip_folder(folder: Path, destination: Path) -> None:
-    destination.unlink(missing_ok=True)
-    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for page in sorted(folder.rglob("*")):
-            if page.is_file():
-                bundle.write(page, page.relative_to(folder).as_posix())
-
-
-def _read_new(path: Path, offset: int) -> tuple[list[str], int]:
-    if not path.exists():
-        return [], offset
-    with path.open("rb") as stream:
-        stream.seek(offset)
-        data = stream.read()
-    if not data:
-        return [], offset
-    text = data.decode("utf-8", "replace")
-    parts = text.split("\n")
-    remainder = parts.pop()
-    lines = [line for line in parts if line]
-    return lines, offset + len(text) - len(remainder)
-
-
 MAINTENANCE_INTERVAL = 600
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -338,7 +239,7 @@ def create_app(
         bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
         if (
             request.method in UNSAFE_METHODS
-            and request.url.path != "/api/login"
+            and request.url.path not in {"/api/login", "/login", "/setup"}
             and not bearer
             and request.headers.get(CSRF_HEADER) != "1"
         ):
@@ -661,9 +562,6 @@ def create_app(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
-
+    app.include_router(views_router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

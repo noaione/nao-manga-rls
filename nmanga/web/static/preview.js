@@ -1,15 +1,12 @@
-// Device-pixel-correct page preview with a before/after slider. The overlay DOM is cloned on open.
-
-const template = document.getElementById("preview-template");
-const toast = document.getElementById("toast");
+// Device-pixel-correct preview for the HTMX-swapped #preview modal.
 
 const MAX_PIXELS = 16_000_000;
-let ui = null;
-let state = null;
+const toast = document.getElementById("toast");
+
+let current = null;
 let toastTimer;
 let resizeWorker;
 let workerFailed = false;
-let observer;
 let densityQuery;
 let frame = 0;
 
@@ -31,12 +28,12 @@ function schedule() {
 }
 
 function canvasFor(pane) {
-  return pane === "after" ? ui.after : ui.before;
+  return pane === "after" ? current.ui.after : current.ui.before;
 }
 
 function onResize(event) {
   const { token, pane, bitmap } = event.data;
-  if (!state || token !== state.tokens[pane] || !bitmap) return;
+  if (!current || token !== current.state.tokens[pane] || !bitmap) return;
   draw(canvasFor(pane), bitmap);
 }
 
@@ -75,10 +72,10 @@ function cap(width, height) {
 
 function paint(pane, blob, deviceWidth, deviceHeight) {
   const canvas = canvasFor(pane);
-  const density = state.density;
+  const density = current.state.density;
   canvas.style.width = `${deviceWidth / density}px`;
   canvas.style.height = `${deviceHeight / density}px`;
-  const token = (state.tokens[pane] += 1);
+  const token = (current.state.tokens[pane] += 1);
   const active = worker();
   if (active) {
     active.postMessage({ token, pane, blob, width: deviceWidth, height: deviceHeight });
@@ -90,7 +87,7 @@ function paint(pane, blob, deviceWidth, deviceHeight) {
     resizeQuality: "high",
   })
     .then((bitmap) => {
-      if (!state || state.tokens[pane] !== token) {
+      if (!current || current.state.tokens[pane] !== token) {
         bitmap.close?.();
         return;
       }
@@ -100,7 +97,9 @@ function paint(pane, blob, deviceWidth, deviceHeight) {
 }
 
 function layout() {
-  if (!state?.bitmaps.after || !ui) return;
+  if (!current?.state.bitmaps.after) return;
+  const state = current.state;
+  const ui = current.ui;
   const density = (window.devicePixelRatio || 1) * (window.visualViewport?.scale || 1);
   const box = ui.stage.getBoundingClientRect();
   const availableWidth = Math.max(64, box.width - 24);
@@ -139,87 +138,88 @@ async function fetchBlob(workspace, kind, name) {
   return response.blob();
 }
 
-function setMode(mode) {
-  if (!state || !ui) return;
-  state.mode = mode;
-  ui.root.classList.toggle("comparing", mode === "slider");
-  ui.divider.hidden = mode !== "slider";
-  layout();
+function closePreview() {
+  if (current) {
+    current.state.tokens.after += 1;
+    current.state.tokens.before += 1;
+    current.state.bitmaps.after?.close?.();
+    current.state.bitmaps.before?.close?.();
+    current.observer?.disconnect();
+    current.ui.root.remove();
+    current = null;
+  }
+  densityQuery?.removeEventListener("change", onDensityChange);
+  densityQuery = undefined;
 }
 
 function bind() {
-  ui = {
-    root: document.getElementById("preview"),
-    stage: document.getElementById("preview-stage"),
-    title: document.getElementById("preview-title"),
-    compare: document.getElementById("preview-compare"),
-    actual: document.getElementById("preview-actual"),
-    close: document.getElementById("preview-close"),
-    divider: document.getElementById("preview-divider"),
-    after: document.querySelector("#pane-after canvas"),
-    before: document.querySelector("#pane-before canvas"),
-  };
-  ui.compare.addEventListener("click", () => {
-    if (!state?.bitmaps.before) return;
-    setMode(state.mode === "slider" ? "single" : "slider");
-  });
-  ui.actual.addEventListener("click", () => {
-    if (!state) return;
-    state.zoom = state.zoom === null ? 1 : null;
-    ui.actual.textContent = state.zoom === null ? "1:1" : "Fit";
-    layout();
-  });
-  ui.close.addEventListener("click", closePreview);
-  ui.divider.addEventListener("input", () => {
-    ui.stage.style.setProperty("--reveal", `${ui.divider.value}%`);
-  });
-}
-
-export function closePreview() {
-  if (state) {
-    state.tokens.after += 1;
-    state.tokens.before += 1;
-    state.bitmaps.after?.close?.();
-    state.bitmaps.before?.close?.();
-    state = null;
-  }
-  observer?.disconnect();
-  observer = undefined;
-  ui?.root.remove();
-  ui = null;
-}
-
-export async function openPreview({ workspace, kind, name, before, title }) {
-  closePreview();
-  document.body.append(template.content.cloneNode(true));
-  bind();
-  state = {
-    mode: before ? "slider" : "single",
+  const root = document.getElementById("preview");
+  if (!root || root.dataset.ready === "1") return;
+  root.dataset.ready = "1";
+  const state = {
+    workspace: root.dataset.workspace,
+    kind: root.dataset.kind,
+    name: root.dataset.name,
+    before: root.dataset.before || null,
+    mode: root.dataset.before ? "slider" : "single",
     zoom: null,
     density: 1,
     blobs: {},
     bitmaps: {},
     tokens: { after: 0, before: 0 },
   };
-  ui.root.classList.toggle("comparing", Boolean(before));
-  ui.title.textContent = title;
-  ui.compare.disabled = !before;
-  ui.compare.textContent = before ? "Compare" : "No upload";
+  const ui = {
+    root,
+    stage: root.querySelector("#preview-stage"),
+    compare: root.querySelector("#preview-compare"),
+    actual: root.querySelector("#preview-actual"),
+    close: root.querySelector("#preview-close"),
+    divider: root.querySelector("#preview-divider"),
+    after: root.querySelector("#pane-after canvas"),
+    before: root.querySelector("#pane-before canvas"),
+    observer: null,
+  };
+  current = { ui, state, observer: null };
+  root.classList.toggle("comparing", Boolean(state.before));
+  ui.compare.disabled = !state.before;
+  ui.compare.textContent = state.before ? "Compare" : "No upload";
   ui.actual.textContent = "1:1";
   ui.divider.value = "50";
-  ui.divider.hidden = !before;
+  ui.divider.hidden = !state.before;
   ui.stage.style.setProperty("--reveal", "50%");
 
+  ui.compare.addEventListener("click", () => {
+    if (!current?.state.bitmaps.before) return;
+    current.state.mode = current.state.mode === "slider" ? "single" : "slider";
+    ui.root.classList.toggle("comparing", current.state.mode === "slider");
+    ui.divider.hidden = current.state.mode !== "slider";
+    layout();
+  });
+  ui.actual.addEventListener("click", () => {
+    if (!current) return;
+    current.state.zoom = current.state.zoom === null ? 1 : null;
+    ui.actual.textContent = current.state.zoom === null ? "1:1" : "Fit";
+    layout();
+  });
+  ui.close.addEventListener("click", closePreview);
+  ui.divider.addEventListener("input", () => {
+    ui.stage.style.setProperty("--reveal", `${ui.divider.value}%`);
+  });
+
+  load(ui, state);
+}
+
+async function load(ui, state) {
   try {
-    state.blobs.after = await fetchBlob(workspace, kind, name);
+    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.name);
     state.bitmaps.after = await createImageBitmap(state.blobs.after);
   } catch {
     notify("Could not load this page.");
   }
-
-  if (before) {
+  if (!current) return;
+  if (state.before) {
     try {
-      state.blobs.before = await fetchBlob(workspace, "upload", before);
+      state.blobs.before = await fetchBlob(state.workspace, "upload", state.before);
       state.bitmaps.before = await createImageBitmap(state.blobs.before);
     } catch {
       state.mode = "single";
@@ -229,13 +229,28 @@ export async function openPreview({ workspace, kind, name, before, title }) {
       ui.divider.hidden = true;
     }
   }
-
-  observer = new ResizeObserver(() => schedule());
-  observer.observe(ui.stage);
+  if (!current) return;
+  ui.observer = new ResizeObserver(() => schedule());
+  current.observer = ui.observer;
+  ui.observer.observe(ui.stage);
   watchDensity();
   schedule();
 }
 
+document.addEventListener("htmx:afterSwap", () => bind());
+document.addEventListener("htmx:load", () => bind());
+
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && ui) closePreview();
+  if (event.key === "Escape" && current) closePreview();
+});
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest?.("[data-copy]");
+  if (!button) return;
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy);
+    notify("Key copied.");
+  } catch {
+    notify("Could not copy the key.");
+  }
 });

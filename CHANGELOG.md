@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-Nothing yet!
+**New Features**
+- `nmanga web` — a server-rendered Web UI (FastAPI + HTMX + `htmy` with the Rust accelerator): first-run admin setup, admin settings, workspaces, uploads, a per-workspace pipeline draft, HTMX run progress, page analysis (sizes, non-gray, broken, color) and a HiDPI before/after preview
+- Web UI admin and limits — `nmanga web add-user --admin` and `set-admin`; storage, workspace, TTL and goresan color-pack settings are editable from the admin panel and persisted in `settings.json`
+- Web schema migrations — versioned migrations tracked in `PRAGMA user_version`, so an existing Web UI database upgrades in place instead of being recreated
 
 ## [0.35.0] (2026-12-18)
 
