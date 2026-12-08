@@ -1,19 +1,12 @@
-// Device-pixel-correct page preview with a before/after slider.
+// Device-pixel-correct page preview with a before/after slider. The overlay DOM is cloned on open.
 
-const root = document.getElementById("preview");
-const stage = document.getElementById("preview-stage");
-const titleEl = document.getElementById("preview-title");
-const compareBtn = document.getElementById("preview-compare");
-const actualBtn = document.getElementById("preview-actual");
-const closeBtn = document.getElementById("preview-close");
-const divider = document.getElementById("preview-divider");
-const afterCanvas = document.querySelector("#pane-after canvas");
-const beforeCanvas = document.querySelector("#pane-before canvas");
+const template = document.getElementById("preview-template");
 const toast = document.getElementById("toast");
 
 const MAX_PIXELS = 16_000_000;
-let toastTimer;
+let ui = null;
 let state = null;
+let toastTimer;
 let resizeWorker;
 let workerFailed = false;
 let observer;
@@ -37,10 +30,14 @@ function schedule() {
   });
 }
 
+function canvasFor(pane) {
+  return pane === "after" ? ui.after : ui.before;
+}
+
 function onResize(event) {
   const { token, pane, bitmap } = event.data;
   if (!state || token !== state.tokens[pane] || !bitmap) return;
-  draw(pane === "after" ? afterCanvas : beforeCanvas, bitmap);
+  draw(canvasFor(pane), bitmap);
 }
 
 function worker() {
@@ -77,7 +74,7 @@ function cap(width, height) {
 }
 
 function paint(pane, blob, deviceWidth, deviceHeight) {
-  const canvas = pane === "after" ? afterCanvas : beforeCanvas;
+  const canvas = canvasFor(pane);
   const density = state.density;
   canvas.style.width = `${deviceWidth / density}px`;
   canvas.style.height = `${deviceHeight / density}px`;
@@ -103,9 +100,9 @@ function paint(pane, blob, deviceWidth, deviceHeight) {
 }
 
 function layout() {
-  if (!state?.bitmaps.after) return;
+  if (!state?.bitmaps.after || !ui) return;
   const density = (window.devicePixelRatio || 1) * (window.visualViewport?.scale || 1);
-  const box = stage.getBoundingClientRect();
+  const box = ui.stage.getBoundingClientRect();
   const availableWidth = Math.max(64, box.width - 24);
   const availableHeight = Math.max(64, box.height - 24);
   const after = state.bitmaps.after;
@@ -120,7 +117,7 @@ function layout() {
     const [beforeWidth, beforeHeight] = cap(before.width * fitBefore, before.height * fitBefore);
     paint("before", state.blobs.before, beforeWidth, beforeHeight);
   }
-  stage.style.setProperty("--reveal", `${divider.value}%`);
+  ui.stage.style.setProperty("--reveal", `${ui.divider.value}%`);
 }
 
 function onDensityChange() {
@@ -135,38 +132,68 @@ function watchDensity() {
 }
 
 async function fetchBlob(workspace, kind, name) {
-  const response = await fetch(
-    `/api/ws/${workspace}/file?kind=${kind}&name=${encodeURIComponent(name)}`,
-    { credentials: "same-origin" },
-  );
+  const response = await fetch(`/api/ws/${workspace}/file?kind=${kind}&name=${encodeURIComponent(name)}`, {
+    credentials: "same-origin",
+  });
   if (!response.ok) throw new Error(`cannot load ${name}`);
   return response.blob();
 }
 
 function setMode(mode) {
-  if (!state) return;
+  if (!state || !ui) return;
   state.mode = mode;
-  root.classList.toggle("comparing", mode === "slider");
-  divider.hidden = mode !== "slider";
+  ui.root.classList.toggle("comparing", mode === "slider");
+  ui.divider.hidden = mode !== "slider";
   layout();
 }
 
-function close() {
-  if (!state) return;
-  state.tokens.after += 1;
-  state.tokens.before += 1;
-  state.bitmaps.after?.close?.();
-  state.bitmaps.before?.close?.();
-  state = null;
+function bind() {
+  ui = {
+    root: document.getElementById("preview"),
+    stage: document.getElementById("preview-stage"),
+    title: document.getElementById("preview-title"),
+    compare: document.getElementById("preview-compare"),
+    actual: document.getElementById("preview-actual"),
+    close: document.getElementById("preview-close"),
+    divider: document.getElementById("preview-divider"),
+    after: document.querySelector("#pane-after canvas"),
+    before: document.querySelector("#pane-before canvas"),
+  };
+  ui.compare.addEventListener("click", () => {
+    if (!state?.bitmaps.before) return;
+    setMode(state.mode === "slider" ? "single" : "slider");
+  });
+  ui.actual.addEventListener("click", () => {
+    if (!state) return;
+    state.zoom = state.zoom === null ? 1 : null;
+    ui.actual.textContent = state.zoom === null ? "1:1" : "Fit";
+    layout();
+  });
+  ui.close.addEventListener("click", closePreview);
+  ui.divider.addEventListener("input", () => {
+    ui.stage.style.setProperty("--reveal", `${ui.divider.value}%`);
+  });
+}
+
+export function closePreview() {
+  if (state) {
+    state.tokens.after += 1;
+    state.tokens.before += 1;
+    state.bitmaps.after?.close?.();
+    state.bitmaps.before?.close?.();
+    state = null;
+  }
   observer?.disconnect();
   observer = undefined;
-  root.hidden = true;
+  ui?.root.remove();
+  ui = null;
 }
 
 export async function openPreview({ workspace, kind, name, before, title }) {
-  close();
+  closePreview();
+  document.body.append(template.content.cloneNode(true));
+  bind();
   state = {
-    workspace,
     mode: before ? "slider" : "single",
     zoom: null,
     density: 1,
@@ -174,15 +201,14 @@ export async function openPreview({ workspace, kind, name, before, title }) {
     bitmaps: {},
     tokens: { after: 0, before: 0 },
   };
-  root.hidden = false;
-  root.classList.toggle("comparing", Boolean(before));
-  titleEl.textContent = title;
-  compareBtn.disabled = !before;
-  compareBtn.textContent = before ? "Compare" : "No upload";
-  actualBtn.textContent = "1:1";
-  divider.value = "50";
-  divider.hidden = !before;
-  stage.style.setProperty("--reveal", "50%");
+  ui.root.classList.toggle("comparing", Boolean(before));
+  ui.title.textContent = title;
+  ui.compare.disabled = !before;
+  ui.compare.textContent = before ? "Compare" : "No upload";
+  ui.actual.textContent = "1:1";
+  ui.divider.value = "50";
+  ui.divider.hidden = !before;
+  ui.stage.style.setProperty("--reveal", "50%");
 
   try {
     state.blobs.after = await fetchBlob(workspace, kind, name);
@@ -197,37 +223,19 @@ export async function openPreview({ workspace, kind, name, before, title }) {
       state.bitmaps.before = await createImageBitmap(state.blobs.before);
     } catch {
       state.mode = "single";
-      root.classList.remove("comparing");
-      compareBtn.disabled = true;
-      compareBtn.textContent = "No upload";
-      divider.hidden = true;
+      ui.root.classList.remove("comparing");
+      ui.compare.disabled = true;
+      ui.compare.textContent = "No upload";
+      ui.divider.hidden = true;
     }
   }
 
   observer = new ResizeObserver(() => schedule());
-  observer.observe(stage);
+  observer.observe(ui.stage);
   watchDensity();
   schedule();
 }
 
-compareBtn.addEventListener("click", () => {
-  if (!state?.bitmaps.before) return;
-  setMode(state.mode === "slider" ? "single" : "slider");
-});
-
-actualBtn.addEventListener("click", () => {
-  if (!state) return;
-  state.zoom = state.zoom === null ? 1 : null;
-  actualBtn.textContent = state.zoom === null ? "1:1" : "Fit";
-  layout();
-});
-
-closeBtn.addEventListener("click", close);
-
-divider.addEventListener("input", () => {
-  stage.style.setProperty("--reveal", `${divider.value}%`);
-});
-
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !root.hidden) close();
+  if (event.key === "Escape" && ui) closePreview();
 });

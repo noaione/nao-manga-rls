@@ -159,12 +159,13 @@ def serve(
 
 @web_group.command("add-user", help="Create a user; the key is printed once")
 @click.argument("name")
+@click.option("--admin", is_flag=True, help="Grant server settings access")
 @click.option("--data-dir", default=None, type=click.Path(file_okay=False, path_type=Path))
-def add_user(name: str, data_dir: Path | None) -> None:
+def add_user(name: str, admin: bool, data_dir: Path | None) -> None:
     db = _open(data_dir)
     if db.user_by_name(name) is not None:
         raise click.ClickException(f"{name} exists already; use rotate-key for a new key")
-    key = db.add_user(name)
+    key = db.add_user(name, is_admin=admin)
     console.info(f"Key for {name} (shown once): {key}")
 
 
@@ -178,8 +179,9 @@ def list_users(data_dir: Path | None) -> None:
         return
     for row in rows:
         state = "disabled" if row["disabled"] else "active"
+        role = "admin" if row["is_admin"] else "member"
         count = len(db.list_workspaces(str(row["id"])))
-        console.info(f"{row['name']}: {state}, {count} workspace(s), id {row['id']}")
+        console.info(f"{row['name']}: {state}, {role}, {count} workspace(s), id {row['id']}")
 
 
 @web_group.command("rotate-key", help="Replace a user's key")
@@ -198,6 +200,16 @@ def rotate_key(name: str, data_dir: Path | None) -> None:
 @click.option("--data-dir", default=None, type=click.Path(file_okay=False, path_type=Path))
 def disable_user(name: str, enable: bool, data_dir: Path | None) -> None:
     if not _open(data_dir).set_disabled(name, not enable):
+        raise click.ClickException(f"no user {name}")
+    console.info("Done.")
+
+
+@web_group.command("set-admin", help="Grant or revoke server settings access")
+@click.argument("name")
+@click.option("--disable", is_flag=True, help="Revoke instead of grant")
+@click.option("--data-dir", default=None, type=click.Path(file_okay=False, path_type=Path))
+def set_admin(name: str, disable: bool, data_dir: Path | None) -> None:
+    if not _open(data_dir).set_admin(name, not disable):
         raise click.ClickException(f"no user {name}")
     console.info("Done.")
 

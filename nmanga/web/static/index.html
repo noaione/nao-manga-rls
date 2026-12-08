@@ -15,92 +15,160 @@
         <button class="btn primary" type="submit">Sign in</button>
         <p id="login-error" class="error" hidden></p>
       </form>
+
+      <form id="bootstrap-form" class="login-card" hidden>
+        <h1>Set up nmanga <span>web</span></h1>
+        <p>Create the first admin account. Server options can be changed afterwards.</p>
+        <input id="bootstrap-name" type="text" autocomplete="username" placeholder="Admin name" required />
+        <button class="btn primary" type="submit">Create admin</button>
+        <p id="bootstrap-error" class="error" hidden></p>
+      </form>
+
+      <div id="bootstrap-key" class="login-card" hidden>
+        <h1>Save your key</h1>
+        <p>This key is shown once. Keep it to sign in on other devices.</p>
+        <code id="bootstrap-key-value" class="key"></code>
+        <div class="row">
+          <button id="bootstrap-copy" class="btn tiny" type="button">Copy</button>
+          <button id="bootstrap-continue" class="btn primary" type="button">Continue</button>
+        </div>
+      </div>
     </section>
 
-    <div id="app" class="app" hidden>
-      <aside class="sidebar">
-        <div class="brand">nmanga <span>web</span></div>
-        <div class="who"><span id="who-name"></span><button id="logout" class="btn tiny">Out</button></div>
-        <button id="new-ws" class="btn block">New workspace</button>
-        <nav id="ws-list" class="ws-list"></nav>
-        <div class="spacer"></div>
-        <small id="version" class="muted"></small>
-      </aside>
+    <div id="view" class="view">
+      <p id="loading" class="empty">Loading…</p>
+    </div>
 
-      <main class="main">
-        <header class="topbar">
-          <h1 id="ws-title">No workspace</h1>
-          <div class="top-actions">
-            <label class="btn" for="file-input">Upload</label>
-            <input id="file-input" type="file" multiple hidden />
-            <a id="download" class="btn" href="#" aria-disabled="true">Download</a>
-          </div>
-        </header>
+    <template id="app-template">
+      <div id="app" class="app">
+        <aside class="sidebar">
+          <div class="brand">nmanga <span>web</span></div>
+          <div class="who"><span id="who-name"></span><button id="logout" class="btn tiny">Out</button></div>
+          <button id="new-ws" class="btn block">New workspace</button>
+          <button id="settings-open" class="btn block" hidden>Settings</button>
+          <nav id="ws-list" class="ws-list"></nav>
+          <div class="spacer"></div>
+          <small id="version" class="muted"></small>
+        </aside>
 
-        <p id="empty" class="empty">Create a workspace to start.</p>
-
-        <div id="workspace" class="workspace" hidden>
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Pipeline</h2>
-              <span class="muted">Drag to reorder · click a step to add</span>
+        <main class="main">
+          <header class="topbar">
+            <h1 id="ws-title">No workspace</h1>
+            <div class="top-actions">
+              <label class="btn" for="file-input">Upload</label>
+              <input id="file-input" type="file" multiple hidden />
+              <a id="download" class="btn" href="#" aria-disabled="true">Download</a>
             </div>
-            <div id="palette" class="palette"></div>
-            <ol id="pipeline-list" class="pipeline-list"></ol>
-            <div class="run-bar">
-              <button id="run" class="btn primary">Run</button>
-              <button id="cancel" class="btn danger" hidden>Cancel</button>
-              <span id="run-state" class="muted">Idle</span>
-              <progress id="run-progress" hidden></progress>
-            </div>
-            <pre id="log" class="log" aria-live="polite"></pre>
-          </section>
+          </header>
 
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Pages</h2>
-              <div class="seg">
-                <button type="button" data-kind="upload" class="on">Uploaded</button>
-                <button type="button" data-kind="output">Output</button>
+          <p id="empty" class="empty">Create a workspace to start.</p>
+
+          <div id="workspace" class="workspace" hidden>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Pipeline</h2>
+                <span class="muted">Drag to reorder · click a step to add</span>
               </div>
-            </div>
-            <div id="pages" class="pages"></div>
-          </section>
+              <div id="palette" class="palette"></div>
+              <ol id="pipeline-list" class="pipeline-list"></ol>
+              <div class="run-bar">
+                <button id="run" class="btn primary">Run</button>
+                <button id="cancel" class="btn danger" hidden>Cancel</button>
+                <span id="run-state" class="muted">Idle</span>
+                <progress id="run-progress" hidden></progress>
+              </div>
+              <pre id="log" class="log" aria-live="polite"></pre>
+            </section>
 
-          <section class="panel analyze">
-            <div class="panel-head">
-              <h2>Analyze</h2>
-              <span class="muted">Read-only</span>
-            </div>
-            <div class="analysis-actions">
-              <button type="button" class="btn tiny" data-analysis="sizes">Sizes</button>
-              <button type="button" class="btn tiny" data-analysis="nongray">Non-gray</button>
-              <button type="button" class="btn tiny" data-analysis="broken">Broken</button>
-              <button type="button" class="btn tiny" data-analysis="color">Color</button>
-            </div>
-            <div id="analysis" class="analysis">
-              <p class="muted">Pick a report for the current folder.</p>
-            </div>
-          </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Pages</h2>
+                <div class="seg">
+                  <button type="button" data-kind="upload" class="on">Uploaded</button>
+                  <button type="button" data-kind="output">Output</button>
+                </div>
+              </div>
+              <div id="pages" class="pages"></div>
+            </section>
+
+            <section class="panel analyze">
+              <div class="panel-head">
+                <h2>Analyze</h2>
+                <span class="muted">Read-only</span>
+              </div>
+              <div class="analysis-actions">
+                <button type="button" class="btn tiny" data-analysis="sizes">Sizes</button>
+                <button type="button" class="btn tiny" data-analysis="nongray">Non-gray</button>
+                <button type="button" class="btn tiny" data-analysis="broken">Broken</button>
+                <button type="button" class="btn tiny" data-analysis="color">Color</button>
+              </div>
+              <div id="analysis" class="analysis">
+                <p class="muted">Pick a report for the current folder.</p>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </template>
+
+    <template id="settings-template">
+      <div id="settings" class="settings">
+        <form id="settings-form" class="settings-card">
+          <div class="panel-head">
+            <h2>Server settings</h2>
+            <button id="settings-close" class="btn tiny" type="button">Close</button>
+          </div>
+          <label class="field">
+            <span class="field-name">Color model (.mclrpack)</span>
+            <input id="set-color-model" type="text" placeholder="/path/to/pack.mclrpack" />
+            <small class="muted">Leave empty to disable the Color report.</small>
+          </label>
+          <label class="field">
+            <span class="field-name">Fast color algorithm</span>
+            <input id="set-color-fast" type="checkbox" checked />
+          </label>
+          <label class="field">
+            <span class="field-name">Color threads</span>
+            <input id="set-color-threads" type="number" min="1" max="64" value="4" />
+          </label>
+          <label class="field">
+            <span class="field-name">Storage per user (GB)</span>
+            <input id="set-storage" type="number" min="0" step="0.1" value="20" />
+          </label>
+          <label class="field">
+            <span class="field-name">Workspaces per user</span>
+            <input id="set-workspaces" type="number" min="0" value="25" />
+          </label>
+          <label class="field">
+            <span class="field-name">Idle TTL (hours)</span>
+            <input id="set-ttl" type="number" min="0" step="1" value="48" />
+          </label>
+          <p class="muted">Saved to settings.json and applied immediately. 0 disables a limit; proxy and cookie flags stay on the CLI.</p>
+          <div class="row">
+            <button class="btn primary" type="submit">Save</button>
+            <p id="settings-error" class="error" hidden></p>
+          </div>
+        </form>
+      </div>
+    </template>
+
+    <template id="preview-template">
+      <div id="preview" class="preview">
+        <div class="preview-bar">
+          <strong id="preview-title"></strong>
+          <div class="preview-tools">
+            <button id="preview-compare" class="btn tiny" type="button">Compare</button>
+            <button id="preview-actual" class="btn tiny" type="button">1:1</button>
+            <button id="preview-close" class="btn tiny" type="button">Close</button>
+          </div>
         </div>
-      </main>
-    </div>
-
-    <div id="preview" class="preview" hidden>
-      <div class="preview-bar">
-        <strong id="preview-title"></strong>
-        <div class="preview-tools">
-          <button id="preview-compare" class="btn tiny" type="button">Compare</button>
-          <button id="preview-actual" class="btn tiny" type="button">1:1</button>
-          <button id="preview-close" class="btn tiny" type="button">Close</button>
+        <div id="preview-stage" class="preview-stage">
+          <div id="pane-after" class="preview-pane"><canvas></canvas></div>
+          <div id="pane-before" class="preview-pane before"><canvas></canvas></div>
+          <input id="preview-divider" class="preview-divider" type="range" min="0" max="100" value="50" hidden />
         </div>
       </div>
-      <div id="preview-stage" class="preview-stage">
-        <div id="pane-after" class="preview-pane"><canvas></canvas></div>
-        <div id="pane-before" class="preview-pane before"><canvas></canvas></div>
-        <input id="preview-divider" class="preview-divider" type="range" min="0" max="100" value="50" hidden />
-      </div>
-    </div>
+    </template>
 
     <div id="toast" class="toast" hidden></div>
     <script type="module" src="/static/app.js"></script>

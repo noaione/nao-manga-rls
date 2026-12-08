@@ -1,35 +1,55 @@
-// The Web UI shell: auth, workspaces, uploads, the pipeline editor, runs and downloads.
+// The Web UI shell: auth, first-run setup, workspaces, uploads, runs and analysis.
+//
+// The login view is static; the app, settings and preview DOM are cloned from <template> only when
+// that view is active, so nothing from the signed-in shell exists in the document before login.
 
 import { PipelineEditor } from "./pipeline.js";
-import { openPreview } from "./preview.js";
+import { closePreview, openPreview } from "./preview.js";
 
-const el = {
-  login: document.getElementById("login"),
-  loginForm: document.getElementById("login-form"),
-  loginKey: document.getElementById("login-key"),
-  loginError: document.getElementById("login-error"),
-  app: document.getElementById("app"),
-  whoName: document.getElementById("who-name"),
-  logout: document.getElementById("logout"),
-  version: document.getElementById("version"),
-  newWs: document.getElementById("new-ws"),
-  wsList: document.getElementById("ws-list"),
-  wsTitle: document.getElementById("ws-title"),
-  empty: document.getElementById("empty"),
-  workspace: document.getElementById("workspace"),
-  fileInput: document.getElementById("file-input"),
-  download: document.getElementById("download"),
-  palette: document.getElementById("palette"),
-  pipelineList: document.getElementById("pipeline-list"),
-  run: document.getElementById("run"),
-  cancel: document.getElementById("cancel"),
-  runState: document.getElementById("run-state"),
-  runProgress: document.getElementById("run-progress"),
-  log: document.getElementById("log"),
-  pages: document.getElementById("pages"),
-  analysis: document.getElementById("analysis"),
-  toast: document.getElementById("toast"),
+const login = {
+  root: document.getElementById("login"),
+  form: document.getElementById("login-form"),
+  key: document.getElementById("login-key"),
+  error: document.getElementById("login-error"),
+  bootstrapForm: document.getElementById("bootstrap-form"),
+  bootstrapName: document.getElementById("bootstrap-name"),
+  bootstrapError: document.getElementById("bootstrap-error"),
+  bootstrapKey: document.getElementById("bootstrap-key"),
+  bootstrapKeyValue: document.getElementById("bootstrap-key-value"),
+  bootstrapCopy: document.getElementById("bootstrap-copy"),
+  bootstrapContinue: document.getElementById("bootstrap-continue"),
 };
+
+const app = {
+  root: null,
+  whoName: null,
+  logout: null,
+  version: null,
+  newWs: null,
+  settingsOpen: null,
+  wsList: null,
+  wsTitle: null,
+  empty: null,
+  workspace: null,
+  fileInput: null,
+  download: null,
+  palette: null,
+  pipelineList: null,
+  run: null,
+  cancel: null,
+  runState: null,
+  runProgress: null,
+  log: null,
+  pages: null,
+  analysis: null,
+};
+
+const view = document.getElementById("view");
+const templates = {
+  app: document.getElementById("app-template"),
+  settings: document.getElementById("settings-template"),
+};
+const toast = document.getElementById("toast");
 
 const state = {
   me: null,
@@ -43,15 +63,15 @@ const state = {
   doneRuns: new Set(),
 };
 
+let editor = null;
 let toastTimer;
-let frame = 0;
 
 function notify(message) {
-  el.toast.textContent = message;
-  el.toast.hidden = false;
+  toast.textContent = message;
+  toast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
-    el.toast.hidden = true;
+    toast.hidden = true;
   }, 4000);
 }
 
@@ -82,23 +102,124 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+function closeOverlays() {
+  closePreview();
+  document.getElementById("settings")?.remove();
+}
+
 function showLogin() {
+  closeOverlays();
   state.eventSource?.close();
   state.eventSource = null;
   state.runId = null;
-  el.app.hidden = true;
-  el.login.hidden = false;
-  el.loginError.hidden = true;
-  el.loginKey.focus();
+  state.me = null;
+  state.current = null;
+  view.replaceChildren();
+  login.root.hidden = false;
+  login.form.hidden = false;
+  login.bootstrapForm.hidden = true;
+  login.bootstrapKey.hidden = true;
+  login.error.hidden = true;
+  login.key.focus();
+}
+
+function showBootstrap() {
+  closeOverlays();
+  view.replaceChildren();
+  login.root.hidden = false;
+  login.form.hidden = true;
+  login.bootstrapKey.hidden = true;
+  login.bootstrapForm.hidden = false;
+  login.bootstrapError.hidden = true;
+  login.bootstrapName.focus();
+}
+
+function showBootstrapKey(key) {
+  login.bootstrapForm.hidden = true;
+  login.bootstrapKey.hidden = false;
+  login.bootstrapKeyValue.textContent = key;
+}
+
+function cacheApp() {
+  app.root = document.getElementById("app");
+  app.whoName = document.getElementById("who-name");
+  app.logout = document.getElementById("logout");
+  app.version = document.getElementById("version");
+  app.newWs = document.getElementById("new-ws");
+  app.settingsOpen = document.getElementById("settings-open");
+  app.wsList = document.getElementById("ws-list");
+  app.wsTitle = document.getElementById("ws-title");
+  app.empty = document.getElementById("empty");
+  app.workspace = document.getElementById("workspace");
+  app.fileInput = document.getElementById("file-input");
+  app.download = document.getElementById("download");
+  app.palette = document.getElementById("palette");
+  app.pipelineList = document.getElementById("pipeline-list");
+  app.run = document.getElementById("run");
+  app.cancel = document.getElementById("cancel");
+  app.runState = document.getElementById("run-state");
+  app.runProgress = document.getElementById("run-progress");
+  app.log = document.getElementById("log");
+  app.pages = document.getElementById("pages");
+  app.analysis = document.getElementById("analysis");
+}
+
+function mountApp() {
+  view.replaceChildren(templates.app.content.cloneNode(true));
+  cacheApp();
+  editor = new PipelineEditor({
+    palette: app.palette,
+    list: app.pipelineList,
+    onChange: (pipeline) => {
+      if (state.current) localStorage.setItem(pipelineKey(state.current.id), JSON.stringify(pipeline));
+    },
+  });
+  bindApp();
+}
+
+function bindApp() {
+  app.logout.addEventListener("click", doLogout);
+  app.newWs.addEventListener("click", doCreateWorkspace);
+  app.settingsOpen.addEventListener("click", openSettings);
+  app.fileInput.addEventListener("change", async () => {
+    await uploadFiles([...app.fileInput.files]);
+    app.fileInput.value = "";
+  });
+  app.pages.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    app.pages.classList.add("drop");
+  });
+  app.pages.addEventListener("dragleave", () => app.pages.classList.remove("drop"));
+  app.pages.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    app.pages.classList.remove("drop");
+    await uploadFiles([...event.dataTransfer.files]);
+  });
+  app.run.addEventListener("click", doRun);
+  app.cancel.addEventListener("click", doCancel);
+
+  for (const button of app.root.querySelectorAll(".seg button")) {
+    button.addEventListener("click", () => {
+      state.kind = button.dataset.kind;
+      for (const peer of app.root.querySelectorAll(".seg button")) peer.classList.toggle("on", peer === button);
+      renderPages();
+      resetAnalysis();
+    });
+  }
+
+  for (const button of app.root.querySelectorAll("[data-analysis]")) {
+    button.addEventListener("click", () => runAnalysis(button.dataset.analysis));
+  }
 }
 
 function showEmpty() {
   state.current = null;
-  el.workspace.hidden = true;
-  el.empty.hidden = false;
-  el.wsTitle.textContent = "No workspace";
-  el.download.removeAttribute("href");
-  el.download.setAttribute("aria-disabled", "true");
+  if (!app.empty) return;
+  app.workspace.hidden = true;
+  app.empty.hidden = false;
+  app.wsTitle.textContent = "No workspace";
+  app.download.removeAttribute("href");
+  app.download.setAttribute("aria-disabled", "true");
 }
 
 function pipelineKey(id) {
@@ -115,44 +236,37 @@ function readPipeline(id) {
   }
 }
 
-const editor = new PipelineEditor({
-  palette: el.palette,
-  list: el.pipelineList,
-  onChange: (pipeline) => {
-    if (!state.current) return;
-    localStorage.setItem(pipelineKey(state.current.id), JSON.stringify(pipeline));
-  },
-});
-
 function renderWorkspaces() {
-  const rows = state.workspaces.map((workspace) => {
-    const row = document.createElement("div");
-    row.className = `ws${state.current?.id === workspace.id ? " on" : ""}`;
-    const pick = document.createElement("button");
-    pick.type = "button";
-    pick.className = "pick";
-    pick.textContent = workspace.name;
-    pick.addEventListener("click", () => selectWorkspace(workspace.id));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "drop";
-    remove.textContent = "×";
-    remove.title = "Delete workspace";
-    remove.addEventListener("click", () => removeWorkspace(workspace));
-    row.append(pick, remove);
-    return row;
-  });
-  el.wsList.replaceChildren(...rows);
+  app.wsList.replaceChildren(
+    ...state.workspaces.map((workspace) => {
+      const row = document.createElement("div");
+      row.className = `ws${state.current?.id === workspace.id ? " on" : ""}`;
+      const pick = document.createElement("button");
+      pick.type = "button";
+      pick.className = "pick";
+      pick.textContent = workspace.name;
+      pick.addEventListener("click", () => selectWorkspace(workspace.id));
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "drop";
+      remove.textContent = "×";
+      remove.title = "Delete workspace";
+      remove.addEventListener("click", () => removeWorkspace(workspace));
+      row.append(pick, remove);
+      return row;
+    }),
+  );
 }
 
 function updateDownload() {
+  if (!app.download) return;
   if (!state.current) {
-    el.download.removeAttribute("href");
-    el.download.setAttribute("aria-disabled", "true");
+    app.download.removeAttribute("href");
+    app.download.setAttribute("aria-disabled", "true");
     return;
   }
-  el.download.href = `/api/ws/${state.current.id}/download`;
-  el.download.setAttribute("aria-disabled", state.current.output?.length ? "false" : "true");
+  app.download.href = `/api/ws/${state.current.id}/download`;
+  app.download.setAttribute("aria-disabled", state.current.output?.length ? "false" : "true");
 }
 
 function stem(name) {
@@ -166,13 +280,7 @@ function openPage(name) {
     openPreview({ workspace: state.current.id, kind: "upload", name, before: null, title: name });
     return;
   }
-  openPreview({
-    workspace: state.current.id,
-    kind: "output",
-    name,
-    before: upload?.name || null,
-    title: name,
-  });
+  openPreview({ workspace: state.current.id, kind: "output", name, before: upload?.name || null, title: name });
 }
 
 function renderPages() {
@@ -196,10 +304,10 @@ function renderPages() {
     const note = document.createElement("p");
     note.className = "muted";
     note.textContent = state.kind === "upload" ? "Drop pages here, or use Upload." : "Run a pipeline to produce output.";
-    el.pages.replaceChildren(note);
+    app.pages.replaceChildren(note);
     return;
   }
-  el.pages.replaceChildren(...cards);
+  app.pages.replaceChildren(...cards);
 }
 
 function analysisNote(text) {
@@ -210,8 +318,8 @@ function analysisNote(text) {
 }
 
 function resetAnalysis() {
-  for (const button of document.querySelectorAll("[data-analysis]")) button.classList.remove("on");
-  el.analysis.replaceChildren(analysisNote("Pick a report for the current folder."));
+  for (const button of app.root.querySelectorAll("[data-analysis]")) button.classList.remove("on");
+  app.analysis.replaceChildren(analysisNote("Pick a report for the current folder."));
 }
 
 function renderAnalysis(kind, rows) {
@@ -221,7 +329,7 @@ function renderAnalysis(kind, rows) {
       broken: "No broken pages.",
       color: "No color pages.",
     }[kind];
-    el.analysis.replaceChildren(analysisNote(empty || "No pages."));
+    app.analysis.replaceChildren(analysisNote(empty || "No pages."));
     return;
   }
   if (kind !== "sizes") {
@@ -231,7 +339,7 @@ function renderAnalysis(kind, rows) {
       item.textContent = name;
       list.append(item);
     }
-    el.analysis.replaceChildren(list);
+    app.analysis.replaceChildren(list);
     return;
   }
   const table = document.createElement("table");
@@ -263,24 +371,24 @@ function renderAnalysis(kind, rows) {
     body.append(line);
   }
   table.append(head, body);
-  el.analysis.replaceChildren(table);
+  app.analysis.replaceChildren(table);
 }
 
 async function runAnalysis(kind) {
   if (!state.current) return;
   if (kind === "color" && !state.color) {
-    el.analysis.replaceChildren(analysisNote("Start the server with --color-model <pack.mclrpack> to enable this."));
+    app.analysis.replaceChildren(analysisNote("Start the server with --color-model <pack.mclrpack> to enable this."));
     return;
   }
-  for (const button of document.querySelectorAll("[data-analysis]")) {
+  for (const button of app.root.querySelectorAll("[data-analysis]")) {
     button.classList.toggle("on", button.dataset.analysis === kind);
   }
-  el.analysis.replaceChildren(analysisNote("Running…"));
+  app.analysis.replaceChildren(analysisNote("Running…"));
   try {
     const data = await api(`/api/ws/${state.current.id}/analyze?kind=${kind}&folder=${state.kind}`);
     renderAnalysis(kind, data.rows);
   } catch (error) {
-    el.analysis.replaceChildren(analysisNote(error.message));
+    app.analysis.replaceChildren(analysisNote(error.message));
   }
 }
 
@@ -289,8 +397,8 @@ function appendLine(message, level) {
   if (level === "error") line.className = "err";
   else if (level === "warning") line.className = "warn";
   line.textContent = `[${level || "log"}] ${message}\n`;
-  el.log.append(line);
-  el.log.scrollTop = el.log.scrollHeight;
+  app.log.append(line);
+  app.log.scrollTop = app.log.scrollHeight;
 }
 
 function finishRun(runId) {
@@ -298,8 +406,8 @@ function finishRun(runId) {
   state.eventSource?.close();
   state.eventSource = null;
   state.runId = null;
-  el.cancel.hidden = true;
-  el.runProgress.hidden = true;
+  app.cancel.hidden = true;
+  app.runProgress.hidden = true;
   setTimeout(refresh, 600);
 }
 
@@ -312,25 +420,25 @@ function handleEvent(payload, runId) {
       appendLine(`${payload.index + 1}/${payload.total} ${payload.kind} ${payload.state}`);
       break;
     case "progress": {
-      el.runProgress.hidden = false;
+      app.runProgress.hidden = false;
       if (typeof payload.total === "number" && payload.total > 0) {
-        el.runProgress.max = payload.total;
-        el.runProgress.value = payload.completed || 0;
+        app.runProgress.max = payload.total;
+        app.runProgress.value = payload.completed || 0;
       } else {
-        el.runProgress.removeAttribute("value");
+        app.runProgress.removeAttribute("value");
       }
       break;
     }
     case "error":
       appendLine(payload.message, "error");
-      el.runState.textContent = "failed";
-      el.cancel.hidden = true;
+      app.runState.textContent = "failed";
+      app.cancel.hidden = true;
       break;
     case "state":
-      el.runState.textContent = payload.state;
+      app.runState.textContent = payload.state;
       break;
     case "done":
-      el.runState.textContent = "done";
+      app.runState.textContent = "done";
       appendLine(`Done: ${payload.files} page(s)`);
       finishRun(runId);
       break;
@@ -342,10 +450,10 @@ function handleEvent(payload, runId) {
 function watchRun(runId) {
   state.eventSource?.close();
   state.runId = runId;
-  el.log.textContent = "";
-  el.cancel.hidden = false;
-  el.runState.textContent = "queued";
-  el.runProgress.hidden = true;
+  app.log.textContent = "";
+  app.cancel.hidden = false;
+  app.runState.textContent = "queued";
+  app.runProgress.hidden = true;
   const source = new EventSource(`/api/runs/${runId}/events`);
   state.eventSource = source;
   source.onmessage = (event) => {
@@ -371,13 +479,13 @@ function renderRuns() {
   const runs = state.current.runs || [];
   const active = runs.find((run) => run.state === "queued" || run.state === "running");
   if (active && !state.doneRuns.has(active.id)) {
-    el.cancel.hidden = false;
-    el.runState.textContent = active.state;
+    app.cancel.hidden = false;
+    app.runState.textContent = active.state;
     if (!state.eventSource) watchRun(active.id);
     return;
   }
-  el.cancel.hidden = true;
-  el.runState.textContent = runs[0]?.state || "Idle";
+  app.cancel.hidden = true;
+  app.runState.textContent = runs[0]?.state || "Idle";
 }
 
 async function refresh() {
@@ -394,10 +502,10 @@ async function selectWorkspace(id) {
   state.current = detail;
   state.kind = "upload";
   state.doneRuns.clear();
-  el.empty.hidden = true;
-  el.workspace.hidden = false;
-  el.wsTitle.textContent = detail.name;
-  for (const button of el.pages.parentElement.querySelectorAll(".seg button")) {
+  app.empty.hidden = true;
+  app.workspace.hidden = false;
+  app.wsTitle.textContent = detail.name;
+  for (const button of app.root.querySelectorAll(".seg button")) {
     button.classList.toggle("on", button.dataset.kind === "upload");
   }
   editor.setPipeline(readPipeline(id));
@@ -427,7 +535,7 @@ async function uploadFiles(files) {
   const id = state.current.id;
   let done = 0;
   for (const file of files) {
-    el.runState.textContent = `Uploading ${done + 1}/${files.length}`;
+    app.runState.textContent = `Uploading ${done + 1}/${files.length}`;
     try {
       const response = await fetch(`/api/ws/${id}/upload?name=${encodeURIComponent(file.name)}`, {
         method: "PUT",
@@ -446,61 +554,81 @@ async function uploadFiles(files) {
       break;
     }
   }
-  el.runState.textContent = "Idle";
+  app.runState.textContent = "Idle";
   await refresh();
 }
 
-async function enter() {
-  el.login.hidden = true;
-  el.app.hidden = false;
-  el.empty.hidden = false;
-  const [ops, listing, version] = await Promise.all([api("/api/ops"), api("/api/ws"), api("/api/version")]);
-  state.ops = ops.ops;
-  state.color = Boolean(ops.color);
-  state.workspaces = listing.workspaces;
-  editor.setOps(state.ops);
-  const colorButton = document.querySelector('[data-analysis="color"]');
-  colorButton.title = state.color ? "Classify pages with the goresan pack" : "Needs --color-model";
-  el.whoName.textContent = state.me.name;
-  el.version.textContent = `v${version.version}`;
-  renderWorkspaces();
-  if (state.workspaces.length) {
-    await selectWorkspace(state.workspaces[0].id);
-  } else {
-    showEmpty();
-  }
+function openSettings() {
+  document.getElementById("settings")?.remove();
+  document.body.append(templates.settings.content.cloneNode(true));
+  const root = document.getElementById("settings");
+  const form = document.getElementById("settings-form");
+  const fields = {
+    error: document.getElementById("settings-error"),
+    colorModel: document.getElementById("set-color-model"),
+    colorFast: document.getElementById("set-color-fast"),
+    colorThreads: document.getElementById("set-color-threads"),
+    storage: document.getElementById("set-storage"),
+    workspaces: document.getElementById("set-workspaces"),
+    ttl: document.getElementById("set-ttl"),
+  };
+  const close = () => root.remove();
+  document.getElementById("settings-close").addEventListener("click", close);
+  root.addEventListener("click", (event) => {
+    if (event.target === root) close();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    fields.error.hidden = true;
+    const body = {
+      max_storage_gb: Number(fields.storage.value),
+      max_workspaces: Number(fields.workspaces.value),
+      ttl_hours: Number(fields.ttl.value),
+      color_model: fields.colorModel.value.trim() || null,
+      color_fast: fields.colorFast.checked,
+      color_threads: Number(fields.colorThreads.value),
+    };
+    try {
+      const data = await api("/api/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      state.color = Boolean(data.color_model);
+      const colorButton = app.root.querySelector('[data-analysis="color"]');
+      colorButton.title = state.color ? "Classify pages with the goresan pack" : "Needs --color-model";
+      close();
+      notify("Settings saved.");
+    } catch (error) {
+      fields.error.textContent = error.message;
+      fields.error.hidden = false;
+    }
+  });
+  api("/api/settings")
+    .then((data) => {
+      fields.colorModel.value = data.color_model || "";
+      fields.colorFast.checked = Boolean(data.color_fast);
+      fields.colorThreads.value = String(data.color_threads);
+      fields.storage.value = String(data.max_storage_gb);
+      fields.workspaces.value = String(data.max_workspaces);
+      fields.ttl.value = String(data.ttl_hours);
+    })
+    .catch((error) => {
+      notify(error.message);
+      close();
+    });
 }
 
-el.loginForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  el.loginError.hidden = true;
-  try {
-    state.me = await api("/api/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ key: el.loginKey.value }),
-    });
-    el.loginKey.value = "";
-    await enter();
-  } catch (error) {
-    el.loginError.textContent = error.message;
-    el.loginError.hidden = false;
-  }
-});
-
-el.logout.addEventListener("click", async () => {
+async function doLogout() {
   try {
     await api("/api/logout", { method: "POST" });
   } catch {
     // the session is over either way
   }
-  state.me = null;
-  state.workspaces = [];
-  state.current = null;
   showLogin();
-});
+}
 
-el.newWs.addEventListener("click", async () => {
+async function doCreateWorkspace() {
   const name = window.prompt("Workspace name");
   if (!name || !name.trim()) return;
   try {
@@ -514,34 +642,16 @@ el.newWs.addEventListener("click", async () => {
   } catch (error) {
     notify(error.message);
   }
-});
+}
 
-el.fileInput.addEventListener("change", async () => {
-  await uploadFiles([...el.fileInput.files]);
-  el.fileInput.value = "";
-});
-
-el.pages.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  el.pages.classList.add("drop");
-});
-
-el.pages.addEventListener("dragleave", () => el.pages.classList.remove("drop"));
-
-el.pages.addEventListener("drop", async (event) => {
-  event.preventDefault();
-  el.pages.classList.remove("drop");
-  await uploadFiles([...event.dataTransfer.files]);
-});
-
-el.run.addEventListener("click", async () => {
+async function doRun() {
   if (!state.current) return;
   const actions = editor.toActions();
   if (!actions.length) {
     notify("Add at least one step first.");
     return;
   }
-  el.run.disabled = true;
+  app.run.disabled = true;
   try {
     const run = await api(`/api/ws/${state.current.id}/runs`, {
       method: "POST",
@@ -552,34 +662,100 @@ el.run.addEventListener("click", async () => {
   } catch (error) {
     notify(error.message);
   } finally {
-    el.run.disabled = false;
+    app.run.disabled = false;
   }
-});
+}
 
-el.cancel.addEventListener("click", async () => {
+async function doCancel() {
   if (!state.runId) return;
   try {
     await api(`/api/runs/${state.runId}/cancel`, { method: "POST" });
   } catch (error) {
     notify(error.message);
   }
+}
+
+async function enter() {
+  login.root.hidden = true;
+  closeOverlays();
+  mountApp();
+  app.empty.hidden = false;
+  const [ops, listing, version] = await Promise.all([api("/api/ops"), api("/api/ws"), api("/api/version")]);
+  state.ops = ops.ops;
+  state.color = Boolean(ops.color);
+  state.workspaces = listing.workspaces;
+  editor.setOps(state.ops);
+  const colorButton = app.root.querySelector('[data-analysis="color"]');
+  colorButton.title = state.color ? "Classify pages with the goresan pack" : "Needs --color-model";
+  app.whoName.textContent = state.me.name;
+  app.version.textContent = `v${version.version}`;
+  app.settingsOpen.hidden = !state.me.is_admin;
+  renderWorkspaces();
+  if (state.workspaces.length) {
+    await selectWorkspace(state.workspaces[0].id);
+  } else {
+    showEmpty();
+  }
+}
+
+login.form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  login.error.hidden = true;
+  try {
+    state.me = await api("/api/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: login.key.value }),
+    });
+    login.key.value = "";
+    await enter();
+  } catch (error) {
+    login.error.textContent = error.message;
+    login.error.hidden = false;
+  }
 });
 
-for (const button of document.querySelectorAll(".seg button")) {
-  button.addEventListener("click", () => {
-    state.kind = button.dataset.kind;
-    for (const peer of document.querySelectorAll(".seg button")) peer.classList.toggle("on", peer === button);
-    renderPages();
-    resetAnalysis();
-  });
-}
+login.bootstrapForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  login.bootstrapError.hidden = true;
+  try {
+    const payload = await api("/api/bootstrap", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: login.bootstrapName.value }),
+    });
+    state.me = { id: payload.id, name: payload.name, is_admin: true };
+    showBootstrapKey(payload.key);
+  } catch (error) {
+    login.bootstrapError.textContent = error.message;
+    login.bootstrapError.hidden = false;
+  }
+});
 
-for (const button of document.querySelectorAll("[data-analysis]")) {
-  button.addEventListener("click", () => runAnalysis(button.dataset.analysis));
-}
+login.bootstrapCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(login.bootstrapKeyValue.textContent);
+    notify("Key copied.");
+  } catch {
+    notify("Could not copy the key.");
+  }
+});
+
+login.bootstrapContinue.addEventListener("click", async () => {
+  try {
+    await enter();
+  } catch (error) {
+    notify(error.message);
+  }
+});
 
 async function boot() {
   try {
+    const status = await api("/api/bootstrap");
+    if (status.needed) {
+      showBootstrap();
+      return;
+    }
     state.me = await api("/api/me");
     await enter();
   } catch {

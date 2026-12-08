@@ -17,6 +17,11 @@ second implementation of them.
   `file_handler`), never click commands, so prompts and rich console stay out of the request path.
 - **Never mutate the upload.** Every run writes to a per-run workspace folder; saving is an explicit
   download/export.
+- **Only the active view is mounted.** Login is static; the signed-in shell, settings and preview live
+  in `<template>` and are cloned in only when needed, so nothing from the app is in the DOM before
+  login.
+- **Versioned schema.** `nmanga/web/migrations.py` owns every schema change; each step runs once and
+  is recorded in `PRAGMA user_version`.
 
 ## Feature coverage
 
@@ -45,6 +50,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/app.py` | FastAPI app, routes, auth dependency, uploads/thumbnails/downloads, security headers, SSE. |
 | `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`, login throttle. |
 | `nmanga/web/db.py` | SQLite schema and helpers for users, workspaces and runs. |
+| `nmanga/web/migrations.py` | Versioned schema migrations tracked in `PRAGMA user_version`. |
 | `nmanga/web/paths.py` | One safe-name/containment check for every client-supplied name. No FastAPI import. |
 | `nmanga/web/maintenance.py` | Storage accounting and the idle-workspace sweep. |
 | `nmanga/web/settings.py` | Server limits and proxy settings. |
@@ -159,6 +165,21 @@ directly.
 Behind that proxy, pass `--trust-proxy` so the login throttle keys on `X-Forwarded-For` and the cookie
 turns `Secure` when `X-Forwarded-Proto: https`. Cookie-authenticated writes need the `X-Nmanga: 1`
 header (the page sends it), which blocks cross-site form posts; Bearer-token scripts are exempt.
+
+## First run
+
+With no users in the database, the page shows the setup card instead of the login form. It creates the
+first admin and shows the key once; later visits use the normal login with that key.
+
+## Settings
+
+An admin sees **Settings** in the sidebar: the goresan color pack, fast/threads, per-user storage,
+workspace count and idle TTL. Saving writes `settings.json` next to `web.sqlite3` and applies at once;
+`0` disables a limit. The `serve` flags seed a fresh data folder, while `--trust-proxy` and
+`--secure-cookies` stay on the CLI because they describe how the process is exposed.
+
+Schema changes belong in `migrations.py`: append a `Migration` with the next version and restart the
+server; existing databases apply only the missing versions, each in its own transaction.
 
 ## Phases
 
