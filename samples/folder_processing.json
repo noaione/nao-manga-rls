@@ -1,0 +1,23 @@
+{
+    "title": "Folder processing",
+    "publisher": "",
+    "credit": "",
+    "email": "",
+    "volumes": [{"path": ".", "number": 1, "colors": null}],
+    "metafields": {
+        "color_model": {
+            "kind": "ogsov",
+            "model": "/path/to/model.mclrpack"
+        }
+    },
+    "actions": [
+        {"kind": "spreads", "detect": true, "direction": "rtl", "output_fmt": "png"},
+        {"kind": "color_detect"},
+        {"kind": "denoise", "model": "/path/to/model.ummodel", "base_path": "denoised", "batch_size": 16, "tile_size": 128},
+        {"kind": "autolevel", "skip_color": true, "base_path": "leveled"},
+        {"kind": "move_color", "base_path": "colors"},
+        {"kind": "color_jpegify", "source_path": "colors", "quality": 100},
+        {"kind": "optimize", "limiter": ".png"},
+        {"kind": "optimize", "limiter": ".jpg"}
+    ]
+}

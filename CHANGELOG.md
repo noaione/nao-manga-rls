@@ -3,6 +3,7 @@
 ## Unreleased
 
 **New Features**
+- `nmanga orchestra process` - Run a reusable image action chain on a folder or recursively on nested folders, writing the results to a separate output tree
 - `nmanga spreads detect` and the orchestration `spreads` action's `detect` - Find the two-page spreads of a volume from the pages themselves, reading either direction, and print the pairs `spreads join` takes
 - Colour detection - `lookup colorama`, the orchestrator colour model and its actions accept an OGSOV or OGSOX `.mclrpack` through the new `model` field; the pack runs on goresan's native kernels, so neither torch nor ONNX Runtime is needed
 - Orchestrator `jpegify` and `jxlify` actions - Convert every image of a volume to JPEG or JPEG XL, with `threads`, the usual skip actions, a dry-run summary, and `color_only` (default `false`) to restrict them to the detected color pages

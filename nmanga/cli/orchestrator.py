@@ -28,13 +28,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import tempfile
 from pathlib import Path
 from time import time
 from typing import Literal, Sequence
 
 import rich_click as click
 
-from .. import term
+from .. import file_handler, term
 from .._ntypes import VolumeNumberT
 from ..orchestrator import *
 from ..vapour import vs_find_missing_plugins
@@ -352,6 +354,107 @@ def orchestrator_runner(
         console.info("Orchestrator stopped early due to interrupt.")
     else:
         console.info("Orchestrator finished all tasks.")
+
+
+@orchestractor.command(
+    name="process",
+    help="Run an image action chain on a folder, optionally including nested folders",
+    cls=NMangaCommandHandler,
+)
+@click.option(
+    "--config",
+    "config_file",
+    required=True,
+    type=click.Path(exists=True, resolve_path=True, file_okay=True, dir_okay=False, path_type=Path),
+    help="Orchestrator configuration containing the actions to run",
+)
+@click.option(
+    "-o",
+    "--output",
+    required=True,
+    type=click.Path(resolve_path=True, file_okay=False, path_type=Path),
+    help="Output folder for processed images",
+)
+@options.recursive
+@click.argument(
+    "input_dir",
+    type=click.Path(exists=True, resolve_path=True, file_okay=False, path_type=Path),
+)
+@check_config_first
+@time_program
+def orchestrator_process(config_file: Path, output: Path, recursive: bool, input_dir: Path) -> None:
+    """Process image folders using the configured action chain."""
+    config = OrchestratorConfig.model_validate_json(config_file.read_text(encoding="utf-8"), strict=True)
+    supported = {
+        ActionKind.SPREADS,
+        ActionKind.COLOR_DETECT,
+        ActionKind.DENOISE,
+        ActionKind.UPSCALE,
+        ActionKind.AUTOLEVEL,
+        ActionKind.LEVEL,
+        ActionKind.RESCALE,
+        ActionKind.POSTERIZE,
+        ActionKind.MOVE_COLOR,
+        ActionKind.COLOR_JPEGIFY,
+        ActionKind.JPEGIFY,
+        ActionKind.JXLIFY,
+        ActionKind.OPTIMIZE,
+        ActionKind.SHIFT_RENAME,
+    }
+    for action in config.actions:
+        if action.kind not in supported:
+            raise click.ClickException(f"Action {action.kind.value} is not supported by orchestra process")
+        if isinstance(action, ActionSpreads) and not action.detect:
+            raise click.ClickException("The spreads action requires detect: true for orchestra process")
+        for field in ("base_path", "source_path"):
+            value = getattr(action, field, None)
+            if value is not None and (Path(value).is_absolute() or ".." in Path(value).parts):
+                raise click.ClickException(
+                    f"Action {action.kind.value} requires a relative {field} inside its workspace"
+                )
+
+    if output == input_dir or output.is_relative_to(input_dir) or input_dir.is_relative_to(output):
+        raise click.ClickException("The input and output folders must not overlap")
+
+    folders = [input_dir]
+    if recursive:
+        folders.extend(sorted(path for path in input_dir.rglob("*") if path.is_dir() and not path.is_symlink()))
+    folders = [
+        folder
+        for folder in folders
+        if any(image.is_file() for image, _, _, _ in file_handler.collect_image_from_folder(folder))
+    ]
+    if not folders:
+        raise click.ClickException(f"No images found in {input_dir}")
+
+    toolsets = _detect_required_tools(config.actions, orchestrator=config)
+    output.mkdir(parents=True, exist_ok=True)
+    for folder in folders:
+        relative = folder.relative_to(input_dir)
+        console.info(f"Processing {folder}...")
+        with tempfile.TemporaryDirectory(prefix=".nchestra-", dir=output) as temp_dir:
+            root = Path(temp_dir)
+            staged = root / "_input"
+            staged.mkdir()
+            for image, _, _, _ in file_handler.collect_image_from_folder(folder):
+                if image.is_file():
+                    shutil.copy2(image, staged / image.name)
+            volume = build_target_volume(".")
+            context = WorkerContext(root_dir=root, current_dir=staged, terminal=console, toolsets=toolsets)
+            if _run_volume(context, volume, config, config.actions_maps):
+                console.warning("Orchestrator stopped early due to interrupt.")
+                return
+            images = [image for image, _, _, _ in file_handler.collect_image_from_folder(context.current_dir)]
+            if not images:
+                raise click.ClickException(f"No output images produced for {folder}")
+            destination = output / relative
+            for image in images:
+                if (destination / image.name).exists():
+                    raise click.ClickException(f"Output file already exists: {destination / image.name}")
+            destination.mkdir(parents=True, exist_ok=True)
+            for image in images:
+                with image.open("rb") as source, (destination / image.name).open("xb") as target:
+                    shutil.copyfileobj(source, target)
 
 
 @orchestractor.command(
