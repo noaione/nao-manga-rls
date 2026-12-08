@@ -702,10 +702,8 @@ class ActionUpscale(ActionML):
                 rescaler = metafield.rescale
 
         target = rescaler.to_params()
-        output_img = rescale_image(
+        return rescale_image(
             image,
             target=target,
             kernel=self.rescale.kernel,
         )
-        image.close()
-        return output_img
