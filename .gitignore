@@ -17,3 +17,5 @@ pytest.xml
 .tmp*
 tmp*
 pytest*
+
+*.mclrpack
