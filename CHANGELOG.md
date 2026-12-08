@@ -16,7 +16,7 @@
 - ImageMagick is no longer needed either: `spreads join`, `forcegray` and the posterize actions are done in-process, which removes the `magick`, `--use-pil`, `--use-magick` and posterize `magick` paths
 - **Breaking:** `--magick-exec`, `--exiftool-exec` and the `executables` configuration section are gone, since no external binary is used any more
 - **Breaking:** `spreads join`/`split` and the `spreads` action no longer take `--use-pil` or `pillow`; the action's new `detect` field reuses that spot
-- **Breaking:** the `jinc`, `sinc`, `sincfast`, `parzen` and `cosine` rescale kernels and the `--param-a`/`--param-b` tuning (`param_a`/`param_b` in the action) are gone, because the replacement resampler has no matching filter or tuning knob
+- **Breaking:** `rescale`, `rescale2` and the `rescale` action now take gambaran's own kernel names — all 53 of them, such as `lanczos3`, `catmull-rom`, `bspline` and `ewa-ginseng` — instead of ImageMagick's filter names; a name we cannot run is rejected outright rather than approximated onto a nearby filter, and `--param-a`/`--param-b` (`param_a`/`param_b`) are gone with the ImageMagick kernels that took them
 - **Breaking:** the posterize action's `mode` accepts `goresan` and `vapoursynth`; `pillow` is read as `goresan`, and `magick` is refused with a message
 - `nmanga jpegify`, `nmanga jxlify` and the orchestrator `jpegify`/`color_jpegify`/`jxlify` actions - Encode in-process instead of spawning `cjpegli`/`cjxl` for every page; pages still decode one at a time, but the encode and the write run on a bounded thread pool, and `jxlify --distance 0.0` really is lossless instead of being rejected
 - `nmanga jpegify` and the orchestrator `jpegify`/`color_jpegify` actions - Add `--progressive-search` (`progressive_search`) to search the progressive scan scripts and keep the smallest output
@@ -29,6 +29,7 @@
 - **Breaking:** `--cjpegli-exec`/`--cjxl-exec` and the `cjpegli_path`/`cjxl_path` configuration entries are gone, since no external JPEG or JPEG XL encoder is needed anymore
 
 **Fixes**
+- `nmanga rescale` and `nmanga rescale2` - `-fr`/`--factor` with a fractional factor (e.g. `0.5`) was rejected by the target validation, and now scales as asked
 - Orchestrator `color_detect` - A volume that lists its colour pages no longer crashes while recording them
 - `nmanga lookup colorama` - The default `--method` is `ogsov`, which the option actually accepts
 

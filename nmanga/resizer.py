@@ -29,8 +29,10 @@ from typing import TYPE_CHECKING, Literal, cast, overload
 
 if TYPE_CHECKING:
     import gambaran
+    from gambaran._gambaran import Kernel
 
 __all__ = (
+    "KERNEL_CHOICES",
     "ResizeKernel",
     "ResizeMode",
     "ResizeTarget",
@@ -40,83 +42,69 @@ __all__ = (
 
 class ResizeKernel(str, Enum):
     """
-    Resampling kernels for image rescaling.
+    Resampling kernels, named exactly as gambaran accepts them.
+
+    Every name here is a kernel gambaran really implements, so a name is either supported or
+    rejected; nothing is approximated onto a nearby filter.
     """
 
-    Nearest = "nearest"
-    """Nearest neighbor resampling"""
-    Box = "box"
-    """Box resampling"""
-    Bicubic = "bicubic"
-    """Bicubic resampling"""
-    Bilinear = "bilinear"
-    """Bilinear resampling"""
-    CatmullRom = "catmull_rom"
-    """Catmull-Rom resampling"""
-    Mitchell = "mitchell"
-    """Mitchell resampling"""
-    Gaussian = "gaussian"
-    """Gaussian resampling"""
-    Lanczos = "lanczos"
-    """Lanczos resampling"""
-    LanczosSharp = "lanczossharp"
-    """Lanczos resampling with sharper results, typically by adjusting the blurring factor"""
-    Hamming = "hamming"
-    """Hamming resampling"""
-    Hanning = "hanning"
-    """Hanning resampling"""
-    Hermite = "hermite"
-    """Hermite resampling"""
-    Blackman = "blackman"
-    """Blackman resampling"""
-    Quadratic = "quadratic"
-    """Quadratic resampling"""
-    Kaiser = "kaiser"
-    """Kaiser resampling"""
-    Welsh = "welsh"
-    """Welsh resampling"""
-    Bohman = "bohman"
-    """Bohman resampling"""
-    Bartlett = "bartlett"
-    """Bartlett resampling"""
-    Lagrange = "lagrange"
-    """Lagrange resampling"""
-    Robidoux = "robidoux"
-    """Robidoux resampling, similar to Lanczos"""
-    RobidouxSharp = "robidouxsharp"
-    """Robidoux resampling with sharper results, typically by adjusting the blurring factor"""
-    Spline = "spline"
-    """Cubic spline resampling"""
+    BILINEAR = "bilinear"
+    NEAREST = "nearest"
+    CUBIC = "cubic"
+    MITCHELL_NETRAVALLI = "mitchell-netravalli"
+    CATMULL_ROM = "catmull-rom"
+    HERMITE = "hermite"
+    BSPLINE = "bspline"
+    HANN = "hann"
+    BICUBIC = "bicubic"
+    HAMMING = "hamming"
+    HANNING = "hanning"
+    EWA_HANNING = "ewa-hanning"
+    BLACKMAN = "blackman"
+    EWA_BLACKMAN = "ewa-blackman"
+    WELCH = "welch"
+    QUADRIC = "quadric"
+    EWA_QUADRIC = "ewa-quadric"
+    GAUSSIAN = "gaussian"
+    SPHINX = "sphinx"
+    BARTLETT = "bartlett"
+    ROBIDOUX = "robidoux"
+    EWA_ROBIDOUX = "ewa-robidoux"
+    ROBIDOUX_SHARP = "robidoux-sharp"
+    EWA_ROBIDOUX_SHARP = "ewa-robidoux-sharp"
+    SPLINE16 = "spline16"
+    SPLINE36 = "spline36"
+    SPLINE64 = "spline64"
+    KAISER = "kaiser"
+    BARTLETT_HANN = "bartlett-hann"
+    BOX = "box"
+    BOHMAN = "bohman"
+    LANCZOS2 = "lanczos2"
+    LANCZOS3 = "lanczos3"
+    LANCZOS4 = "lanczos4"
+    LANCZOS5 = "lanczos5"
+    LANCZOS6 = "lanczos6"
+    LANCZOS2_JINC = "lanczos2-jinc"
+    LANCZOS3_JINC = "lanczos3-jinc"
+    LANCZOS4_JINC = "lanczos4-jinc"
+    LANCZOS5_JINC = "lanczos5-jinc"
+    LANCZOS6_JINC = "lanczos6-jinc"
+    EWA_LANCZOS3 = "ewa-lanczos3"
+    GINSENG = "ginseng"
+    EWA_GINSENG = "ewa-ginseng"
+    EWA_LANCZOS_SHARP = "ewa-lanczos-sharp"
+    EWA_LANCZOS4_SHARPEST = "ewa-lanczos4-sharpest"
+    EWA_LANCZOS_SOFT = "ewa-lanczos-soft"
+    HAASN_SOFT = "haasn-soft"
+    LAGRANGE2 = "lagrange2"
+    LAGRANGE3 = "lagrange3"
+    EWA_MITCHELL_NETRAVALLI = "ewa-mitchell-netravalli"
+    EWA_CATMULL_ROM = "ewa-catmull-rom"
+    AREA = "area"
 
-    def to_gambaran(self) -> str:
-        """The gambaran kernel name for this resampler."""
-        return _GAMBARAN_KERNELS[self]
 
-
-_GAMBARAN_KERNELS: dict[ResizeKernel, str] = {
-    ResizeKernel.Nearest: "nearest",
-    ResizeKernel.Box: "box",
-    ResizeKernel.Bicubic: "bicubic",
-    ResizeKernel.Bilinear: "bilinear",
-    ResizeKernel.CatmullRom: "catmull-rom",
-    ResizeKernel.Mitchell: "mitchell-netravalli",
-    ResizeKernel.Gaussian: "gaussian",
-    ResizeKernel.Lanczos: "lanczos3",
-    ResizeKernel.LanczosSharp: "ewa-lanczos-sharp",
-    ResizeKernel.Hamming: "hamming",
-    ResizeKernel.Hanning: "hanning",
-    ResizeKernel.Hermite: "hermite",
-    ResizeKernel.Blackman: "blackman",
-    ResizeKernel.Quadratic: "quadric",
-    ResizeKernel.Kaiser: "kaiser",
-    ResizeKernel.Welsh: "welch",
-    ResizeKernel.Bohman: "bohman",
-    ResizeKernel.Bartlett: "bartlett",
-    ResizeKernel.Lagrange: "lagrange3",
-    ResizeKernel.Robidoux: "robidoux",
-    ResizeKernel.RobidouxSharp: "robidoux-sharp",
-    ResizeKernel.Spline: "spline36",
-}
+KERNEL_CHOICES: tuple[str, ...] = tuple(kernel.value for kernel in ResizeKernel)
+"""The kernel names, in the order the CLI offers them."""
 
 
 class ResizeMode(str, Enum):
@@ -195,23 +183,20 @@ class ResizeTarget:
                 except KeyError as e:
                     raise ValueError("Multiply mode requires `factor`") from e
 
-        is_factor = mode in {ResizeMode.Multiply}
-
-        # Check if target_width and target_height are positive integers or None
         target_width = getattr(self, "target_width", None)
         target_height = getattr(self, "target_height", None)
-        if target_width and (not isinstance(target_width, int) or target_width <= 0):
+
+        if mode == ResizeMode.Multiply:
+            if not isinstance(target_width, (int, float)) or target_width <= 0:
+                raise ValueError("Multiply mode factor must be a positive number")
+            self.target_width = float(target_width)
+            self.target_height = float(target_width)
+            return
+
+        if target_width is not None and (not isinstance(target_width, int) or target_width <= 0):
             raise ValueError("Target width must be a positive integer or None")
         if target_height is not None and (not isinstance(target_height, int) or target_height <= 0):
             raise ValueError("Target height must be a positive integer or None")
-        if is_factor and (not isinstance(target_width, (int, float)) or not isinstance(target_height, (int, float))):
-            raise ValueError("Multiply mode requires numeric factor for width and height")
-        if is_factor and (
-            (isinstance(target_width, (int, float)) and target_width <= 0)
-            or (isinstance(target_height, (int, float)) and target_height <= 0)
-        ):
-            raise ValueError("Multiply mode factor must be positive")
-
         if hasattr(self, "target_width") is True:
             self.target_width = cast(int | float, self.target_width)
         if hasattr(self, "target_height") is True:
@@ -295,6 +280,6 @@ def rescale_image(
     )
     return img.resize(
         (new_width, new_height),
-        kernel=kernel.to_gambaran(),  # type: ignore[arg-type]
+        kernel=cast("Kernel", kernel.value),
         linear=linear_gray_downscale,
     )

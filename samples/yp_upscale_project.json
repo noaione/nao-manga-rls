@@ -73,7 +73,7 @@
             "kind": "upscale",
             "model": "I:\\Manga\\_Toolsets\\models\\mangajanai\\4x_MangaJaNai_1200p_V1_ESRGAN_70k_fp32_op20.onnx",
             "rescale": {
-                "kernel": "catmull_rom",
+                "kernel": "catmull-rom",
                 "target": {
                     "mode": "height",
                     "height": 3600
@@ -97,7 +97,7 @@
             "kind": "upscale",
             "model": "I:\\Manga\\_Toolsets\\models\\mangajanai\\2x_IllustrationJaNai_V3detail_FDAT_M_unshuffle_40k_fp16_fp32_op20.onnx",
             "rescale": {
-                "kernel": "catmull_rom",
+                "kernel": "catmull-rom",
                 "target": {
                     "mode": "height",
                     "height": 3600
@@ -113,7 +113,7 @@
             "kind": "upscale",
             "model": "I:\\Manga\\_Toolsets\\models\\mangajanai\\4x_IllustrationJaNai_V3detail_FDAT_XL_27k_bf16_fp32_op23_dynamo.onnx",
             "rescale": {
-                "kernel": "catmull_rom",
+                "kernel": "catmull-rom",
                 "target": {
                     "mode": "height",
                     "height": 3600

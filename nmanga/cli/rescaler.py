@@ -35,7 +35,7 @@ from .. import file_handler, term
 from ..common import lowest_or, threaded_worker
 from ..encoder import open_image, save_image
 from ..ogsov import detect_image_color
-from ..resizer import ResizeKernel, ResizeMode, ResizeTarget
+from ..resizer import KERNEL_CHOICES, ResizeKernel, ResizeMode, ResizeTarget
 from ..resizer import rescale_image as rescale_image_func
 from . import options
 from ._deco import check_config_first, time_program
@@ -121,9 +121,9 @@ def _runner_rescale2_threaded_star(
 @click.option(
     "-k",
     "--kernel",
-    type=click.Choice(ResizeKernel),
+    type=click.Choice(KERNEL_CHOICES),
     required=True,
-    help="Rescaling kernel to use.",
+    help="Rescaling kernel to use, one of gambaran's own kernels.",
 )
 @click.option(
     "-fr",
@@ -172,6 +172,7 @@ def rescale_image(
     force: bool,
 ) -> None:
     """Rescale images in a directory using various algorithms."""
+    real_kernel = ResizeKernel(kernel)
     console.info("Preparing rescaling task...")
 
     candidates: list[Path] = []
@@ -209,7 +210,7 @@ def rescale_image(
         with threaded_worker(console, lowest_or(threads, all_files)) as (pool, log_q):
             for result in pool.imap_unordered(
                 _runner_rescale_threaded_star,
-                ((log_q, img_path, real_output, real_target, kernel, force) for img_path in all_files),
+                ((log_q, img_path, real_output, real_target, real_kernel, force) for img_path in all_files),
             ):
                 results.append(result)
                 progress.update(task, advance=1)
@@ -236,16 +237,16 @@ def rescale_image(
 @click.option(
     "-ck",
     "--color-kernel",
-    type=click.Choice(ResizeKernel),
+    type=click.Choice(KERNEL_CHOICES),
     required=True,
-    help="Resampling kernel for color pages.",
+    help="Resampling kernel for color pages, one of gambaran's own kernels.",
 )
 @click.option(
     "-gk",
     "--gray-kernel",
-    type=click.Choice(ResizeKernel),
+    type=click.Choice(KERNEL_CHOICES),
     required=True,
-    help="Resampling kernel for gray pages.",
+    help="Resampling kernel for gray pages, one of gambaran's own kernels.",
 )
 @click.option(
     "-fr",
@@ -295,6 +296,8 @@ def rescale2(
     force: bool,
 ) -> None:
     """Rescale images with one kernel for color pages and another for gray pages."""
+    real_color_kernel = ResizeKernel(color_kernel)
+    real_gray_kernel = ResizeKernel(gray_kernel)
     console.info("Preparing rescaling task...")
 
     candidates: list[Path] = []
@@ -338,8 +341,8 @@ def rescale2(
                         img_path,
                         real_output,
                         real_target,
-                        color_kernel,
-                        gray_kernel,
+                        real_color_kernel,
+                        real_gray_kernel,
                         force,
                     )
                     for img_path in all_files

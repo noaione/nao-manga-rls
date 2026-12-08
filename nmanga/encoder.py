@@ -63,8 +63,12 @@ JXL_EFFORT_SPEEDS: dict[int, str] = {
 }
 """cjxl's `-e` effort scale mapped onto jixel's seven speed tiers."""
 
-MAX_IMAGE_PIXELS = 4 * ((1024**3) // 3)
-"""Refuse images larger than ~4/3 GPx, which is about 4 GiB once decoded to 24-bit."""
+MAX_IMAGE_PIXELS = 8 * ((1024**3) // 3)
+"""Refuse images larger than ~8/3 GPx.
+
+This is twice the 4/3 GPx that Pillow was given, which is where it raised instead of warning, so
+the same pages are still accepted as before.
+"""
 
 _ConvertibleMode = Literal["L", "LA", "F", "RGB", "RGBA", "CMYK", "CMYKA", "LAB", "LABA", "XYZ", "XYZA", "YUV", "YUVA"]
 """Pixel modes `gambaran.Image.convert` can produce; `P` is built by `quantize` instead."""
