@@ -36,37 +36,9 @@ from secrets import token_urlsafe
 from typing import Any
 from uuid import uuid4
 
-__all__ = ("SCHEMA", "Db", "hash_key", "new_key")
+from .migrations import migrate
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    key_hash TEXT NOT NULL UNIQUE,
-    is_admin INTEGER NOT NULL DEFAULT 0,
-    disabled INTEGER NOT NULL DEFAULT 0,
-    created REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workspaces (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    created REAL NOT NULL,
-    updated REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS runs (
-    id TEXT PRIMARY KEY,
-    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-    state TEXT NOT NULL,
-    actions TEXT NOT NULL,
-    error TEXT,
-    created REAL NOT NULL,
-    started REAL,
-    finished REAL
-);
-CREATE INDEX IF NOT EXISTS runs_workspace ON runs(workspace_id);
-CREATE INDEX IF NOT EXISTS workspaces_user ON workspaces(user_id);
-"""
+__all__ = ("Db", "hash_key", "new_key")
 
 
 def hash_key(key: str) -> str:
@@ -88,8 +60,14 @@ class Db:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
-            conn.executescript(SCHEMA)
+            self.migrations = migrate(conn)
         self.mark_interrupted()
+
+    def schema_version(self) -> int:
+        """The migration version the database is on."""
+
+        row = self.one("PRAGMA user_version")
+        return int(row[0]) if row is not None else 0
 
     @contextmanager
     def connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -145,6 +123,39 @@ class Db:
             time.time(),
         )
         return key
+
+    def count_users(self) -> int:
+        """How many users exist."""
+
+        row = self.one("SELECT COUNT(*) AS total FROM users")
+        return int(row["total"]) if row is not None else 0
+
+    def create_first_admin(self, name: str) -> str | None:
+        """
+        Create the first user as an admin, atomically.
+
+        :param name: The admin name
+        :return: The key, or None when the database already has a user
+        """
+
+        key = new_key()
+        with self.connect() as conn:
+            exists = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if exists:
+                return None
+            conn.execute(
+                "INSERT INTO users (id, name, key_hash, is_admin, created) VALUES (?, ?, ?, 1, ?)",
+                (uuid4().hex, name, hash_key(key), time.time()),
+            )
+        return key
+
+    def set_admin(self, name: str, admin: bool) -> bool:
+        """Grant or revoke admin rights; False when the user is missing."""
+
+        if self.user_by_name(name) is None:
+            return False
+        self.run("UPDATE users SET is_admin = ? WHERE name = ?", int(admin), name)
+        return True
 
     def user_by_key(self, key: str) -> sqlite3.Row | None:
         """Look a user up by an unhashed key."""

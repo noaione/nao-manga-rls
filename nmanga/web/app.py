@@ -32,7 +32,7 @@ import json
 import shutil
 import sqlite3
 import zipfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -41,7 +41,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from natsort import natsorted
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .._metadata import __version__
 from ..encoder import open_image, save_image
@@ -52,7 +52,7 @@ from .ops import action_catalog, parse_actions
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .runs import RunManager
-from .settings import WebSettings
+from .settings import WebSettings, load_settings, save_settings, settings_payload
 
 STATIC = Path(__file__).parent / "static"
 MEDIA_TYPES = {
@@ -95,6 +95,40 @@ class WorkspaceBody(BaseModel):
 
 class RunBody(BaseModel):
     actions: list[dict[str, Any]]
+
+
+class BootstrapBody(BaseModel):
+    name: str
+
+
+class SettingsBody(BaseModel):
+    max_storage_gb: float = Field(ge=0)
+    max_workspaces: int = Field(ge=0)
+    ttl_hours: float = Field(ge=0)
+    color_model: str | None = None
+    color_fast: bool = True
+    color_threads: int = Field(ge=1, le=64)
+
+
+def _admin(user: sqlite3.Row) -> None:
+    if not bool(user["is_admin"]):
+        raise HTTPException(403, "admin only")
+
+
+def _set_login_cookie(response: Response, request: Request, key: str, settings: WebSettings) -> None:
+    secure = settings.secure_cookies
+    if settings.trust_proxy:
+        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        secure = secure or proto == "https"
+    response.set_cookie(
+        COOKIE,
+        key,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        max_age=30 * 24 * 60 * 60,
+        path="/",
+    )
 
 
 def _workspace(request: Request, user: sqlite3.Row, ws_id: str) -> sqlite3.Row:
@@ -258,7 +292,7 @@ def create_app(
     (data_dir / "workspaces").mkdir(parents=True, exist_ok=True)
     db = Db(data_dir / "web.sqlite3")
     manager = RunManager(data_dir, db)
-    settings = WebSettings(
+    base = WebSettings(
         max_storage_bytes=int(max_storage_gb * 1_000_000_000),
         max_workspaces=max(0, max_workspaces),
         ttl_seconds=max(0.0, ttl_hours * 3600),
@@ -268,23 +302,24 @@ def create_app(
         color_fast=color_fast,
         color_threads=max(1, color_threads),
     )
+    settings = load_settings(data_dir, base)
 
-    async def sweep() -> None:
+    async def sweep(get_settings: Callable[[], WebSettings]) -> None:
         while True:
-            await asyncio.to_thread(cleanup_expired, db, data_dir, settings.ttl_seconds)
+            await asyncio.to_thread(cleanup_expired, db, data_dir, get_settings().ttl_seconds)
             await asyncio.sleep(MAINTENANCE_INTERVAL)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-        maintenance = asyncio.create_task(sweep())
-        await app.state.manager.start()
+    async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
+        maintenance = asyncio.create_task(sweep(lambda: application.state.settings))
+        await application.state.manager.start()
         try:
             yield
         finally:
             maintenance.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await maintenance
-            await app.state.manager.stop()
+            await application.state.manager.stop()
 
     app = FastAPI(title="nmanga web", version=__version__, lifespan=lifespan)
     app.state.db = db
@@ -314,9 +349,59 @@ def create_app(
     def version() -> dict[str, str]:
         return {"version": __version__}
 
+    @app.get("/api/bootstrap")
+    def bootstrap_status(request: Request) -> dict[str, bool]:
+        return {"needed": request.app.state.db.count_users() == 0}
+
+    @app.post("/api/bootstrap")
+    def bootstrap(body: BootstrapBody, request: Request, response: Response) -> dict[str, Any]:
+        name = body.name.strip()[:80]
+        if not name:
+            raise HTTPException(400, "a name is required")
+        key = request.app.state.db.create_first_admin(name)
+        if key is None:
+            raise HTTPException(409, "already initialized")
+        user = request.app.state.db.user_by_name(name)
+        if user is None:
+            raise HTTPException(500, "could not create the admin")
+        _set_login_cookie(response, request, key, request.app.state.settings)
+        return {"id": user["id"], "name": name, "is_admin": True, "key": key}
+
+    @app.get("/api/settings")
+    def get_settings(request: Request, user: User) -> dict[str, Any]:
+        _admin(user)
+        return settings_payload(request.app.state.settings)
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsBody, request: Request, user: User) -> dict[str, Any]:
+        _admin(user)
+        current: WebSettings = request.app.state.settings
+        model: Path | None = None
+        if body.color_model and body.color_model.strip():
+            candidate = Path(body.color_model.strip()).expanduser()
+            if candidate.suffix.lower() != ".mclrpack":
+                raise HTTPException(400, "color model must be a .mclrpack")
+            if not candidate.is_file():
+                raise HTTPException(400, "color model not found")
+            model = candidate.resolve()
+        updated = WebSettings(
+            max_storage_bytes=int(body.max_storage_gb * 1_000_000_000),
+            max_workspaces=body.max_workspaces,
+            ttl_seconds=body.ttl_hours * 3600,
+            trust_proxy=current.trust_proxy,
+            secure_cookies=current.secure_cookies,
+            color_model=model,
+            color_fast=body.color_fast,
+            color_threads=body.color_threads,
+        )
+        save_settings(Path(request.app.state.data), updated)
+        request.app.state.settings = updated
+        return settings_payload(updated)
+
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
-        address = client_ip(request, trust_proxy=settings.trust_proxy)
+        current: WebSettings = request.app.state.settings
+        address = client_ip(request, trust_proxy=current.trust_proxy)
         limiter: LoginLimiter = request.app.state.limiter
         if not limiter.allowed(address):
             raise HTTPException(429, "too many attempts")
@@ -324,19 +409,7 @@ def create_app(
         if user is None:
             limiter.note_failure(address)
             raise HTTPException(401, "invalid key")
-        secure = settings.secure_cookies
-        if settings.trust_proxy:
-            proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-            secure = secure or proto == "https"
-        response.set_cookie(
-            COOKIE,
-            body.key,
-            httponly=True,
-            samesite="lax",
-            secure=secure,
-            max_age=30 * 24 * 60 * 60,
-            path="/",
-        )
+        _set_login_cookie(response, request, body.key, current)
         return {"id": user["id"], "name": user["name"], "is_admin": bool(user["is_admin"])}
 
     @app.post("/api/logout")

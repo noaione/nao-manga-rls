@@ -12,8 +12,10 @@ from nmanga.encoder import save_image
 from nmanga.web.auth import client_ip
 from nmanga.web.db import Db
 from nmanga.web.maintenance import cleanup_expired, dir_usage
+from nmanga.web.migrations import applied_version, latest_version
 from nmanga.web.ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from nmanga.web.paths import BadPathError, check_name, resolve_within
+from nmanga.web.settings import WebSettings, load_settings, save_settings
 
 
 @pytest.mark.parametrize("name", ["", ".", "..", "../x", "a/b", "a\\b", "con", "bad:name", "trailing.", " leading"])
@@ -133,3 +135,81 @@ def test_broken_pages_flags_undecodable(tmp_path: Path):
 
 def test_color_pages_empty_folder_skips_the_model(tmp_path: Path):
     assert color_pages(tmp_path, tmp_path / "missing.mclrpack") == []
+
+
+def test_migrations_reach_latest_and_are_idempotent(tmp_path: Path):
+    path = tmp_path / "web.sqlite3"
+    db = Db(path)
+
+    assert db.schema_version() == latest_version()
+    with db.connect() as conn:
+        assert applied_version(conn) == latest_version()
+
+    reopened = Db(path)
+    assert reopened.schema_version() == latest_version()
+
+
+def test_initial_migration_adopts_a_legacy_database(tmp_path: Path):
+    path = tmp_path / "web.sqlite3"
+    db = Db(path)
+    key = db.add_user("legacy")
+    with db.connect() as conn:
+        conn.execute("PRAGMA user_version = 0")
+
+    reopened = Db(path)
+
+    assert reopened.schema_version() == latest_version()
+    assert reopened.user_by_key(key) is not None
+
+
+def test_first_admin_can_only_be_created_once(tmp_path: Path):
+    db = Db(tmp_path / "web.sqlite3")
+
+    key = db.create_first_admin("root")
+
+    assert key is not None
+    assert db.create_first_admin("other") is None
+    assert db.count_users() == 1
+    user = db.user_by_key(key)
+    assert user is not None
+    assert user["is_admin"] == 1
+
+
+def test_set_admin_toggles_the_flag(tmp_path: Path):
+    db = Db(tmp_path / "web.sqlite3")
+    key = db.add_user("member")
+
+    assert db.set_admin("member", True) is True
+    user = db.user_by_key(key)
+    assert user is not None
+    assert user["is_admin"] == 1
+    assert db.set_admin("missing", True) is False
+
+
+def test_settings_round_trip(tmp_path: Path):
+    model = tmp_path / "color.mclrpack"
+    model.write_bytes(b"")
+    settings = WebSettings(
+        max_storage_bytes=5_000_000_000,
+        max_workspaces=7,
+        ttl_seconds=3600,
+        color_model=model,
+        color_fast=False,
+        color_threads=2,
+    )
+
+    save_settings(tmp_path, settings)
+    loaded = load_settings(tmp_path, WebSettings())
+
+    assert loaded.max_storage_bytes == 5_000_000_000
+    assert loaded.max_workspaces == 7
+    assert loaded.ttl_seconds == 3600
+    assert loaded.color_model == model.resolve()
+    assert loaded.color_fast is False
+    assert loaded.color_threads == 2
+
+
+def test_settings_ignore_a_missing_color_model(tmp_path: Path):
+    save_settings(tmp_path, WebSettings(color_model=tmp_path / "missing.mclrpack"))
+
+    assert load_settings(tmp_path, WebSettings()).color_model is None
