@@ -236,6 +236,28 @@ pre,
     flex: 1;
   }
 }
+.ws-new {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+
+  & input {
+    flex: 1;
+    min-width: 0;
+    min-height: 2rem;
+    padding: 0 0.55rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--panel);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.82rem;
+  }
+  & .btn {
+    flex: 0 0 auto;
+  }
+}
+
 .ws-list {
   display: grid;
   gap: 0.25rem;
