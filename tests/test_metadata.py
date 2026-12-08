@@ -9,7 +9,7 @@ import numpy as np
 import prasasti_gambar as pg
 
 from nmanga.encoder import save_image
-from nmanga.metadata import strip_image_metadata, tag_image
+from nmanga.metadata import COLOR_SPACE_TAGS, strip_image_metadata, tag_image
 
 
 def _write_page(path: Path) -> None:
@@ -37,3 +37,61 @@ def test_strip_image_metadata_removes_the_tags(tmp_path: Path):
     metadata = pg.read_path(page)
     assert metadata.get("XMP:Title") is None
     assert metadata.get("IFD0:Artist") is None
+
+
+def test_tag_image_wraps_a_bare_jxl_codestream(tmp_path: Path):
+    import lukisan
+
+    page = tmp_path / "page.jxl"
+    page.write_bytes(
+        lukisan.encode(gambaran.from_array(np.full((16, 16, 3), 128, dtype=np.uint8)), "jxl", speed="fast")
+    )
+    assert page.read_bytes()[:2] == b"\xff\x0a"
+
+    assert tag_image(page, title="Series v01", email="me@example.com") is True
+
+    # Metadata needs a container, so the bare codestream is wrapped in one.
+    assert page.read_bytes()[:12] == bytes.fromhex("0000000c4a584c200d0a870a")
+    assert pg.read_path(page).get("XMP:Title").display_value == "Series v01"  # type: ignore[union-attr]
+
+
+def _colour_page(path: Path) -> None:
+    """A page with a non-sRGB profile and the Exif tags that describe its colour space."""
+    image = gambaran.from_array(np.full((16, 16, 3), 128, dtype=np.uint8)).with_profile("display-p3")
+    save_image(image, path, "jpeg")
+    pg.rewrite_path(
+        path,
+        path,
+        {
+            "ExifIFD:ColorSpace": 1,
+            "ExifIFD:Gamma": pg.Rational(22, 10),
+            "InteropIFD:InteropIndex": "R98",
+            "XMP:Title": "Series v01",
+        },
+    )
+
+
+def test_strip_image_metadata_keeps_the_colour_space_tags(tmp_path: Path):
+    page = tmp_path / "page.jpg"
+    _colour_page(page)
+
+    assert strip_image_metadata(page, keep_color_space=True) is True
+
+    metadata = pg.read_path(page)
+    assert metadata.get("XMP:Title") is None
+    for selector in COLOR_SPACE_TAGS:
+        assert metadata.get(selector) is not None
+    assert pg.has_foreign_icc_path(page) is True
+
+
+def test_strip_image_metadata_drops_the_colour_space_tags_by_default(tmp_path: Path):
+    page = tmp_path / "page.jpg"
+    _colour_page(page)
+
+    assert strip_image_metadata(page) is True
+
+    metadata = pg.read_path(page)
+    assert metadata.get("XMP:Title") is None
+    for selector in COLOR_SPACE_TAGS:
+        assert metadata.get(selector) is None
+    assert pg.has_foreign_icc_path(page) is False

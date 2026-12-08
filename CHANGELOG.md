@@ -12,7 +12,7 @@
 - Every image path now goes through the [serik.at image toolkit](https://github.com/noaione/gambaran-python): Pillow, wand, cykooz.resizer and jixelli are gone, together with their Python implementations of decoding, resizing, levelling, posterizing and deblurring
   - Decoding, conversion, resizing and colour management come from `gambaran`, and encoding and lossless optimization from `lukisan`
   - Auto levels, posterization and deblurring come from `goresan`, which also brings the new book-wide peak handling
-  - Metadata reading and writing comes from `prasasti-gambar`, so exiftool is no longer needed
+  - Metadata reading and writing comes from `prasasti-gambar`, so exiftool is no longer needed; a bare JPEG XL codestream is wrapped in a container to hold its tags, as exiftool did, and `strip --keep-colorspace` keeps the Exif colour space tags (ColorSpace, Gamma, InteropIndex) alongside the ICC profile
 - ImageMagick is no longer needed either: `spreads join`, `forcegray` and the posterize actions are done in-process, which removes the `magick`, `--use-pil`, `--use-magick` and posterize `magick` paths
 - **Breaking:** `--magick-exec`, `--exiftool-exec` and the `executables` configuration section are gone, since no external binary is used any more
 - **Breaking:** `spreads join`/`split` and the `spreads` action no longer take `--use-pil` or `pillow`; the action's new `detect` field reuses that spot

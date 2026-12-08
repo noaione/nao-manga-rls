@@ -33,6 +33,7 @@ import prasasti_gambar as pg
 
 __all__ = (
     "ALLOWED_TAG_EXTENSIONS",
+    "COLOR_SPACE_TAGS",
     "TAG_EDITS",
     "strip_image_metadata",
     "tag_image",
@@ -44,8 +45,19 @@ ALLOWED_TAG_EXTENSIONS = frozenset({"jpg", "jpeg", "png", "webp", "tiff", "avif"
 TAG_EDITS = ("IFD0:Artist", "XMP:Creator", "XMP:Title", "XMP:Description", "IFD0:ImageDescription")
 """The tags a tagged page carries.
 
-exiftool also wrote the Windows Explorer ``XP*`` tags, which prasasti-gambar cannot set.
+exiftool also wrote the Windows Explorer ``XP*`` tags; prasasti-gambar can write them, but the
+released build cannot yet, so they are left out for now.
 """
+
+COLOR_SPACE_TAGS = ("ExifIFD:ColorSpace", "ExifIFD:Gamma", "InteropIFD:InteropIndex")
+"""The Exif tags that describe the colour space.
+
+Together with the ICC profile this is what exiftool's ``-ColorSpaceTags`` kept on a strip.
+"""
+
+# A bare JPEG XL codestream has nowhere to put metadata, so writing one means wrapping it in an
+# ISO BMFF container. exiftool does the same, and `jxlify` writes bare codestreams.
+_WRAP_JXL = {"wrap_jxl_codestream": True}
 
 
 def _edits(title: str, email: str) -> dict[pg.TagSelector | str, Any]:
@@ -68,7 +80,7 @@ def tag_image(path: Path, *, title: str, email: str) -> bool:
     :return: Whether the file was rewritten
     """
 
-    report = pg.rewrite_path(path, path, _edits(title, email), preserve_timestamps=True)
+    report = pg.rewrite_path(path, path, _edits(title, email), preserve_timestamps=True, **_WRAP_JXL)
     return report.changed
 
 
@@ -77,9 +89,15 @@ def strip_image_metadata(path: Path, *, keep_color_space: bool = False) -> bool:
     Strip every metadata block from an image in place.
 
     :param path: The image to strip
-    :param keep_color_space: Keep the ICC profile, which holds the image's colour space
+    :param keep_color_space: Keep the ICC profile and the Exif tags that describe the colour space
     :return: Whether the file was rewritten
     """
 
-    report = pg.strip_path(path, keep_icc=keep_color_space, preserve_timestamps=True)
+    report = pg.strip_path(
+        path,
+        keep_icc=keep_color_space,
+        keep=COLOR_SPACE_TAGS if keep_color_space else None,
+        preserve_timestamps=True,
+        **_WRAP_JXL,
+    )
     return report.changed
