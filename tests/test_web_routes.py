@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from nmanga.encoder import encode_image_bytes
 from nmanga.web.app import create_app
+from nmanga.web.ops.base import page_entries
 
 PNG = encode_image_bytes(gambaran.new("RGB", (16, 24), (30, 30, 30)), "png")
 
@@ -472,3 +473,37 @@ def test_the_chapters_tool_marks_and_splits(client: TestClient, tmp_path: Path):
     assert "Chapter 02" in marked.text
     assert "Wrote 2 chapter folder(s)" in split.text
     assert (target / "02").is_dir()
+
+
+def test_a_page_can_be_renamed_moved_and_deleted(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    root = Path(client.app.state.data) / "workspaces" / ws_id
+    (root / "upload").mkdir(parents=True, exist_ok=True)
+    for name in ("p01.png", "p02.png"):
+        (root / "upload" / name).write_bytes(PNG)
+    # Pages carry a derived id when the folder has no manifest.
+    first, second = (entry.id for entry in page_entries(root / "upload"))
+
+    renamed = client.post(
+        f"/app/ws/{ws_id}/pages/rename",
+        data={"page": first, "kind": "upload"},
+        headers={**headers, "HX-Prompt": "cover"},
+    )
+    moved = client.post(
+        f"/app/ws/{ws_id}/pages/move",
+        data={"page": second, "direction": "up", "kind": "upload"},
+        headers=headers,
+    )
+    deleted = client.post(
+        f"/app/ws/{ws_id}/pages/delete",
+        data={"page": second, "kind": "upload"},
+        headers=headers,
+    )
+
+    assert "cover.png" in renamed.text
+    assert moved.status_code == 200
+    assert deleted.status_code == 200
+    # One page left on disk, and the panel agrees.
+    assert len(list((root / "upload").glob("*.png"))) == 1
+    assert len(page_entries(root / "upload")) == 1

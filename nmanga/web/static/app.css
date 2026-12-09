@@ -1539,3 +1539,27 @@ html.preview-open body {
   font-size: 0.6rem;
   line-height: 1.2;
 }
+
+/* One page: the thumbnail opens the viewer, the tools edit the page itself. */
+.page-cell {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.page-tools {
+  display: flex;
+  gap: 0.1rem;
+  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity 120ms ease;
+
+  & form {
+    display: inline;
+    margin: 0;
+  }
+}
+
+.page-cell:hover .page-tools,
+.page-cell:focus-within .page-tools {
+  opacity: 1;
+}

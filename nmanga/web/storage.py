@@ -40,12 +40,15 @@ from .paths import check_name, is_image_name
 
 __all__ = (
     "MEDIA_TYPES",
+    "delete_page",
     "extract_archive",
     "list_pages",
     "make_thumb",
+    "move_page",
     "read_new",
     "receive_stream",
     "receive_upload",
+    "rename_page",
     "validate_folder",
     "zip_folder",
 )
@@ -95,6 +98,81 @@ def store_page(folder: Path, name: str) -> Path:
     names[destination.stem] = name
     write_names(folder, names)
     return destination
+
+
+def delete_page(folder: Path, page_id: str) -> bool:
+    """
+    Remove one page from a folder.
+
+    :param folder: The folder holding it
+    :param page_id: The page to remove
+    :return: Whether anything was removed
+    """
+
+    from .ops.base import resolve_page
+
+    source = resolve_page(folder, page_id)
+    if source is None:
+        return False
+    source.unlink(missing_ok=True)
+    names = read_names(folder)
+    names.pop(page_id, None)
+    write_names(folder, names)
+    return True
+
+
+def rename_page(folder: Path, page_id: str, name: str) -> str:
+    """
+    Give one page a different name, keeping the file keyed by its id.
+
+    :param folder: The folder holding it
+    :param page_id: The page to rename
+    :param name: The new name; the page's own extension is kept when none is given
+    :return: The name the page carries now
+    :raises ValueError: If the name is empty or tries to escape the folder
+    """
+
+    from .ops.base import page_entries
+
+    entry = next((item for item in page_entries(folder) if item.id == page_id), None)
+    if entry is None:
+        raise ValueError("that page is not in this folder")
+    cleaned = check_name(name.strip())
+    if not Path(cleaned).suffix:
+        cleaned = f"{cleaned}{entry.path.suffix}"
+    if cleaned == entry.name:
+        return cleaned
+    names = read_names(folder)
+    names[page_id] = cleaned
+    write_names(folder, names)
+    return cleaned
+
+
+def move_page(folder: Path, page_id: str, direction: str) -> bool:
+    """
+    Swap one page's name with its neighbour's, which is how the order changes.
+
+    :param folder: The folder holding it
+    :param page_id: The page to move
+    :param direction: `up` or `down`
+    :return: Whether the order changed
+    """
+
+    from .ops.base import page_entries
+
+    entries = page_entries(folder)
+    order = [entry.id for entry in entries]
+    if page_id not in order:
+        return False
+    index = order.index(page_id)
+    target = index - 1 if direction == "up" else index + 1
+    if target < 0 or target >= len(entries):
+        return False
+    names = read_names(folder)
+    here, there = page_id, order[target]
+    names[here], names[there] = entries[target].name, entries[index].name
+    write_names(folder, names)
+    return True
 
 
 def validate_folder(folder: Path) -> int:

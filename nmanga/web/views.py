@@ -92,10 +92,13 @@ from .paths import BadPathError, check_name, is_image_name
 from .release import ReleaseContext, apply_names, plan_rename, publish_named, strip_folder, tag_folder
 from .settings import WebSettings, save_settings
 from .storage import (
+    delete_page,
     extract_archive,
     list_pages,
     make_thumb,
+    move_page,
     receive_upload,
+    rename_page,
     store_page,
     validate_folder,
 )
@@ -569,6 +572,60 @@ async def pages_panel_view(
     workspace = _workspace(request, user, ws_id)
     if source:
         kind, step = _source(source)
+    return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume, step)))
+
+
+@router.post("/app/ws/{ws_id}/pages/delete")
+async def pages_delete(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    page: Annotated[str, Form()],
+    kind: Annotated[str, Form()] = "upload",
+    volume: Annotated[str, Form()] = "",
+    step: Annotated[str, Form()] = "",
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    folder = _media_dir(request, workspace, kind, volume, step)
+    delete_page(folder, page)
+    return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume, step)))
+
+
+@router.post("/app/ws/{ws_id}/pages/rename")
+async def pages_rename(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    page: Annotated[str, Form()],
+    kind: Annotated[str, Form()] = "upload",
+    volume: Annotated[str, Form()] = "",
+    step: Annotated[str, Form()] = "",
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    folder = _media_dir(request, workspace, kind, volume, step)
+    name = request.headers.get("HX-Prompt", "")
+    try:
+        rename_page(folder, page, name)
+    except (ValueError, BadPathError):
+        # A blank or unusable name simply leaves the page as it was.
+        pass
+    return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume, step)))
+
+
+@router.post("/app/ws/{ws_id}/pages/move")
+async def pages_move(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    page: Annotated[str, Form()],
+    direction: Annotated[str, Form()],
+    kind: Annotated[str, Form()] = "upload",
+    volume: Annotated[str, Form()] = "",
+    step: Annotated[str, Form()] = "",
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    folder = _media_dir(request, workspace, kind, volume, step)
+    move_page(folder, page, direction)
     return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume, step)))
 
 

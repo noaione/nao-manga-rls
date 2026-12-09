@@ -521,15 +521,60 @@ def pages_fragment(props: PagesProps) -> ComponentType:
     for page in props.pages:
         params = urlencode({**base, "page": page["id"], "before": page.get("before") or ""})
         thumb = urlencode({**base, "page": page["id"], "size": 256})
+        common = {
+            "hx_target": "#pages-panel",
+            "hx_swap": "outerHTML",
+            "class_": "page-edit",
+        }
+        fields = (
+            html.input_(type="hidden", name="page", value=page["id"]),
+            html.input_(type="hidden", name="kind", value=props.kind),
+            html.input_(type="hidden", name="volume", value=props.volume),
+            html.input_(type="hidden", name="step", value=props.step),
+        )
         cards.append(
-            html.button(
-                html.img(src=f"/app/ws/{ws_id}/thumb?{thumb}", alt=page["name"]),
-                html.span(page["name"]),
-                type="button",
-                class_="page",
-                hx_get=f"/app/ws/{ws_id}/preview?{params}",
-                hx_target="#modal",
-                hx_swap="innerHTML",
+            html.div(
+                html.button(
+                    html.img(src=f"/app/ws/{ws_id}/thumb?{thumb}", alt=page["name"]),
+                    html.span(page["name"]),
+                    type="button",
+                    class_="page",
+                    hx_get=f"/app/ws/{ws_id}/preview?{params}",
+                    hx_target="#modal",
+                    hx_swap="innerHTML",
+                ),
+                html.div(
+                    html.form(
+                        *fields,
+                        html.input_(type="hidden", name="direction", value="up"),
+                        html.button("\u2191", type="submit", class_="drop", title="Move earlier"),
+                        hx_post=f"/app/ws/{ws_id}/pages/move",
+                        **common,
+                    ),
+                    html.form(
+                        *fields,
+                        html.input_(type="hidden", name="direction", value="down"),
+                        html.button("\u2193", type="submit", class_="drop", title="Move later"),
+                        hx_post=f"/app/ws/{ws_id}/pages/move",
+                        **common,
+                    ),
+                    html.form(
+                        *fields,
+                        html.button("\u270e", type="submit", class_="drop", title="Rename"),
+                        hx_post=f"/app/ws/{ws_id}/pages/rename",
+                        hx_prompt="New name for this page",
+                        **common,
+                    ),
+                    html.form(
+                        *fields,
+                        html.button("\u00d7", type="submit", class_="drop", title="Delete"),
+                        hx_post=f"/app/ws/{ws_id}/pages/delete",
+                        hx_confirm="Delete this page?",
+                        **common,
+                    ),
+                    class_="page-tools",
+                ),
+                class_="page-cell",
             )
         )
     if props.error:
