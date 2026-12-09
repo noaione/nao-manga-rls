@@ -801,8 +801,8 @@ pre,
   }
 }
 .log {
-  margin: 0;
-  padding: 0.6rem;
+  margin: 0.35rem 0.75rem 0.75rem;
+  padding: 0.6rem 0.7rem;
   min-height: 5rem;
   max-height: 14rem;
   overflow: auto;
@@ -1421,20 +1421,25 @@ html.preview-open body {
 }
 
 /* Run progress: steps and pages as gauges, then what the pages actually weigh. */
+.run-bar {
+  padding: 0.5rem 0.75rem;
+}
+
 .run-gauges {
   display: grid;
-  gap: 0.3rem;
-  padding: 0.5rem 0.75rem;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem 0.35rem;
 }
 
 .gauge-row {
   display: grid;
-  grid-template-columns: 12rem 1fr;
+  grid-template-columns: 11rem minmax(6rem, 1fr);
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
 
   &.totals {
     grid-template-columns: 1fr;
+    padding-top: 0.1rem;
   }
 }
 
@@ -1460,12 +1465,12 @@ html.preview-open body {
 }
 
 .stat-table {
-  width: 100%;
+  margin: 0.35rem 0.75rem 0.6rem;
   border-collapse: collapse;
 
   & th,
   & td {
-    padding: 0.15rem 0.75rem;
+    padding: 0.3rem 0.5rem;
     border-top: 1px solid var(--line);
     text-align: left;
     font-size: 0.76rem;
@@ -1473,7 +1478,14 @@ html.preview-open body {
   }
   & th:first-child,
   & td:first-child {
-    padding-left: 0.75rem;
+    padding-left: 0;
+    padding-right: 2rem;
+  }
+  /* Numbers hug the right of their own column so a short list does not stretch across the panel. */
+  & th:not(:first-child),
+  & td:not(:first-child) {
+    text-align: right;
+    padding-left: 1.25rem;
   }
 }
 
@@ -1547,15 +1559,42 @@ html.preview-open body {
 }
 
 .page-tools {
-  display: flex;
-  gap: 0.1rem;
-  justify-content: flex-end;
-  opacity: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.3rem;
+  margin-top: 0.1rem;
+  opacity: 0.45;
   transition: opacity 120ms ease;
 
   & form {
-    display: inline;
+    display: block;
     margin: 0;
+  }
+
+  & .drop {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 1.85rem;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 0.86rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+  }
+
+  & .drop:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+    color: var(--ink);
+  }
+
+  & .drop:active {
+    transform: translateY(1px);
   }
 }
 
