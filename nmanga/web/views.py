@@ -1393,8 +1393,7 @@ async def release_tool_run(request: Request, user: HtmlUser) -> Response:
             message = f"Stripped metadata from {stripped} page(s)."
     except (HTTPException, ToolError, ValueError, OSError) as exc:
         error = _tool_reason(exc)
-    body = release_tool_panel(_tool_values(form), rows, message=message, error=error)
-    return await _render(request, app_page(_tools_app(request, user, body)))
+    return await _render(request, release_tool_panel(_tool_values(form), rows, message=message, error=error))
 
 
 def _chapter_rows(folder: Path, marks: list[int]) -> tuple[tuple[ToolRow, ...], list[int]]:
@@ -1437,8 +1436,9 @@ async def chapters_tool_run(request: Request, user: HtmlUser) -> Response:
         rows, marks = _chapter_rows(folder, marks)
     except (HTTPException, ToolError, ValueError, OSError) as exc:
         error = _tool_reason(exc)
-    body = chapters_tool_panel(rows, tuple(marks), _tool_values(form), message=message, error=error)
-    return await _render(request, app_page(_tools_app(request, user, body)))
+    return await _render(
+        request, chapters_tool_panel(rows, tuple(marks), _tool_values(form), message=message, error=error)
+    )
 
 
 @router.get("/tools/epub")
@@ -1480,8 +1480,7 @@ async def epub_tool_run(request: Request, user: HtmlUser) -> Response:
             rows = report.details
     except (HTTPException, ToolError, ValueError, OSError) as exc:
         error = _tool_reason(exc)
-    body = epub_tool_panel(_tool_values(form), rows, message=message, error=error)
-    return await _render(request, app_page(_tools_app(request, user, body)))
+    return await _render(request, epub_tool_panel(_tool_values(form), rows, message=message, error=error))
 
 
 # MARK: History
