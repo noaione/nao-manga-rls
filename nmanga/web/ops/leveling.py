@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Auto level, with the book-wide peak as its prepass.
+# Leveling: auto level, with the book-wide peak as its prepass, and a fixed manual level.
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ from .base import ImageResult, OpContext, OpParams, PixelOp
 if TYPE_CHECKING:
     import gambaran
 
-__all__ = ("AutolevelOp", "AutolevelParams")
+__all__ = ("AutolevelOp", "AutolevelParams", "ManualLevelOp", "ManualLevelParams")
 
 
 class AutolevelParams(OpParams):
@@ -114,6 +114,40 @@ class AutolevelOp(PixelOp):
         ctx: OpContext,
     ) -> ImageResult:
         return ImageResult(image=_level(source, image, params, prepared))
+
+
+class ManualLevelParams(OpParams):
+    """Fixed endpoints, the same on every page."""
+
+    black: float = Field(0.0, ge=0.0, le=255.0, title="Black point")
+    """Input level that becomes black."""
+
+    white: float = Field(255.0, gt=0.0, le=255.0, title="White point")
+    """Input level that becomes white."""
+
+    gamma: float = Field(1.0, ge=0.05, le=10.0, title="Gamma")
+    """Midtone curve; below 1 brightens, above 1 darkens."""
+
+
+class ManualLevelOp(PixelOp):
+    kind: ClassVar[str] = "manual_level"
+    title: ClassVar[str] = "Manual level"
+    description: ClassVar[str] = "Stretch every page to fixed black and white points, with a gamma curve."
+    params: ClassVar[type[ManualLevelParams]] = ManualLevelParams
+
+    def validate(self, params: ManualLevelParams) -> None:
+        if params.white <= params.black:
+            raise ValueError("the white point must be above the black point")
+
+    def apply(
+        self,
+        source: Path,
+        image: gambaran.Image,
+        params: ManualLevelParams,
+        prepared: Any,
+        ctx: OpContext,
+    ) -> ImageResult:
+        return ImageResult(image=apply_levels(image, params.black, params.white, params.gamma))
 
 
 def _level(source: Path, image: gambaran.Image, params: AutolevelParams, prepared: Any) -> gambaran.Image:

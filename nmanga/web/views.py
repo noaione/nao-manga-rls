@@ -1313,11 +1313,26 @@ async def pipeline_node(ws_id: str, request: Request, user: HtmlUser) -> Respons
             if key in ("kind", "conditions"):
                 continue
             values[key] = _coerce(schema, prop, key, form)
+        _check_node(str(entry["kind"]), values)
     except ValueError as exc:
         return await _render(request, _graph_component(request, workspace, f"invalid value: {exc}"))
     entry["values"] = values
     _save(request, ws_id, graph)
     return await _render(request, _graph_component(request, workspace))
+
+
+def _check_node(kind: str, values: dict[str, Any]) -> None:
+    """Run the op's own check on save, so a setting it cannot work with is refused where it was typed."""
+
+    op_cls = OPS_TABLE.table.get(kind)
+    if op_cls is None:
+        return
+    op = op_cls()
+    params = op.params.model_validate(values)
+    # Only pixel ops have a check of their own; folder, split and merge ops take their params as they are.
+    check = getattr(op, "validate", None)
+    if check is not None:
+        check(params)
 
 
 def _validate_output_folder(raw: str, source: Path) -> Path:
