@@ -273,8 +273,26 @@ document.addEventListener("pointermove", (event) => {
     wiring.temp.setAttribute("d", curve(wiring.from, clientToWorld(event)));
     for (const drop of document.querySelectorAll(".port-drop.hot")) drop.classList.remove("hot");
     hotDrop(event)?.classList.add("hot");
+    scrollNearEdge(p, event);
   }
 });
+
+// Dragging a wire towards a node that is out of view pans the canvas, so the drop stays reachable.
+function scrollNearEdge(p, event) {
+  const rect = p.viewport.getBoundingClientRect();
+  const margin = 48;
+  const step = 14;
+  let dx = 0;
+  let dy = 0;
+  if (event.clientX < rect.left + margin) dx = step;
+  else if (event.clientX > rect.right - margin) dx = -step;
+  if (event.clientY < rect.top + margin) dy = step;
+  else if (event.clientY > rect.bottom - margin) dy = -step;
+  if (!dx && !dy) return;
+  view.x += dx;
+  view.y += dy;
+  applyView();
+}
 
 function broadcast(event, cancelled) {
   const p = parts();
