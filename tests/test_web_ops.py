@@ -12,6 +12,7 @@ import pytest
 
 from nmanga.encoder import open_image, save_image
 from nmanga.web.events import EventSink
+from nmanga.web.ops.base import page_entries, resolve_page
 from nmanga.web.ops.graph import layout, linear_graph, parse_graph, run_graph
 from nmanga.web.ops.pipeline import PipelineCancelledError
 from nmanga.web.ops.registry import OPS_TABLE, action_catalog
@@ -351,3 +352,20 @@ def test_every_step_keeps_a_snapshot(tmp_path: Path):
     run_graph(work, _chain([{"kind": "posterize"}, {"kind": "force_gray"}]), OPS_TABLE, _Sink())
 
     assert sorted(path.name for path in (work / "steps").iterdir()) == ["n1-0", "n2-0"]
+
+
+def test_pages_without_a_manifest_get_a_short_stable_id(tmp_path: Path):
+    folder = tmp_path / "local"
+    folder.mkdir()
+    _pages(folder, 2)
+
+    entries = page_entries(folder)
+
+    assert len(entries) == 2
+    for entry in entries:
+        assert entry.id.startswith("p") and len(entry.id) == 16
+        # The name is still what the page is called.
+        assert entry.name == entry.path.name
+        assert resolve_page(folder, entry.id) == entry.path
+    # Derived from the name, so the same file keeps the same id across runs.
+    assert [entry.id for entry in page_entries(folder)] == [entry.id for entry in entries]

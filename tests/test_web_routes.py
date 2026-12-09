@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -223,8 +226,10 @@ def test_output_pages_compare_against_their_own_volume(client: TestClient, tmp_p
         headers=headers,
     )
 
-    # Pages are addressed by id and compared against the same id in the upload folder.
-    assert "before=p01" in response.text.replace("before%3D", "before=")
+    # Pages are addressed by a derived id and compared against the same id in the upload folder.
+    body = unescape(response.text)
+    matched = re.search(r"before=([A-Za-z0-9]+)", body)
+    assert matched and matched.group(1).startswith("p")
 
 
 def test_a_node_can_be_muted_and_unmuted(client: TestClient):
@@ -275,20 +280,49 @@ def test_preview_sources_find_a_step_that_changed_the_extension(client: TestClie
     headers = _setup(client)
     ws_id = _workspace(client, headers)
     root = Path(client.app.state.data) / "workspaces" / ws_id
-    (root / "upload").mkdir(parents=True, exist_ok=True)
-    (root / "upload" / "p01.png").write_bytes(PNG)
-    (root / "steps" / "n1-0").mkdir(parents=True, exist_ok=True)
-    (root / "steps" / "n1-0" / "p01.png").write_bytes(PNG)
-    (root / "output").mkdir(parents=True, exist_ok=True)
-    (root / "output" / "p01.jpg").write_bytes(encode_image_bytes(gambaran.new("RGB", (16, 24), (30, 30, 30)), "jpeg"))
+    shared = "p0123456789abcde"
+    # The pipeline names files by id and keeps the display name in a manifest, so a step that
+    # changes the extension keeps the same identity.
+    jpeg = encode_image_bytes(gambaran.new("RGB", (16, 24), (30, 30, 30)), "jpeg")
+    for folder, stored, name, data in (
+        (root / "upload", f"{shared}.png", "p01.png", PNG),
+        (root / "steps" / "n1-0", f"{shared}.png", "p01.png", PNG),
+        (root / "output", f"{shared}.jpg", "p01.jpg", jpeg),
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / stored).write_bytes(data)
+        (folder / "_pages.json").write_text(json.dumps({shared: name}), encoding="utf-8")
 
     modal = client.get(
         f"/app/ws/{ws_id}/preview",
-        params={"kind": "output", "page": "p01", "before": "p01"},
+        params={"kind": "output", "page": shared, "before": shared},
         headers=headers,
     )
 
-    # The jpeg output must still offer the png step it came from.
-    body = modal.text.replace("&amp;", "&")
+    body = unescape(modal.text)
     assert "step=n1-0" in body
-    assert "page=p" in body
+    assert f"page={shared}" in body
+    assert "p01.jpg" in body
+
+
+def test_a_local_folder_addresses_pages_by_id_not_name(client: TestClient, tmp_path: Path):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "a_very_long_page_name_that_should_not_reach_the_url.png").write_bytes(PNG)
+    client.post(
+        f"/app/ws/{ws_id}/input",
+        data={"mode": "local", "path": str(source), "output": str(tmp_path / "out")},
+        headers=headers,
+    )
+
+    fragment = client.get(f"/app/ws/{ws_id}/pages", params={"kind": "upload"}, headers=headers)
+    body = unescape(fragment.text)
+    ids = set(re.findall(r"page=([A-Za-z0-9]+)", body))
+
+    assert ids, body
+    for page_id in ids:
+        assert page_id.startswith("p") and len(page_id) == 16
+    # The name still appears, but only as the label.
+    assert "a_very_long_page_name_that_should_not_reach_the_url.png" in body
