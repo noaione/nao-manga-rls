@@ -59,7 +59,7 @@ __all__ = (
     "pipeline_panel",
     "preview_modal",
     "run_fragment",
-    "settings_modal",
+    "settings_panel",
 )
 
 
@@ -257,17 +257,8 @@ def _sidebar(props: AppProps) -> ComponentType:
             hx_swap="none",
         )
     ]
-    if bool(props.user["is_admin"]):
-        tools.append(
-            html.button(
-                "Settings",
-                type="button",
-                class_="btn block",
-                hx_get="/app/settings",
-                hx_target="#modal",
-                hx_swap="innerHTML",
-            )
-        )
+    settings_attrs = {} if bool(props.user["is_admin"]) else {"title": "Needs an admin account"}
+    tools.append(html.a("Settings", href="/app/settings", class_="btn block", **settings_attrs))
 
     return html.aside(
         html.div("nmanga ", html.span("web"), class_="brand"),
@@ -365,16 +356,16 @@ def pages_panel(props: PagesProps) -> ComponentType:
                     "Uploaded",
                     type="button",
                     class_="on" if props.kind == "upload" else "",
-                    hx_get=f"/app/ws/{ws_id}/pages?kind=upload",
-                    hx_target="#pages",
+                    hx_get=f"/app/ws/{ws_id}/pages-panel?kind=upload",
+                    hx_target="#pages-panel",
                     hx_swap="outerHTML",
                 ),
                 html.button(
                     "Output",
                     type="button",
                     class_="on" if props.kind == "output" else "",
-                    hx_get=f"/app/ws/{ws_id}/pages?kind=output",
-                    hx_target="#pages",
+                    hx_get=f"/app/ws/{ws_id}/pages-panel?kind=output",
+                    hx_target="#pages-panel",
                     hx_swap="outerHTML",
                 ),
                 class_="seg",
@@ -382,6 +373,7 @@ def pages_panel(props: PagesProps) -> ComponentType:
             class_="panel-head",
         ),
         pages_fragment(props),
+        id="pages-panel",
         class_="panel",
     )
 
@@ -738,20 +730,13 @@ class SettingsProps:
     saved: bool = False
 
 
-def settings_modal(props: SettingsProps) -> ComponentType:
+def settings_panel(props: SettingsProps) -> ComponentType:
     settings = props.settings
-    return html.div(
+    return html.section(
         html.form(
             html.div(
                 html.h2("Server settings"),
-                html.button(
-                    "Close",
-                    type="button",
-                    class_="btn tiny",
-                    hx_get="/app/empty",
-                    hx_target="#modal",
-                    hx_swap="innerHTML",
-                ),
+                html.p("Admin only · saved to settings.json", class_="muted"),
                 class_="panel-head",
             ),
             html.label(
@@ -809,13 +794,13 @@ def settings_modal(props: SettingsProps) -> ComponentType:
                 html.p("Saved.", class_="muted") if props.saved else None,
             ),
             html.button("Save", type="submit", class_="btn primary"),
-            class_="settings-card",
+            class_="settings-form",
             hx_post="/app/settings",
-            hx_target="#modal",
-            hx_swap="innerHTML",
+            hx_target="#settings",
+            hx_swap="outerHTML",
         ),
         id="settings",
-        class_="settings",
+        class_="panel settings-panel",
     )
 
 

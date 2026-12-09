@@ -66,6 +66,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`, login throttle. |
 | `nmanga/web/db.py` | SQLite helpers for users, workspaces (including the pipeline draft) and runs. |
 | `nmanga/web/migrations.py` | Versioned schema migrations tracked in `PRAGMA user_version`. |
+| `nmanga/web/asgi.py` | App factory for `uvicorn --reload`, built from the CLI's `runtime.json`. |
 | `nmanga/web/paths.py` | One safe-name/containment check for every client-supplied name. No FastAPI import. |
 | `nmanga/web/maintenance.py` | Storage accounting and the idle-workspace sweep. |
 | `nmanga/web/settings.py` | Server limits and proxy settings. |
@@ -191,10 +192,18 @@ first admin and shows the key once; later visits use the normal login with that 
 
 ## Settings
 
-An admin sees **Settings** in the sidebar: the goresan color pack, fast/threads, per-user storage,
-workspace count and idle TTL. Saving writes `settings.json` next to `web.sqlite3` and applies at once;
-`0` disables a limit. The `serve` flags seed a fresh data folder, while `--trust-proxy` and
-`--secure-cookies` stay on the CLI because they describe how the process is exposed.
+An admin gets a **Settings** page at `/app/settings`: the goresan color pack, fast/threads, per-user
+storage, workspace count and idle TTL. Saving writes `settings.json` next to `web.sqlite3` and applies
+at once; `0` disables a limit. The `serve` flags seed a fresh data folder, while `--trust-proxy` and
+`--secure-cookies` stay on the CLI because they describe how the process is exposed. Non-admins are
+redirected to `/app`, and `/api/settings` stays available for scripts.
+
+## Development
+
+`nmanga web serve --reload` restarts when anything under `nmanga/` changes (including the CSS and JS,
+via `watchfiles`), rebuilt through `nmanga/web/asgi.py` from the `runtime.json` the CLI writes. Running
+jobs are stopped by the restart, so it is a development mode, not a production one. Static URLs carry
+the file's mtime, so a CSS or JS edit is never served stale.
 
 Schema changes belong in `migrations.py`: append a `Migration` with the next version and restart the
 server; existing databases apply only the missing versions, each in its own transaction.

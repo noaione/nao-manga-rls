@@ -177,31 +177,21 @@ pre,
 }
 
 /* Settings */
-.settings {
-  position: fixed;
-  inset: 0;
-  z-index: 25;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-  background: #0008;
-}
-.settings-card {
+.settings-panel {
   width: min(30rem, 100%);
-  max-height: 90vh;
-  overflow: auto;
+}
+.settings-form {
   display: grid;
   gap: 0.6rem;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
 
   & .panel-head {
-    position: sticky;
-    top: 0;
-    padding-bottom: 0.35rem;
-    background: var(--panel);
+    margin-bottom: 0.15rem;
+  }
+  & .field input[type="number"] {
+    max-width: 9rem;
+  }
+  & .field input[type="checkbox"] {
+    justify-self: start;
   }
 }
 

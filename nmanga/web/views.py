@@ -59,7 +59,7 @@ from .components import (
     pipeline_panel,
     preview_modal,
     run_fragment,
-    settings_modal,
+    settings_panel,
 )
 from .maintenance import dir_usage
 from .ops import action_catalog, parse_actions
@@ -304,15 +304,21 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
     )
 
 
-def _app_props(request: Request, user: sqlite3.Row, selected: sqlite3.Row | None) -> AppProps:
+def _app_props(
+    request: Request,
+    user: sqlite3.Row,
+    selected: sqlite3.Row | None,
+    body: ComponentType | None = None,
+) -> AppProps:
     workspaces = _db(request).list_workspaces(str(user["id"]))
     if selected is None and workspaces:
         selected = workspaces[0]
-    body: ComponentType = (
-        _workspace_body(request, selected)
-        if selected is not None
-        else html.p("Create a workspace to start.", class_="empty")
-    )
+    if body is None:
+        body = (
+            _workspace_body(request, selected)
+            if selected is not None
+            else html.p("Create a workspace to start.", class_="empty")
+        )
     return AppProps(user=user, workspaces=workspaces, selected=selected, body=body)
 
 
@@ -356,6 +362,17 @@ async def delete_workspace(ws_id: str, request: Request, user: HtmlUser) -> Resp
 async def pages(ws_id: str, request: Request, user: HtmlUser, kind: Annotated[str, Query()] = "upload") -> Response:
     workspace = _workspace(request, user, ws_id)
     return await _render(request, pages_fragment(_pages_props(request, workspace, kind)))
+
+
+@router.get("/app/ws/{ws_id}/pages-panel")
+async def pages_panel_view(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    kind: Annotated[str, Query()] = "upload",
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    return await _render(request, pages_panel(_pages_props(request, workspace, kind)))
 
 
 @router.post("/app/ws/{ws_id}/upload")
@@ -710,10 +727,21 @@ def _validate_model(raw: str) -> tuple[Path | None, str | None]:
     return candidate.resolve(), None
 
 
+async def _settings_page(request: Request, user: sqlite3.Row, props: SettingsProps) -> Response:
+    if bool(user["is_admin"]):
+        body: ComponentType = settings_panel(props)
+    else:
+        body = html.section(
+            html.div(html.h2("Server settings"), class_="panel-head"),
+            html.p("Server settings need an admin account.", class_="muted"),
+            class_="panel settings-panel",
+        )
+    return await _render(request, app_page(_app_props(request, user, None, body=body)))
+
+
 @router.get("/app/settings")
-async def settings_view(request: Request, user: HtmlUser) -> Response:
-    _admin(user)
-    return await _render(request, settings_modal(SettingsProps(settings=_settings(request))))
+async def settings_view(request: Request, user: HtmlUser, saved: Annotated[bool, Query()] = False) -> Response:
+    return await _settings_page(request, user, SettingsProps(settings=_settings(request), saved=saved))
 
 
 @router.post("/app/settings")
@@ -733,7 +761,7 @@ async def settings_save(
     if color_model.strip():
         model, model_error = await asyncio.to_thread(_validate_model, color_model)
         if model_error is not None:
-            return await _render(request, settings_modal(SettingsProps(settings=current, error=model_error)))
+            return await _render(request, settings_panel(SettingsProps(settings=current, error=model_error)))
     updated = WebSettings(
         max_storage_bytes=int(max_storage_gb * 1_000_000_000),
         max_workspaces=max(0, max_workspaces),
@@ -746,4 +774,4 @@ async def settings_save(
     )
     save_settings(_data(request), updated)
     request.app.state.settings = updated
-    return await _render(request, settings_modal(SettingsProps(settings=updated, saved=True)))
+    return _redirect("/app/settings?saved=1")
