@@ -117,6 +117,8 @@ web = [
     "htmy[rs]>=0.13.6",
     "python-multipart>=0.0.9",
     "uvicorn>=0.56",
+    # Uvicorn serves WebSockets only through one of these; the run panel streams over one.
+    "websockets>=15",
     "watchfiles>=0.24",
 ]
 
