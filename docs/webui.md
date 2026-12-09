@@ -226,11 +226,14 @@ server-side folder browser. They are admin-only, like every other feature that t
 - **Release** — series, title, volume, chapter, tags, email and a name template, previewed per page
   before anything is written, then applied to the page names, published as real files into a target
   folder, tagged, or stripped.
-- **Chapters** — load a folder, mark where each chapter starts, and split it into one folder per
-  chapter; the source folder is only read.
+- **Chapters** — load a folder and the pages appear as a strip with the boundary *between* two
+  pages as the control: click a dashed gap to start a chapter there, and the pages that open one get
+  an accent edge and a `Chapter NN` badge. The ranges update as you mark, and splitting writes one
+  folder per chapter; the source folder is only read.
 - **EPUB** — render a book's spine into pages (image-only pages are copied, the rest are screenshotted
-  with Playwright), diff two EPUBs with the changed pages and entries listed, and widen a PDF whose
-  spreads were cropped narrower than their media box.
+  with Playwright), and diff two EPUBs with the changed pages and entries listed.
+- **PDF** — widen the pages whose crop box is much narrower than their media box, which is what a
+  spread cropped to a single page looks like.
 
 ### Run history
 
