@@ -412,3 +412,30 @@ document.addEventListener("click", (event) => {
   const picker = document.getElementById("folder-picker");
   if (picker) picker.replaceChildren();
 });
+
+// ---- input panel: pick a folder on this computer ----------------------------
+//
+// A browser dialog only yields the files, so this copies them into the workspace and switches
+// the workspace back to its uploads; a server-side path cannot be read this way.
+
+document.addEventListener("change", async (event) => {
+  const input = event.target.closest?.("#local-folder");
+  if (!input || !input.files?.length) return;
+  const workspace = input.dataset.ws;
+  if (!workspace) return;
+  const files = [...input.files];
+  await uploadFiles(`/app/ws/${workspace}/upload`, files);
+  const body = new URLSearchParams({ mode: "upload" });
+  try {
+    await fetch(`/app/ws/${workspace}/input`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "X-Nmanga": "1", "content-type": "application/x-www-form-urlencoded" },
+      body,
+    });
+  } catch (error) {
+    notify(error.message);
+    return;
+  }
+  location.reload();
+});

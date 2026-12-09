@@ -346,6 +346,7 @@ pre,
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  margin-bottom: 0.75rem;
   min-width: 0;
 }
 .panel-head {
@@ -523,6 +524,10 @@ pre,
   & .btn {
     flex: 0 0 auto;
   }
+}
+.row-control .hint {
+  font-size: 0.72rem;
+  white-space: nowrap;
 }
 .check-line {
   display: flex;
