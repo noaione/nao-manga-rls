@@ -34,7 +34,7 @@ from pydantic import Field
 
 from ...autolevel import PosterizePointMethod, analyze_gray_shades, detect_nearest_bpc, posterize_image_by_bits
 from ...resizer import ResizeKernel, ResizeMode, ResizeTarget, rescale_image
-from .base import ImageResult, OpContext, OpParams, PixelOp
+from .base import ImageResult, OpContext, PixelFormatParams, PixelOp, written_format
 
 if TYPE_CHECKING:
     import gambaran
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 __all__ = ("DeblurOp", "ForceGrayOp", "PosterizeOp", "RescaleOp")
 
 
-class PosterizeParams(OpParams):
+class PosterizeParams(PixelFormatParams):
     bpc: int = Field(0, ge=0, le=8, title="Bits per channel")
     """Shades per channel; 0 detects them from the page."""
 
@@ -74,10 +74,14 @@ class PosterizeOp(PixelOp):
         if bits >= 8:
             return ImageResult(image=image)
         quantized = posterize_image_by_bits(image, num_bits=bits, method=params.method)
-        return ImageResult(image=quantized, image_format="png")
+        image_format = written_format(params)
+        if image_format != "png":
+            # The shades are indexed; only PNG carries the palette, so give an encoder real pixels.
+            quantized = quantized.convert("RGB")
+        return ImageResult(image=quantized, image_format=image_format)
 
 
-class DeblurParams(OpParams):
+class DeblurParams(PixelFormatParams):
     method: Literal["deconv", "edge"] = Field("deconv", title="Method")
     """`deconv` recovers lost detail, `edge` sharpens edges with a mask over the flat areas."""
 
@@ -122,10 +126,10 @@ class DeblurOp(PixelOp):
             threshold=params.threshold,
             overshoot=params.overshoot,
         )
-        return ImageResult(image=sharpened)
+        return ImageResult(image=sharpened, image_format=written_format(params))
 
 
-class RescaleParams(OpParams):
+class RescaleParams(PixelFormatParams):
     mode: ResizeMode = Field(ResizeMode.Width, title="Mode")
     """Which dimension is fixed, or how the page is scaled."""
 
@@ -161,7 +165,7 @@ class RescaleOp(PixelOp):
         ctx: OpContext,
     ) -> ImageResult:
         target = _target(params)
-        return ImageResult(image=rescale_image(image, target, params.kernel))
+        return ImageResult(image=rescale_image(image, target, params.kernel), image_format=written_format(params))
 
 
 def _target(params: RescaleParams) -> ResizeTarget:
@@ -189,7 +193,7 @@ def _target(params: RescaleParams) -> ResizeTarget:
     raise ValueError(f"unknown resize mode {params.mode}")
 
 
-class ForceGrayParams(OpParams):
+class ForceGrayParams(PixelFormatParams):
     mode: Literal["always", "if_color"] = Field("if_color", title="When")
     """Convert every page, or only pages that are not already grayscale."""
 
@@ -209,5 +213,5 @@ class ForceGrayOp(PixelOp):
         ctx: OpContext,
     ) -> ImageResult:
         if params.mode == "if_color" and image.mode in ("L", "LA"):
-            return ImageResult(image=image)
-        return ImageResult(image=image.convert("L"))
+            return ImageResult(image=image, image_format=written_format(params))
+        return ImageResult(image=image.convert("L"), image_format=written_format(params))

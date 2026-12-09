@@ -155,6 +155,12 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 | `spread_split` | 1 → 2 | every spread becomes two pages named `<stem>-1`/`<stem>-2`; reading direction and discarded gap |
 | `spread_join` | 1 → 1 | pairs facing pages back into spreads with `detect_spreads` |
 
+An encoder decides its own format (`jpegify` writes JPEG whatever the input was). Everything else that
+writes pixels has a `format` field — `png` by default, `keep` to stay in the input's own format, or
+`jpg`/`webp`/`jxl` — so a chain of pixel ops never re-encodes a JPEG page at every step and loses a
+generation each time. `posterize` converts its indexed output to real pixels before handing it to a
+lossy encoder.
+
 ML ops (denoise/upscale) are the next addition: they fit the same contract, with the session built in
 `prepare()`.
 
