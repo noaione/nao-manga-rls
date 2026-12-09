@@ -52,6 +52,7 @@ __all__ = (
     "PixelOp",
     "ProgressHandle",
     "copy_pages",
+    "id_of",
     "list_pages",
     "page_entries",
     "page_id",
@@ -269,6 +270,12 @@ class Page:
     path: Path
 
 
+def id_of(path: Path, names: dict[str, str]) -> str:
+    """The id of one file: its stem when the folder names files by id, else a derived one."""
+
+    return path.stem if path.stem in names else page_id(path.name)
+
+
 def page_entries(folder: Path) -> list[Page]:
     """The pages of `folder`, ordered by the name they carry rather than by id."""
 
@@ -282,7 +289,7 @@ def page_entries(folder: Path) -> list[Page]:
     pages = [
         # Stored pages are already named by id; anything else (a local folder, an old workspace)
         # gets an id derived from its name, so links stay short and stable without writing a manifest.
-        Page(path.stem if path.stem in names else page_id(path.name), names.get(path.stem, path.name), path)
+        Page(id_of(path, names), names.get(path.stem, path.name), path)
         for path in folder.iterdir()
         if path.is_file() and is_image_name(path.name)
     ]
@@ -331,7 +338,7 @@ def copy_pages(folder: Path, target: Path) -> int:
     pages = page_entries(folder)
     names = read_names(target)
     for page in pages:
-        shutil.copy2(page.path, target / page.path.name)
+        shutil.copy2(page.path, target / f"{page.id}{page.path.suffix}")
         names[page.id] = page.name
     write_names(target, names)
     return len(pages)
@@ -349,10 +356,10 @@ def write_page(source: Path, result: ImageResult, folder: Path) -> Path:
 
     suffix = f".{result.image_format}" if result.image_format else source.suffix
     # The file is keyed by page id; a split gives each half a new id of its own.
-    identifier = result.name or source.stem
+    origin = read_names(source.parent)
+    identifier = result.name or id_of(source, origin)
     target = folder / f"{identifier}{suffix}"
     names = read_names(folder)
-    origin = read_names(source.parent)
     carried = names.get(identifier) or origin.get(source.stem) or source.name
     names[identifier] = f"{result.name or carried.rsplit('.', 1)[0]}{suffix}"
     data = result.data

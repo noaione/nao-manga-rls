@@ -30,7 +30,7 @@ import shutil
 from pathlib import Path
 from typing import ClassVar
 
-from .base import MergeOp, OpContext, OpParams, list_pages
+from .base import MergeOp, OpContext, OpParams, page_entries, read_names, write_names
 
 __all__ = ("MergeOpImpl",)
 
@@ -44,15 +44,18 @@ class MergeOpImpl(MergeOp):
     def run_merge(self, sources: tuple[Path, Path], output: Path, params: OpParams, ctx: OpContext) -> None:
         output.mkdir(parents=True, exist_ok=True)
         merged: set[str] = set()
-        total = sum(len(list_pages(source)) for source in sources)
+        names = read_names(output)
+        total = sum(len(page_entries(source)) for source in sources)
         progress = ctx.progress("Merging", total)
         for source in sources:
-            for page in list_pages(source):
-                if page.name in merged:
+            for page in page_entries(source):
+                if page.id in merged:
                     ctx.log(f"{page.name} appears in both branches, keeping the first.", "warning")
                     progress.advance()
                     continue
-                shutil.copy2(page, output / page.name)
-                merged.add(page.name)
+                shutil.copy2(page.path, output / f"{page.id}{page.path.suffix}")
+                names[page.id] = page.name
+                merged.add(page.id)
                 progress.advance()
+        write_names(output, names)
         ctx.log(f"Merged {len(merged)} page(s).")

@@ -33,29 +33,13 @@ from pathlib import Path
 from typing import Any
 
 from .events import EventSink
-from .ops.base import MANIFEST
+from .ops.base import MANIFEST, copy_pages
 from .ops.graph import run_graph
 from .ops.pipeline import PipelineCancelledError
 from .ops.registry import OPS_TABLE
 from .paths import is_image_name
 
 __all__ = ("main",)
-
-
-def _copy_pages(source: Path, target: Path) -> int:
-    """Copy the uploaded pages into the run's working folder."""
-
-    copied = 0
-    if not source.is_dir():
-        return copied
-    for page in sorted(source.iterdir()):
-        if page.is_file() and page.name == MANIFEST:
-            shutil.copy2(page, target / page.name)
-            continue
-        if page.is_file() and is_image_name(page.name):
-            shutil.copy2(page, target / page.name)
-            copied += 1
-    return copied
 
 
 def _publish(source: Path, target: Path) -> int:
@@ -124,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         base = work / f"vol{index}"
         staged = base / "input"
         staged.mkdir(parents=True, exist_ok=True)
-        copied = _copy_pages(Path(volume["path"]), staged)
+        copied = copy_pages(Path(volume["path"]), staged)
         sink.emit("log", level="info", message=f"Loaded {copied} page(s) from {label}")
         try:
             result = run_graph(
