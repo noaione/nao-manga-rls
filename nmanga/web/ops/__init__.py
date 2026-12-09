@@ -22,16 +22,20 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# The Web UI ops: image-in/image-out steps, the folder step, and the runner.
+# The Web UI ops: the step kinds, the registry and the graph runner.
 
 from __future__ import annotations
 
-from .pipeline import PipelineCancelledError, run_pipeline
-from .registry import action_catalog, parse_actions
+from .graph import default_graph, linear_graph, parse_graph, run_graph
+from .pipeline import PipelineCancelledError
+from .registry import OPS_TABLE, action_catalog
 
 __all__ = (
+    "OPS_TABLE",
     "PipelineCancelledError",
     "action_catalog",
-    "parse_actions",
-    "run_pipeline",
+    "default_graph",
+    "linear_graph",
+    "parse_graph",
+    "run_graph",
 )

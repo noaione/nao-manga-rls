@@ -43,8 +43,8 @@ from .components import (
     AnalysisProps,
     AppProps,
     AuthProps,
+    GraphProps,
     PagesProps,
-    PipelineProps,
     PreviewProps,
     RunProps,
     SettingsProps,
@@ -63,8 +63,10 @@ from .components import (
     settings_panel,
 )
 from .maintenance import dir_usage
-from .ops import action_catalog, parse_actions
+from .ops import action_catalog
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
+from .ops.graph import layout, parse_graph
+from .ops.registry import OPS_TABLE
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .settings import WebSettings, save_settings
 from .storage import extract_archive, list_pages, make_thumb, receive_upload, validate_folder
@@ -97,6 +99,10 @@ htmy = HTMY(request_processors=[_web_context])
 
 async def _render(request: Request, component: Component) -> HTMLResponse:
     return HTMLResponse(await htmy.render_component(component, request))
+
+
+async def _render_component(request: Request, component: Component) -> str:
+    return await htmy.render_component(component, request)
 
 
 def _require_user(request: Request) -> sqlite3.Row:
@@ -250,19 +256,6 @@ def _run_props(
     return RunProps(workspace=workspace, run=run, events=events, active=active, error=error)
 
 
-def _pipeline_props(request: Request, workspace: sqlite3.Row, error: str | None = None) -> PipelineProps:
-    return PipelineProps(
-        workspace=workspace,
-        catalog=action_catalog(),
-        draft=_db(request).get_pipeline(str(workspace["id"])),
-        error=error,
-    )
-
-
-def _pipeline_component(request: Request, workspace: sqlite3.Row, error: str | None = None) -> ComponentType:
-    return pipeline_panel(_pipeline_props(request, workspace, error), run_fragment(_run_props(request, workspace)))
-
-
 def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
     ws_id = str(workspace["id"])
     topbar = html.header(
@@ -297,7 +290,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
     return html.div(
         topbar,
         html.div(
-            _pipeline_component(request, workspace),
+            _graph_component(request, workspace),
             pages_panel(_pages_props(request, workspace)),
             analysis,
             class_="workspace",
@@ -534,7 +527,7 @@ async def analyze(
     )
 
 
-# MARK: Pipeline
+# MARK: Graph
 
 
 def _catalog() -> dict[str, dict[str, Any]]:
@@ -593,14 +586,59 @@ def _defaults(schema: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
-async def _render_component(request: Request, component: Component) -> str:
-    return await htmy.render_component(component, request)
+def _graph_of(request: Request, ws_id: str) -> dict[str, Any]:
+    return _db(request).get_graph(ws_id)
+
+
+def _save(request: Request, ws_id: str, graph: dict[str, Any]) -> None:
+    _db(request).set_graph(ws_id, graph)
+
+
+def _node(graph: dict[str, Any], node_id: str) -> dict[str, Any] | None:
+    for entry in graph.get("nodes", []):
+        if entry.get("id") == node_id:
+            return entry
+    return None
+
+
+def _edge_into(graph: dict[str, Any], node_id: str, port: int) -> dict[str, Any] | None:
+    for edge in graph.get("edges", []):
+        if edge.get("dst") == node_id and int(edge.get("dst_port", 0)) == port:
+            return edge
+    return None
+
+
+def _drop_edges(graph: dict[str, Any], *, node_id: str | None = None, edge: dict[str, Any] | None = None) -> None:
+    def keep(candidate: dict[str, Any]) -> bool:
+        if edge is not None and candidate == edge:
+            return False
+        return node_id is None or (candidate.get("src") != node_id and candidate.get("dst") != node_id)
+
+    graph["edges"] = [candidate for candidate in graph.get("edges", []) if keep(candidate)]
+
+
+def _graph_component(request: Request, workspace: sqlite3.Row, error: str | None = None) -> ComponentType:
+    graph = _graph_of(request, str(workspace["id"]))
+    try:
+        positions = layout(parse_graph(graph, OPS_TABLE, strict=False), OPS_TABLE)
+    except ValueError:
+        positions = {}
+    return pipeline_panel(
+        GraphProps(
+            workspace=workspace,
+            catalog=action_catalog(),
+            graph=graph,
+            positions=positions,
+            error=error,
+        ),
+        run_fragment(_run_props(request, workspace)),
+    )
 
 
 @router.get("/app/ws/{ws_id}/pipeline")
 async def pipeline_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
     workspace = _workspace(request, user, ws_id)
-    return await _render(request, _pipeline_component(request, workspace))
+    return await _render(request, _graph_component(request, workspace))
 
 
 @router.post("/app/ws/{ws_id}/pipeline/add")
@@ -608,82 +646,125 @@ async def pipeline_add(ws_id: str, request: Request, user: HtmlUser, kind: Annot
     workspace = _workspace(request, user, ws_id)
     catalog = _catalog()
     if kind not in catalog:
-        return await _render(request, _pipeline_component(request, workspace, "unknown step"))
-    draft = _db(request).get_pipeline(ws_id)
-    draft.append({"kind": kind, "values": _defaults(catalog[kind].get("schema", {}))})
-    _db(request).set_pipeline(ws_id, draft)
-    return await _render(request, _pipeline_component(request, workspace))
+        return await _render(request, _graph_component(request, workspace, "unknown step"))
+    graph = _graph_of(request, ws_id)
+    node_id = f"n{max(len(graph.get('nodes', [])), 1)}"
+    while _node(graph, node_id) is not None:
+        node_id = f"{node_id}x"
+    graph.setdefault("nodes", []).append({
+        "id": node_id,
+        "kind": kind,
+        "values": _defaults(catalog[kind].get("schema", {})),
+    })
+    _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace))
 
 
 @router.post("/app/ws/{ws_id}/pipeline/remove")
-async def pipeline_remove(ws_id: str, request: Request, user: HtmlUser, index: Annotated[int, Form()]) -> Response:
+async def pipeline_remove(ws_id: str, request: Request, user: HtmlUser, node: Annotated[str, Form()]) -> Response:
     workspace = _workspace(request, user, ws_id)
-    draft = _db(request).get_pipeline(ws_id)
-    if 0 <= index < len(draft):
-        draft.pop(index)
-        _db(request).set_pipeline(ws_id, draft)
-    return await _render(request, _pipeline_component(request, workspace))
+    graph = _graph_of(request, ws_id)
+    entry = _node(graph, node)
+    catalog = _catalog()
+    error: str | None = None
+    if entry is None or node in ("source", "output"):
+        error = "that node cannot be removed"
+    elif entry["kind"] in catalog and (
+        catalog[entry["kind"]].get("inputs", 1) != 1 or catalog[entry["kind"]].get("outputs", 1) != 1
+    ):
+        error = "only single-input steps can be removed"
+    else:
+        into = _edge_into(graph, node, 0)
+        out = next(
+            (edge for edge in graph.get("edges", []) if edge.get("src") == node and int(edge.get("src_port", 0)) == 0),
+            None,
+        )
+        _drop_edges(graph, node_id=node)
+        graph["nodes"] = [item for item in graph["nodes"] if item.get("id") != node]
+        if into is not None and out is not None:
+            graph["edges"].append({
+                "src": into["src"],
+                "src_port": into.get("src_port", 0),
+                "dst": out["dst"],
+                "dst_port": out.get("dst_port", 0),
+            })
+        _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace, error))
 
 
-@router.post("/app/ws/{ws_id}/pipeline/move")
-async def pipeline_move(
+@router.post("/app/ws/{ws_id}/pipeline/connect")
+async def pipeline_connect(
     ws_id: str,
     request: Request,
     user: HtmlUser,
-    index: Annotated[int, Form()],
-    delta: Annotated[int, Form()],
+    src: Annotated[str, Form()],
+    dst: Annotated[str, Form()] = "",
+    dst_port: Annotated[int, Form()] = 0,
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    draft = _db(request).get_pipeline(ws_id)
-    if 0 <= index < len(draft):
-        step = draft.pop(index)
-        draft.insert(max(0, min(len(draft), index + delta)), step)
-        _db(request).set_pipeline(ws_id, draft)
-    return await _render(request, _pipeline_component(request, workspace))
+    graph = _graph_of(request, ws_id)
+    src_node, _, src_port_text = src.partition(":")
+    src_port = int(src_port_text or 0)
+    src = src_node
+    error: str | None = None
+    if src == dst or _node(graph, src) is None or _node(graph, dst) is None:
+        error = "that connection is not possible"
+    else:
+        existing = _edge_into(graph, dst, dst_port)
+        if existing is not None:
+            _drop_edges(graph, edge=existing)
+        new_edge = {"src": src, "src_port": src_port, "dst": dst, "dst_port": dst_port}
+        graph.setdefault("edges", []).append(new_edge)
+        try:
+            parse_graph(graph, OPS_TABLE, strict=False)
+        except ValueError as exc:
+            _drop_edges(graph, edge=new_edge)
+            error = str(exc)
+        else:
+            _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace, error))
 
 
-@router.post("/app/ws/{ws_id}/pipeline/reorder")
-async def pipeline_reorder(
+@router.post("/app/ws/{ws_id}/pipeline/position")
+async def pipeline_position(
     ws_id: str,
     request: Request,
     user: HtmlUser,
-    source: Annotated[int, Form(alias="from")],
-    target: Annotated[int, Form(alias="to")],
+    node: Annotated[str, Form()],
+    x: Annotated[float, Form()],
+    y: Annotated[float, Form()],
 ) -> Response:
-    workspace = _workspace(request, user, ws_id)
-    draft = _db(request).get_pipeline(ws_id)
-    if 0 <= source < len(draft):
-        step = draft.pop(source)
-        draft.insert(max(0, min(len(draft), target)), step)
-        _db(request).set_pipeline(ws_id, draft)
-    return await _render(request, _pipeline_component(request, workspace))
+    _workspace(request, user, ws_id)
+    graph = _graph_of(request, ws_id)
+    entry = _node(graph, node)
+    if entry is not None:
+        entry["x"] = round(x, 1)
+        entry["y"] = round(y, 1)
+        _save(request, ws_id, graph)
+    return HTMLResponse("")
 
 
-@router.post("/app/ws/{ws_id}/pipeline/step")
-async def pipeline_step(ws_id: str, request: Request, user: HtmlUser) -> Response:
+@router.post("/app/ws/{ws_id}/pipeline/node")
+async def pipeline_node(ws_id: str, request: Request, user: HtmlUser) -> Response:
     workspace = _workspace(request, user, ws_id)
     form = await request.form()
-    try:
-        index = int(str(form.get("index", "-1")))
-    except ValueError:
-        return await _render(request, _pipeline_component(request, workspace, "invalid step"))
-    draft = _db(request).get_pipeline(ws_id)
-    if not 0 <= index < len(draft):
-        return await _render(request, _pipeline_component(request, workspace, "invalid step"))
-    catalog = _catalog()
-    step = draft[index]
-    schema = catalog.get(str(step["kind"]), {}).get("schema", {})
-    values = dict(step.get("values", {}))
+    node_id = str(form.get("node", ""))
+    graph = _graph_of(request, ws_id)
+    entry = _node(graph, node_id)
+    if entry is None:
+        return await _render(request, _graph_component(request, workspace, "unknown node"))
+    schema = _catalog().get(str(entry["kind"]), {}).get("schema", {})
+    values = dict(entry.get("values", {}))
     try:
         for key, prop in schema.get("properties", {}).items():
             if key in ("kind", "conditions"):
                 continue
             values[key] = _coerce(schema, prop, key, form)
     except ValueError as exc:
-        return await _render(request, _pipeline_component(request, workspace, f"invalid value: {exc}"))
-    step["values"] = values
-    _db(request).set_pipeline(ws_id, draft)
-    return await _render(request, _pipeline_component(request, workspace))
+        return await _render(request, _graph_component(request, workspace, f"invalid value: {exc}"))
+    entry["values"] = values
+    _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace))
 
 
 # MARK: Runs
@@ -692,13 +773,12 @@ async def pipeline_step(ws_id: str, request: Request, user: HtmlUser) -> Respons
 @router.post("/app/ws/{ws_id}/run")
 async def start_run(ws_id: str, request: Request, user: HtmlUser) -> Response:
     workspace = _workspace(request, user, ws_id)
-    draft = _db(request).get_pipeline(ws_id)
-    actions = [{"kind": step.get("kind"), "values": step.get("values", {})} for step in draft]
+    graph = _db(request).get_graph(ws_id)
     try:
-        parse_actions(actions)
+        parse_graph(graph, OPS_TABLE)
     except ValueError as exc:
         return await _render(request, run_fragment(_run_props(request, workspace, run=None, error=str(exc))))
-    run_id = _db(request).create_run(ws_id, json.dumps(actions))
+    run_id = _db(request).create_run(ws_id, json.dumps(graph))
     request.app.state.manager.enqueue(run_id)
     return await _render(request, run_fragment(_run_props(request, workspace, _db(request).get_run(run_id))))
 

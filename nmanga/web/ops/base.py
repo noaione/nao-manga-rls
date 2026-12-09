@@ -122,6 +122,9 @@ class OpContext:
 
     sink: Any
     cancel_file: Path | None = None
+    color_model: Path | None = None
+    color_fast: bool = True
+    color_threads: int = 4
     _tasks: int = 0
 
     def cancelled(self) -> bool:
@@ -165,6 +168,40 @@ class PixelOp(abc.ABC):
         """Process one decoded page; `source` is where it came from."""
 
 
+class SplitOp(abc.ABC):
+    """A step that sorts one input folder into two output folders."""
+
+    kind: ClassVar[str]
+    title: ClassVar[str]
+    description: ClassVar[str] = ""
+    params: ClassVar[type[OpParams]]
+    ports: ClassVar[tuple[str, str]] = ("A", "B")
+    """What the two outputs hold, in port order."""
+
+    @abc.abstractmethod
+    def run_split(
+        self,
+        source: Path,
+        outputs: tuple[Path, Path],
+        params: Any,
+        ctx: OpContext,
+    ) -> None:
+        """Sort every page of `source` into `outputs[0]` or `outputs[1]`."""
+
+
+class MergeOp(abc.ABC):
+    """A step that joins two input folders into one."""
+
+    kind: ClassVar[str]
+    title: ClassVar[str]
+    description: ClassVar[str] = ""
+    params: ClassVar[type[OpParams]]
+
+    @abc.abstractmethod
+    def run_merge(self, sources: tuple[Path, Path], output: Path, params: Any, ctx: OpContext) -> None:
+        """Copy every page of both `sources` into `output`."""
+
+
 class FolderOp(abc.ABC):
     """A step that works on the folder as a whole."""
 
@@ -191,6 +228,24 @@ def list_pages(folder: Path) -> list[Path]:
         [page for page in folder.iterdir() if page.is_file() and is_image_name(page.name)],
         key=lambda page: page.name,
     )
+
+
+def copy_pages(folder: Path, target: Path) -> int:
+    """
+    Copy every page of `folder` into `target`.
+
+    :param folder: The folder to read
+    :param target: The folder to fill
+    :return: How many pages were copied
+    """
+
+    import shutil
+
+    target.mkdir(parents=True, exist_ok=True)
+    pages = list_pages(folder)
+    for page in pages:
+        shutil.copy2(page, target / page.name)
+    return len(pages)
 
 
 def write_page(source: Path, result: ImageResult, folder: Path) -> Path:
