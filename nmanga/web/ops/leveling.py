@@ -41,7 +41,7 @@ from ...autolevel import (
     gamma_correction,
     resolve_book_peaks,
 )
-from .base import ImageResult, OpContext, OpParams, PixelOp
+from .base import ImageResult, OpContext, PixelFormatParams, PixelOp, written_format
 
 if TYPE_CHECKING:
     import gambaran
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 __all__ = ("AutolevelOp", "AutolevelParams", "ManualLevelOp", "ManualLevelParams")
 
 
-class AutolevelParams(OpParams):
+class AutolevelParams(PixelFormatParams):
     """How the peaks are found and applied."""
 
     upper_limit: int = Field(64, ge=1, le=255, title="Peak search limit")
@@ -113,10 +113,10 @@ class AutolevelOp(PixelOp):
         prepared: Any,
         ctx: OpContext,
     ) -> ImageResult:
-        return ImageResult(image=_level(source, image, params, prepared))
+        return ImageResult(image=_level(source, image, params, prepared), image_format=written_format(params))
 
 
-class ManualLevelParams(OpParams):
+class ManualLevelParams(PixelFormatParams):
     """Fixed endpoints, the same on every page."""
 
     black: float = Field(0.0, ge=0.0, le=255.0, title="Black point")
@@ -147,7 +147,10 @@ class ManualLevelOp(PixelOp):
         prepared: Any,
         ctx: OpContext,
     ) -> ImageResult:
-        return ImageResult(image=apply_levels(image, params.black, params.white, params.gamma))
+        return ImageResult(
+            image=apply_levels(image, params.black, params.white, params.gamma),
+            image_format=written_format(params),
+        )
 
 
 def _level(source: Path, image: gambaran.Image, params: AutolevelParams, prepared: Any) -> gambaran.Image:

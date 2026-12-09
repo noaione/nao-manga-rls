@@ -41,11 +41,13 @@ from .base import (
     ImageResult,
     OpContext,
     OpParams,
+    PixelFormatParams,
     PixelOp,
     list_pages,
     load_page,
     read_names,
     write_names,
+    written_format,
 )
 
 if TYPE_CHECKING:
@@ -54,7 +56,7 @@ if TYPE_CHECKING:
 __all__ = ("SpreadJoinOp", "SpreadSplitOp")
 
 
-class SpreadSplitParams(OpParams):
+class SpreadSplitParams(PixelFormatParams):
     direction: Literal["rtl", "ltr"] = Field("rtl", title="Reading direction")
     """Which of the two halves comes first."""
 
@@ -77,9 +79,10 @@ class SpreadSplitOp(PixelOp):
         ctx: OpContext,
     ) -> ImageResult | list[ImageResult]:
         left, right = split_spreads(image, SpreadDirection(params.direction), params.gap)
+        image_format = written_format(params)
         return [
-            ImageResult(image=left, name=f"{source.stem}-1"),
-            ImageResult(image=right, name=f"{source.stem}-2"),
+            ImageResult(image=left, name=f"{source.stem}-1", image_format=image_format),
+            ImageResult(image=right, name=f"{source.stem}-2", image_format=image_format),
         ]
 
 

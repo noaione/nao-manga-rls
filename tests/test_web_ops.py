@@ -192,6 +192,56 @@ def test_force_gray_converts_every_page(tmp_path: Path):
     assert open_image(_page(folder, "p01.png")).mode == "L"
 
 
+def test_a_pixel_op_writes_png_so_a_jpeg_is_not_re_encoded(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    save_image(gambaran.new("RGB", (40, 60), (250, 250, 250)), work / "input" / "p01.jpg", "jpg")
+
+    folder = run_graph(
+        work,
+        _chain([{"kind": "manual_level", "values": {"black": 10, "white": 240}}]),
+        OPS_TABLE,
+        _Sink(),
+    )
+
+    assert _names(folder) == ["p01.png"]
+
+
+def test_a_pixel_op_can_keep_the_input_format(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    save_image(gambaran.new("RGB", (40, 60), (250, 250, 250)), work / "input" / "p01.jpg", "jpg")
+
+    folder = run_graph(
+        work,
+        _chain([{"kind": "manual_level", "values": {"black": 10, "white": 240, "format": "keep"}}]),
+        OPS_TABLE,
+        _Sink(),
+    )
+
+    assert _names(folder) == ["p01.jpg"]
+
+
+def test_an_encoder_still_decides_the_output_format(tmp_path: Path):
+    folder, _ = _run(
+        tmp_path,
+        [
+            {"kind": "posterize", "values": {"bpc": 4, "format": "webp"}},
+            {"kind": "jpegify", "values": {"quality": 80}},
+        ],
+    )
+
+    assert _names(folder) == ["p01.jpg", "p02.jpg", "p03.jpg"]
+
+
+def test_posterize_can_write_a_lossy_format(tmp_path: Path):
+    # The shades are indexed, so anything but PNG needs real pixels or the encoder refuses it.
+    folder, events = _run(tmp_path, [{"kind": "posterize", "values": {"bpc": 3, "format": "webp"}}])
+
+    assert _names(folder) == ["p01.webp", "p02.webp", "p03.webp"]
+    assert not [event for event in events if event.get("level") == "warning"]
+
+
 def test_encoders_change_the_extension(tmp_path: Path):
     folder, _ = _run(tmp_path, [{"kind": "jpegify", "values": {"quality": 80}}])
     assert _names(folder) == ["p01.jpg", "p02.jpg", "p03.jpg"]

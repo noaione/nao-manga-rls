@@ -31,7 +31,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -49,6 +49,8 @@ __all__ = (
     "OpParams",
     "Page",
     "PageCancelledError",
+    "PixelFormat",
+    "PixelFormatParams",
     "PixelOp",
     "ProgressHandle",
     "copy_pages",
@@ -60,6 +62,7 @@ __all__ = (
     "resolve_page",
     "write_names",
     "write_page",
+    "written_format",
 )
 
 
@@ -78,6 +81,16 @@ class OpParams(BaseModel):
 
     threads: int = Field(DEFAULT_THREADS, ge=1, title="Threads")
     """Pages processed at once."""
+
+
+PixelFormat = Literal["png", "keep", "jpg", "webp", "jxl"]
+
+
+class PixelFormatParams(OpParams):
+    """Params for an op that only changes pixels, so the page has to be written back out."""
+
+    format: PixelFormat = Field("png", title="Write as")
+    """`png` keeps a chain lossless; `keep` writes whatever the page came in as."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +361,12 @@ def copy_pages(folder: Path, target: Path) -> int:
         names[page.id] = page.name
     write_names(target, names)
     return len(pages)
+
+
+def written_format(params: PixelFormatParams) -> str | None:
+    """The format a pixel op asks for, or None to keep whatever the page came in as."""
+
+    return None if params.format == "keep" else params.format
 
 
 def write_page(source: Path, result: ImageResult, folder: Path) -> Path:
