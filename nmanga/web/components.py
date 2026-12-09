@@ -1445,15 +1445,14 @@ def chapters_panel(props: ChaptersProps) -> ComponentType:
             html.div(
                 html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
                 html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
-                class_="row",
+                class_="row chapter-actions",
             ),
             html.p(props.message, class_="ok") if props.message else None,
-            class_="chapter-actions",
+            html.div(*rows, class_="chapter-list"),
             hx_post=f"/app/ws/{ws_id}/chapters",
             hx_target="#chapters",
             hx_swap="outerHTML",
         ),
-        html.div(*rows, class_="chapter-list"),
         id="chapters",
         class_="panel chapters-panel",
     )
@@ -1506,7 +1505,24 @@ def release_panel(props: ReleaseProps) -> ComponentType:
         )
 
     fields: list[ComponentType] = [
-        html.input_(type="hidden", name="folder", value=props.folder),
+        html.div(
+            html.label("From", for_="release-folder"),
+            html.div(
+                html.select(
+                    html.option(
+                        "Output", value="output", selected=XBool.true if props.folder == "output" else XBool.false
+                    ),
+                    html.option(
+                        "Input", value="upload", selected=XBool.true if props.folder == "upload" else XBool.false
+                    ),
+                    name="folder",
+                    id="release-folder",
+                    class_="control",
+                ),
+                class_="",
+            ),
+            class_="input-row",
+        ),
         text_field("Series", "series", props.series, "Manga Title"),
         text_field("Title", "title", props.title, "Optional subtitle"),
         text_field("Volume", "volume", props.volume, "1"),
