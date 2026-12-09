@@ -13,6 +13,9 @@
 - Web UI spread ops — `spread_split` turns each spread into two pages on two outputs and `spread_join` pairs facing pages back into one, so spreads are handled inside a run instead of a separate CLI pass
 - Web UI local preview — pages read from a local folder get thumbnails, the preview modal and the analysis reports, each per volume and compared against the same page of that volume's input folder
 - Web UI wire detach — connected inputs show the source wire and an `×` that removes just that wire, instead of deleting the node to re-wire it
+- Web UI preview controls — the preview zooms about the pointer with `+`/`-`/`1:1`/Fit and pans by dragging, and the comparison line follows the image so you can drag it anywhere or send it back to the middle, instead of picking between two fixed sizes
+- Web UI preview scroll lock — opening a page locks the page behind it and closing it restores the scroll position, so the full-screen viewer no longer scrolls the workspace underneath
+- Web UI modules — the shell scripts are split into ES modules under `static/js/` (canvas, pages, input, preview), so one part can change without reading the whole file
 
 **Changes**
 - Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host

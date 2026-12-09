@@ -80,6 +80,18 @@ from .views import router as views_router
 from .volumes import media_dir
 
 STATIC = Path(__file__).parent / "static"
+
+
+class _StaticFiles(StaticFiles):
+    """Static files that revalidate: modules import each other, so only the entry is stamped."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["cache-control"] = "no-cache"
+        return response
+
+
 TERMINAL = frozenset({"done", "failed", "cancelled"})
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; "
@@ -577,5 +589,5 @@ def create_app(
         )
 
     app.include_router(views_router)
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", _StaticFiles(directory=STATIC), name="static")
     return app

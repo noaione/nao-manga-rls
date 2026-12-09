@@ -32,8 +32,11 @@ second implementation of them.
   them into place. Run progress polls a fragment once a second; terminal runs fire `pages-changed`.
 - **No app shell before login.** `GET /` renders either setup or login. The shell only exists after a
   valid session, so there is no hidden signed-in DOM to leak.
-- **JS.** `preview.js` still does the DPR/canvas math and the before/after slider; `preview-resize.js`
-  is its worker. Everything else is server-rendered.
+- **JS.** ES modules under `static/js/`, loaded as one `type="module"` entry (`app.js`) that imports
+  the rest: `core.js` (toast, form POST), `pages.js` (drop-to-upload), `input.js` (folder picker),
+  `graph/` (canvas view, dragging, palette) and `preview.js` (+ `preview-worker.js`). Static files are
+  served with `cache-control: no-cache`, so a module edit is picked up on reload. Everything else is
+  server-rendered.
 
 ## Feature coverage
 
@@ -84,7 +87,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/ops/optimize.py` | `optimize`, the folder step. |
 | `nmanga/web/ops/spreads.py` | `spread_split` (page → two pages) and `spread_join` (facing pages → one spread). |
 | `nmanga/web/ops/analyze.py` | Read-only page sizes, non-gray and broken-page reports. |
-| `nmanga/web/static/` | `app.css`, `preview.js`, `preview-resize.js` (worker), and the vendored `vendor/htmx.min.js`. |
+| `nmanga/web/static/` | `app.css`, the `js/` module tree (`app.js` entry, `core.js`, `pages.js`, `input.js`, `graph/`, `preview.js`, `preview-worker.js`), and the vendored `vendor/htmx.min.js`. |
 
 The other feature adapters (`split`, `release`, `pack`, `archive`, `ml`, `analyze`) are planned
 additions to the same catalog: each will declare its inputs and call the matching library functions.
@@ -181,11 +184,17 @@ page at the right number of **device** pixels and letting the user compare versi
 
 ### Before/after
 
-- Three modes: single, side-by-side, and a slider overlay; a draggable divider drives
-  `clip-path: inset(...)` on the "before" layer. Both panes share zoom and scroll so the divider lines
-  up. Keyboard: arrows/PageUp/PageDown/Home/End on the divider, `c` toggles compare.
+- Two modes: the "after" page alone, or a slider overlay where the before layer is clipped with
+  `clip-path: inset(...)` at the wiper's position. The wiper sits inside the page box, so it stays
+  glued to the image while zooming and panning; drag the line to move it, double-click it or press
+  **Centre** to put it back at 50%.
+- Wheel zooms about the pointer, `+`/`-` zoom about the centre, **Fit** resets zoom and pan, **1:1**
+  shows actual pixels, and dragging the stage pans (clamped to the page edges). The page is repainted
+  at the final zoom once a gesture settles, so zooming stays smooth on large scans. Keyboard:
+  `+`/`-`, `0` for fit, `1` for actual pixels, `Esc` to close.
 - The server supplies the pair: the output page and the matching upload page, carried on the modal's
-  data attributes and loaded by `preview.js`.
+  data attributes and loaded by `preview.js`. Opening the modal locks page scrolling; closing it
+  restores the scroll position.
 - The upload stays immutable and the run publishes into `output/`, so the first comparison is always
   upload vs. output. Per-step snapshots (`steps/<kind-n>/`, hardlinks where possible) are a planned
   addition, which would let the editor compare any two steps.
