@@ -722,15 +722,27 @@ def pipeline_panel(props: GraphProps, run: ComponentType | None = None) -> Compo
     return html.section(
         html.div(
             html.h2("Pipeline"),
-            html.span("Add a step · drag nodes to move · drag a wire from an output onto an input", class_="muted"),
+            html.div(
+                html.button("-", type="button", class_="btn tiny", id="graph-zoom-out", title="Zoom out"),
+                html.span("100%", class_="muted", id="graph-zoom-label"),
+                html.button("+", type="button", class_="btn tiny", id="graph-zoom-in", title="Zoom in"),
+                html.button("Fit", type="button", class_="btn tiny", id="graph-fit", title="Fit the graph"),
+                html.span("drag empty space to pan · drag a node to move · drag a wire to connect", class_="muted"),
+                class_="graph-tools",
+            ),
             class_="panel-head",
         ),
         html.div(*palette, class_="palette"),
         html.div(
-            html.svg(class_="graph-wires", id="graph-wires"),
-            *cards,
-            id="graph-canvas",
-            class_="graph-canvas",
+            html.div(
+                html.svg(class_="graph-wires", id="graph-wires"),
+                *cards,
+                id="graph-world",
+                class_="graph-world",
+            ),
+            id="graph-viewport",
+            class_="graph-viewport",
+            data_ws=ws_id,
         ),
         html.script(json.dumps(props.graph.get("edges", [])), type="application/json", id="graph-edges"),
         *_seq(html.p(props.error, class_="error") if props.error else None, run),

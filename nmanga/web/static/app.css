@@ -489,19 +489,46 @@ pre,
 #pipeline {
   grid-column: 1 / -1;
 }
-.graph-canvas {
+.graph-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+
+  & .muted:last-child {
+    margin-left: 0.5rem;
+    font-size: 0.75rem;
+  }
+}
+.graph-viewport {
   position: relative;
-  min-height: 22rem;
-  overflow: auto;
+  height: 30rem;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
+  cursor: grab;
+  touch-action: none;
+
+  &.panning {
+    cursor: grabbing;
+  }
+}
+.graph-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
 }
 .graph-wires {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
+  top: 0;
+  left: 0;
   overflow: visible;
+  pointer-events: none;
 
   & path {
     fill: none;
@@ -516,6 +543,7 @@ pre,
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   font-size: 0.8rem;
+  box-shadow: 0 1px 3px #0002;
 
   &.node-source,
   &.node-output {
@@ -580,6 +608,11 @@ pre,
   }
 }
 .port-chip {
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.7rem;
   cursor: crosshair;
 
   &:hover {
@@ -605,13 +638,6 @@ pre,
   gap: 0.3rem;
   padding: 0.25rem 0.5rem;
   border-top: 1px solid var(--line);
-}
-.port-chip {
-  padding: 0.05rem 0.4rem;
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 0.7rem;
 }
 
 /* Run */
