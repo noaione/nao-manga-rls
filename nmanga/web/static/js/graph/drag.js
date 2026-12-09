@@ -87,6 +87,8 @@ export function initDrag() {
       wiring = { temp, src: `${node.dataset.node}:${chip.dataset.port || "0"}`, from: outAnchor(node, chip.dataset.port) };
       return;
     }
+    // A node's own controls keep their clicks; only the empty canvas starts a pan.
+    if (event.target.closest(".gnode")) return;
     if (!p.viewport.contains(event.target)) return;
     event.preventDefault();
     pan = { x: event.clientX, y: event.clientY, vx: view.x, vy: view.y };
