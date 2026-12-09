@@ -49,10 +49,10 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray, broken-page and color reports for the selected folder; Color uses the goresan pack from `--color-model`. |
 | Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak), posterize, rescale, grayscale, encoders and optimize. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
-| Archive Processing | `epub`, `pdf` | Archive-in/archive-out: EPUB `extract`/`merge-images`/`diff`/`render`, PDF `expand`/`wide`. |
-| Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | Naming/metadata ops; the series/volume panel supplies the `context` these need. |
+| Archive Processing | `epub`, `pdf` | The Export page builds an EPUB from a folder and widens cropped PDF spreads; `diff`/`render`/`extract` stay CLI-only. |
+| Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | The Release page holds the fields and does the renaming, tagging and stripping; `releases`/`timewizard` stay CLI-only. |
 | Packing Utilities | `pack`, `packepub`, `packcomment` | Archive outputs built from pages + context (filenames, tags). |
-| Splitting Utilities | `autosplit`, `manualsplit`, `merge` | The visual chapter editor over `chapter_split`, plus chapter merge. |
+| Splitting Utilities | `autosplit`, `manualsplit`, `merge` | The visual chapter editor marks boundaries and splits into folders; `autosplit` heuristics stay CLI-only. |
 | Image Utilities | `forcegray`, `posterize`, `posterize2`, `rescale`, `rescale2`, `jpegify`, `jxlify`, `spreads`, `optimize`, `mixmatch`, `imops` | Covered by the op chain where an equivalent exists; the rest are still CLI-only. |
 | Configuration | `config`, `install-completion`, `version` | CLI-only; the web app shows `version` in its footer and leaves config to the admin. |
 
@@ -212,6 +212,26 @@ page at the right number of **device** pixels and letting the user compare versi
 - A run normalises what it touches: staging a volume copies each page to `<id>.<ext>` and writes the
   manifest, and every op writes through the same rule, so a local page keeps its id from Input
   through each step to Output.
+
+### Release, chapters, exports and history
+
+- **Release** (`/app/ws/<id>/release`) keeps series, title, volume, chapter, tags, email and a name
+  template on the workspace. A template renders per page (`{series} {volume:02d} {page:03d}`,
+  `{name}`, `{ext}` are available); the preview table shows every rename and why one cannot be used,
+  collisions included. Applying writes the names into the page map, so ids and previews keep working;
+  **Publish files** copies the pages out under those names for a finished folder.
+- **Chapters** (`/app/ws/<id>/chapters`) lists the folder's pages with a thumbnail each and lets a
+  boundary be marked between any two of them; the ranges update as you mark. Splitting copies each
+  chapter into `chapters/<NN>/` with the pages' names, leaving the originals untouched.
+- **Export** (`/app/ws/<id>/export`) builds an EPUB from a folder (titled from the release fields)
+  and fixes a PDF whose spreads were cropped narrower than their media box. Files land in the
+  workspace's `exports/` with a download link.
+- **History** (`/app/ws/<id>/history`) lists the last thirty runs with their state, step count and the
+  node they ran to, shows any run's log, and can put that run's graph back into the pipeline. It only
+  ever restores the graph: pages, snapshots and output are cleared between runs.
+- A node can be duplicated, and the whole graph can be downloaded as JSON and loaded again, which is
+  how a layout moves between workspaces. Every edit is undoable (buttons or `ctrl+z`,
+  `ctrl+shift+z`), thirty states deep.
 
 ### Steps and paging
 
