@@ -43,6 +43,7 @@ from .components import (
     AnalysisProps,
     AppProps,
     AuthProps,
+    BrowseProps,
     GraphProps,
     InputProps,
     PagesProps,
@@ -55,6 +56,7 @@ from .components import (
     app_page,
     auth_card,
     auth_page,
+    folder_browser,
     input_panel,
     pages_fragment,
     pages_panel,
@@ -300,6 +302,19 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 type="file",
                 name="file",
                 multiple=XBool.true,
+                hidden=XBool.true,
+                hx_post=f"/app/ws/{ws_id}/upload",
+                hx_encoding="multipart/form-data",
+                hx_target="#pages",
+                hx_swap="outerHTML",
+                hx_trigger="change",
+            ),
+            html.label("Pick folder", for_="folder-input", class_="btn"),
+            html.input_(
+                id="folder-input",
+                type="file",
+                multiple=XBool.true,
+                webkitdirectory="true",
                 hidden=XBool.true,
                 hx_post=f"/app/ws/{ws_id}/upload",
                 hx_encoding="multipart/form-data",
@@ -856,6 +871,33 @@ def _validate_output_folder(raw: str, source: Path) -> Path:
     if resolved == source:
         raise ValueError("the output folder must differ from the input folder")
     return resolved
+
+
+def _browse_folders(raw: str) -> tuple[Path, list[Path], str | None]:
+    """Resolve a folder and list its subfolders, off the event loop."""
+
+    target = Path(raw).expanduser() if raw.strip() else Path.home()
+    error: str | None = None
+    if not target.is_dir():
+        error = f"{target} is not a folder"
+        target = Path.home()
+    try:
+        entries = [entry for entry in target.iterdir() if entry.is_dir() and not entry.name.startswith(".")]
+    except OSError as exc:
+        return target, [], str(exc)
+    return target, sorted(entries, key=lambda entry: entry.name.lower())[:500], error
+
+
+@router.get("/app/browse")
+async def browse(
+    request: Request,
+    user: HtmlUser,
+    field: Annotated[str, Query()] = "path",
+    path: Annotated[str, Query()] = "",
+) -> Response:
+    _admin(user)
+    target, entries, error = await asyncio.to_thread(_browse_folders, path)
+    return await _render(request, folder_browser(BrowseProps(path=target, entries=entries, field=field, error=error)))
 
 
 @router.post("/app/ws/{ws_id}/input")

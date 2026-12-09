@@ -43,6 +43,7 @@ __all__ = (
     "AnalysisProps",
     "AppProps",
     "AuthProps",
+    "BrowseProps",
     "GraphProps",
     "InputProps",
     "PagesProps",
@@ -55,6 +56,7 @@ __all__ = (
     "app_shell",
     "auth_card",
     "auth_page",
+    "folder_browser",
     "input_panel",
     "pages_fragment",
     "pages_panel",
@@ -299,6 +301,73 @@ def app_page(props: AppProps) -> Component:
 
 
 @dataclass(frozen=True, slots=True)
+class BrowseProps:
+    path: Path
+    entries: list[Path]
+    field: str
+    error: str | None = None
+
+
+def folder_browser(props: BrowseProps) -> ComponentType:
+    """A server-side directory list; the browser cannot hand us a path by itself."""
+
+    def use_button(path: Path, label: str) -> ComponentType:
+        return html.button(
+            label,
+            type="button",
+            class_="btn tiny folder-use",
+            data_path=str(path),
+            data_field=props.field,
+        )
+
+    parent = props.path.parent
+    rows: list[ComponentType] = []
+    if parent != props.path:
+        rows.append(
+            html.div(
+                html.button(
+                    "..",
+                    type="button",
+                    class_="browser-name",
+                    hx_get=f"/app/browse?field={props.field}&path={parent}",
+                    hx_target="#folder-picker",
+                    hx_swap="innerHTML",
+                ),
+                use_button(parent, "Use"),
+                class_="browser-row",
+            )
+        )
+    for entry in props.entries:
+        rows.append(
+            html.div(
+                html.button(
+                    entry.name,
+                    type="button",
+                    class_="browser-name",
+                    hx_get=f"/app/browse?field={props.field}&path={entry}",
+                    hx_target="#folder-picker",
+                    hx_swap="innerHTML",
+                ),
+                use_button(entry, "Use"),
+                class_="browser-row",
+            )
+        )
+    if not rows:
+        rows.append(html.p("No subfolders here.", class_="muted"))
+
+    return html.div(
+        html.div(
+            html.span(str(props.path), class_="browser-path"),
+            use_button(props.path, "Use this folder"),
+            class_="browser-head",
+        ),
+        html.p(props.error, class_="error") if props.error else None,
+        html.div(*rows, class_="browser-list"),
+        class_="browser",
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class InputProps:
     workspace: sqlite3.Row
     config: dict[str, Any]
@@ -307,10 +376,33 @@ class InputProps:
     error: str | None = None
 
 
+def _path_row(label: str, name: str, value: str, *, workspace: str, disabled: bool) -> ComponentType:
+    attrs = {"disabled": XBool.true} if disabled else {}
+    return html.div(
+        html.span(label, class_="row-label"),
+        html.div(
+            html.input_(type="text", name=name, value=value, class_="control", **attrs),
+            html.button(
+                "Browse",
+                type="button",
+                class_="btn tiny",
+                hx_get=f"/app/browse?field={name}&path=",
+                hx_target="#folder-picker",
+                hx_swap="innerHTML",
+            )
+            if not disabled
+            else None,
+            class_="row-control",
+        ),
+        class_="input-row",
+    )
+
+
 def input_panel(props: InputProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
     local = props.config.get("mode") == "local"
     editable = props.is_admin
+    disabled = not editable
     modes = html.select(
         html.option("Uploaded pages", value="upload", selected=XBool.true if not local else XBool.false),
         html.option(
@@ -320,49 +412,44 @@ def input_panel(props: InputProps) -> ComponentType:
             disabled=XBool.false if editable else XBool.true,
         ),
         name="mode",
-    )
-    disabled = {} if editable else {"disabled": XBool.true}
-    form = html.form(
-        html.input_(type="hidden", name="ws", value=ws_id),
-        html.label(html.span("Source", class_="field-name"), modes),
-        html.label(
-            html.span("Input folder", class_="field-name"),
-            html.input_(
-                type="text",
-                name="path",
-                value=str(props.config.get("path") or ""),
-                placeholder="/path/to/volumes",
-                **disabled,
-            ),
-        ),
-        html.label(
-            html.span("Output folder", class_="field-name"),
-            html.input_(
-                type="text",
-                name="output",
-                value=str(props.config.get("output") or ""),
-                placeholder="/path/to/output",
-                **disabled,
-            ),
-        ),
-        html.label(
-            html.span("Each subfolder is its own volume", class_="field-name"),
-            html.input_(
-                type="checkbox",
-                name="recursive",
-                **({"checked": XBool.true} if props.config.get("recursive") else {}),
-            ),
-            class_="field",
-        ),
-        html.button("Save", type="submit", class_="btn primary"),
-        html.p(props.error, class_="error") if props.error else None,
-        class_="input-form",
-        hx_post=f"/app/ws/{ws_id}/input",
-        hx_target="#input-panel",
-        hx_swap="outerHTML",
+        class_="control",
     )
 
-    body: list[ComponentType] = [form]
+    rows: list[ComponentType] = [
+        html.input_(type="hidden", name="ws", value=ws_id),
+        html.div(html.span("Source", class_="row-label"), modes, class_="input-row"),
+        _path_row("Input folder", "path", str(props.config.get("path") or ""), workspace=ws_id, disabled=disabled),
+        _path_row("Output folder", "output", str(props.config.get("output") or ""), workspace=ws_id, disabled=disabled),
+        html.div(
+            html.span("Recursive", class_="row-label"),
+            html.label(
+                html.input_(
+                    type="checkbox",
+                    name="recursive",
+                    **({"checked": XBool.true} if props.config.get("recursive") else {}),
+                ),
+                html.span("Treat each subfolder as its own volume"),
+                class_="check-line",
+            ),
+            class_="input-row",
+        ),
+        html.div(
+            html.button("Save", type="submit", class_="btn primary"),
+            class_="input-row input-actions",
+        ),
+    ]
+
+    body: list[ComponentType] = [
+        html.form(
+            *rows,
+            html.p(props.error, class_="error") if props.error else None,
+            html.div(id="folder-picker", class_="folder-picker"),
+            class_="input-form",
+            hx_post=f"/app/ws/{ws_id}/input",
+            hx_target="#input-panel",
+            hx_swap="outerHTML",
+        )
+    ]
     if local:
         if not props.config.get("output"):
             body.append(html.p("Set an output folder before running.", class_="error"))
