@@ -1524,6 +1524,17 @@ html.preview-open body {
   }
 }
 
+/* A step header between the page rows: two steps touch the same pages, so the block needs a name. */
+.stat-table tr.stat-step td {
+  padding-top: 0.55rem;
+  padding-bottom: 0.1rem;
+  border-top: 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 .stat-name {
   max-width: 24rem;
   overflow: hidden;

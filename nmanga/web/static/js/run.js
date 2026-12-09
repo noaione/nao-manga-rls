@@ -14,6 +14,8 @@ let model = freshModel();
 let fetched = "";
 let settled = "";
 let pending = 0;
+let titleNode = null;
+let titleMap = {};
 
 function freshModel() {
   return { run: "", state: "", steps: { done: 0, total: 0, label: "" }, pages: { done: 0, total: 0 }, before: 0, after: 0, rows: [], log: [] };
@@ -73,7 +75,12 @@ function apply(event) {
     case "page":
       model.before += Number(event.before) || 0;
       model.after += Number(event.after) || 0;
-      model.rows.push({ name: String(event.name || ""), before: Number(event.before) || 0, after: Number(event.after) || 0 });
+      model.rows.push({
+        step: String(event.kind || ""),
+        name: String(event.name || ""),
+        before: Number(event.before) || 0,
+        after: Number(event.after) || 0,
+      });
       if (model.rows.length > MAX_ROWS) model.rows.splice(0, model.rows.length - MAX_ROWS);
       break;
     case "log":
@@ -85,6 +92,20 @@ function apply(event) {
       return false;
   }
   return true;
+}
+
+// The page carries the op titles so a live step reads the same as the server-rendered one.
+function readTitles() {
+  const node = document.querySelector("#op-titles");
+  if (node && node !== titleNode) {
+    titleNode = node;
+    try {
+      titleMap = JSON.parse(node.textContent || "{}");
+    } catch {
+      titleMap = {};
+    }
+  }
+  return titleMap;
 }
 
 function gauge(label, fraction) {
@@ -102,11 +123,13 @@ function render(root) {
   const chip = root.querySelector(".run-bar > .muted");
   if (chip && model.state) chip.textContent = model.state;
 
+  const titles = readTitles();
   const acc = slot(root, ".run-gauges", "div", "run-gauges", [".run-bar"]);
   acc.replaceChildren();
   if (model.steps.total) {
-    const label = ` · ${model.steps.label}`;
-    acc.append(gauge(`${model.steps.done}/${model.steps.total} steps${model.steps.label ? label : ""}`, model.steps.done / model.steps.total));
+    const step = titles[model.steps.label] || model.steps.label;
+    const label = step ? ` · ${step}` : "";
+    acc.append(gauge(`${model.steps.done}/${model.steps.total} steps${label}`, model.steps.done / model.steps.total));
   }
   if (model.pages.total) acc.append(gauge(`${model.pages.done}/${model.pages.total} pages`, model.pages.done / model.pages.total));
   if (model.before) {
@@ -125,7 +148,18 @@ function render(root) {
   }
   const body = table.querySelector("tbody") || table.appendChild(element("tbody"));
   body.replaceChildren();
+  let previous = "";
   for (const row of model.rows.slice(-12)) {
+    const step = titles[row.step] || row.step;
+    if (step !== previous) {
+      // Two steps work on the same pages, so each block of rows is named after the step that made it.
+      previous = step;
+      const head = element("tr", "stat-step");
+      const cell = element("td", "", step);
+      cell.colSpan = 4;
+      head.append(cell);
+      body.append(head);
+    }
     const percent = row.before ? `${((row.after - row.before) / row.before * 100).toFixed(1)}%` : "—";
     const tr = element("tr");
     tr.append(element("td", "stat-name", row.name), element("td", "muted", formatBytes(row.before)), element("td", "", formatBytes(row.after)), element("td", "muted", percent));

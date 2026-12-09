@@ -438,6 +438,29 @@ def test_the_run_socket_replays_what_already_happened(client: TestClient):
     assert event == {"type": "progress", "completed": 1, "total": 2, "run": run_id}
 
 
+def test_the_page_stats_name_the_step_that_made_them(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    run_id = client.app.state.db.create_run(ws_id, "[]")
+    client.app.state.db.update_run(run_id, state="done")
+    directory = Path(client.app.state.data) / "workspaces" / ws_id / "runs" / run_id
+    directory.mkdir(parents=True, exist_ok=True)
+    # Two steps touching the same page: without the step, the two sizes read as one confused history.
+    events = [
+        {"type": "step", "index": 0, "total": 2, "kind": "posterize", "state": "started"},
+        {"type": "page", "kind": "posterize", "name": "p1.png", "before": 100, "after": 90},
+        {"type": "step", "index": 1, "total": 2, "kind": "jpegify", "state": "started"},
+        {"type": "page", "kind": "jpegify", "name": "p1.png", "before": 90, "after": 40},
+    ]
+    (directory / "events.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+
+    panel = client.get(f"/app/runs/{run_id}", headers=headers)
+
+    assert panel.text.count('class="stat-step"') == 2
+    assert "Posterize" in panel.text
+    assert "JPEGify" in panel.text
+
+
 def test_the_run_socket_answers_keepalives(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     headers = _setup(client)
     ws_id = _workspace(client, headers)
