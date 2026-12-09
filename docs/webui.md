@@ -140,8 +140,11 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 | `posterize` | 1 → 1 | automatic bit depth or a fixed one, PNG out |
 | `rescale` | 1 → 1 | mode + kernel, reuses `nmanga.resizer` |
 | `force_gray` | 1 → 1 | every page, or only colored ones |
-| `jpegify` | 1 → 1 | jpegli quality, optional progressive scan search |
-| `jxlify` | 1 → 1 | distance + effort, provenance stamped |
+| `jpegify` | 1 → 1 | JPEGify: quality, optional progressive scan search |
+| `jxlify` | 1 → 1 | JXLify: distance + effort, provenance stamped |
+| `avifify` | 1 → 1 | AVIFify: libaom (default) or maroontree, quality, speed, chroma |
+| `webpify` | 1 → 1 | WEBPify: libwebp quality or lossless, method, preset, alpha quality |
+| `pngify` | 1 → 1 | PNGify: deflate level, row filter, optional ultra-fast mode |
 | `optimize` | 1 → 1 (folder) | lossless rewrite, optional aggressive mode |
 | `color_detect` | 1 → 2 | goresan pack from Settings; ports are Gray and Color |
 | `merge` | 2 → 1 | joins two branches, keeping the first of any duplicate name |
