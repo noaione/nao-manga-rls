@@ -286,13 +286,14 @@ def page_entries(folder: Path) -> list[Page]:
     if not folder.is_dir():
         return []
     names = read_names(folder)
-    pages = [
+    pages = []
+    for path in folder.iterdir():
+        if not path.is_file() or not is_image_name(path.name):
+            continue
         # Stored pages are already named by id; anything else (a local folder, an old workspace)
         # gets an id derived from its name, so links stay short and stable without writing a manifest.
-        Page(id_of(path, names), names.get(path.stem, path.name), path)
-        for path in folder.iterdir()
-        if path.is_file() and is_image_name(path.name)
-    ]
+        identifier = id_of(path, names)
+        pages.append(Page(identifier, names.get(identifier, path.name), path))
     return natsorted(pages, key=lambda page: page.name)
 
 

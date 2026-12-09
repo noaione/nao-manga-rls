@@ -50,6 +50,8 @@ from .components import (
     InputProps,
     PagesProps,
     PreviewProps,
+    ReleaseProps,
+    RenameRow,
     RunProps,
     SettingsProps,
     WebContext,
@@ -64,6 +66,7 @@ from .components import (
     pages_panel,
     pipeline_panel,
     preview_modal,
+    release_panel,
     resolve_prop,
     run_fragment,
     settings_panel,
@@ -75,6 +78,7 @@ from .ops.base import resolve_page
 from .ops.graph import layout, parse_graph
 from .ops.registry import OPS_TABLE
 from .paths import BadPathError, check_name, is_image_name
+from .release import ReleaseContext, apply_names, plan_rename, publish_named, strip_folder, tag_folder
 from .settings import WebSettings, save_settings
 from .storage import (
     extract_archive,
@@ -415,6 +419,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 hx_swap="outerHTML",
                 hx_trigger="change",
             ),
+            html.a("Release", href=f"/app/ws/{ws_id}/release", class_="btn"),
             html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
         ]
     topbar = html.header(
@@ -1164,6 +1169,94 @@ async def set_input(
         return _redirect(f"/app/ws/{ws_id}")
     props = _input_props(request, workspace, user, error)
     return await _render(request, input_panel(props))
+
+
+# MARK: Release
+
+
+def _release_props(
+    request: Request,
+    workspace: sqlite3.Row,
+    form: dict[str, Any] | None = None,
+    *,
+    action: str = "",
+    message: str = "",
+    error: str = "",
+) -> ReleaseProps:
+    saved = json.loads(str(workspace["release"] or "{}")) if "release" in workspace.keys() else {}
+    context = ReleaseContext.from_form(form) if form is not None else ReleaseContext.from_dict(saved)
+    folder = str((form or {}).get("folder") or saved.get("folder") or "output")
+    if folder not in ("upload", "output"):
+        folder = "output"
+    rows: list[RenameRow] = []
+    if action and not error:
+        try:
+            target = _media_dir(request, workspace, folder)
+        except HTTPException as exc:
+            error = exc.detail
+            target = None
+        if target is not None:
+            plan = plan_rename(target, context)
+            rows = [RenameRow(entry.page.name, entry.new_name, entry.problem) for entry in plan.entries]
+            if action == "apply":
+                try:
+                    changed = apply_names(target, plan)
+                    message = f"Renamed {changed} page(s)."
+                except ValueError as exc:
+                    error = str(exc)
+            elif action == "publish":
+                named = target / "named"
+                try:
+                    written = publish_named(target, named)
+                    message = f"Wrote {written} page(s) into {named}."
+                except OSError as exc:
+                    error = str(exc)
+            elif action == "tag":
+                try:
+                    tagged = tag_folder(target, context)
+                    message = f'Tagged {tagged} page(s) with "{context.heading}".'
+                except OSError as exc:
+                    error = str(exc)
+            elif action == "strip":
+                try:
+                    stripped = strip_folder(target)
+                    message = f"Stripped metadata from {stripped} page(s)."
+                except OSError as exc:
+                    error = str(exc)
+    payload = context.to_dict()
+    payload["folder"] = folder
+    if form is not None:
+        _db(request).set_release(str(workspace["id"]), json.dumps(payload))
+        workspace = _db(request).get_workspace(str(workspace["id"])) or workspace
+    return ReleaseProps(
+        workspace=workspace,
+        series=context.series,
+        title=context.title,
+        volume="" if context.volume is None else str(context.volume),
+        chapter="" if context.chapter is None else str(context.chapter),
+        tags=", ".join(context.tags),
+        email=context.email,
+        template=context.template,
+        folder=folder,
+        rows=tuple(rows),
+        message=message,
+        error=error,
+    )
+
+
+@router.get("/app/ws/{ws_id}/release")
+async def release_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    body = release_panel(_release_props(request, workspace))
+    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
+
+
+@router.post("/app/ws/{ws_id}/release")
+async def release_action(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    form = dict(await request.form())
+    props = _release_props(request, workspace, form, action=str(form.get("action", "")))
+    return await _render(request, release_panel(props))
 
 
 # MARK: Runs

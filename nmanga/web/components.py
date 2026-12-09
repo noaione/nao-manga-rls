@@ -1212,6 +1212,120 @@ def settings_panel(props: SettingsProps) -> ComponentType:
     )
 
 
+# MARK: Release
+
+
+@dataclass(frozen=True, slots=True)
+class RenameRow:
+    old: str
+    new: str
+    problem: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseProps:
+    workspace: sqlite3.Row
+    series: str = ""
+    title: str = ""
+    volume: str = ""
+    chapter: str = ""
+    tags: str = ""
+    email: str = ""
+    template: str = ""
+    folder: str = "output"
+    rows: tuple[RenameRow, ...] = ()
+    message: str = ""
+    error: str = ""
+
+
+def release_panel(props: ReleaseProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+
+    def text_field(label: str, name: str, value: str, placeholder: str = "", hint: str = "") -> ComponentType:
+        return html.div(
+            html.label(label, for_=f"release-{name}"),
+            html.div(
+                html.input_(
+                    type="text",
+                    name=name,
+                    value=value,
+                    placeholder=placeholder,
+                    id=f"release-{name}",
+                    class_="control",
+                ),
+                html.span(hint, class_="muted hint") if hint else None,
+            ),
+            class_="input-row",
+        )
+
+    fields: list[ComponentType] = [
+        html.input_(type="hidden", name="folder", value=props.folder),
+        text_field("Series", "series", props.series, "Manga Title"),
+        text_field("Title", "title", props.title, "Optional subtitle"),
+        text_field("Volume", "volume", props.volume, "1"),
+        text_field("Chapter", "chapter", props.chapter, "1"),
+        text_field("Tags", "tags", props.tags, "comma separated"),
+        text_field("Email", "email", props.email, "credit@example.com", "written by the tagging pass"),
+        text_field("Name template", "template", props.template, "{series} v{volume:02d} - p{page:03d}"),
+    ]
+
+    rows: list[ComponentType] = []
+    for row in props.rows[:60]:
+        rows.append(
+            html.tr(
+                html.td(row.old, class_="muted"),
+                html.td(row.new or "\u2014"),
+                html.td(html.span(row.problem, class_="error") if row.problem else ""),
+            )
+        )
+    preview: ComponentType = (
+        html.table(
+            html.thead(html.tr(html.th("Now"), html.th("Becomes"), html.th(""))),
+            html.tbody(*rows),
+        )
+        if props.rows
+        else html.p("Pick a folder and preview to see the names.", class_="muted")
+    )
+
+    def action(label: str, value: str, *, primary: bool = False, title: str = "") -> ComponentType:
+        return html.button(
+            label,
+            type="submit",
+            name="action",
+            value=value,
+            class_="btn primary" if primary else "btn",
+            title=title or None,
+        )
+
+    return html.div(
+        html.div(
+            html.h2("Release"),
+            html.span("Names and metadata", class_="muted"),
+            class_="panel-head",
+        ),
+        html.form(
+            *fields,
+            html.div(
+                action("Preview names", "preview", primary=True),
+                action("Apply names", "apply", title="Record these names; pages keep their ids"),
+                action("Publish files", "publish", title="Copy the pages out under their names"),
+                action("Tag pages", "tag", title="Write the release line into every page"),
+                action("Strip metadata", "strip"),
+                class_="row release-actions",
+            ),
+            html.p(props.message, class_="ok") if props.message else None,
+            html.p(props.error, class_="error") if props.error else None,
+            class_="release-form",
+            hx_post=f"/app/ws/{ws_id}/release",
+            hx_target="#release",
+            hx_swap="outerHTML",
+        ),
+        preview,
+        id="release",
+        class_="panel release-panel",
+    )
+
+
 # MARK: Preview
 
 

@@ -277,6 +277,17 @@ class Db:
 
         return linear_graph(self.get_pipeline(ws_id), OPS_TABLE)
 
+    def get_release(self, ws_id: str) -> str:
+        """The release fields saved for a workspace, as JSON."""
+
+        row = self.one("SELECT release FROM workspaces WHERE id = ?", ws_id)
+        return str(row["release"]) if row is not None else ""
+
+    def set_release(self, ws_id: str, payload: str) -> None:
+        """Save a workspace's release fields."""
+
+        self.run("UPDATE workspaces SET release = ?, updated = ? WHERE id = ?", payload, time.time(), ws_id)
+
     def set_graph(self, ws_id: str, graph: dict[str, Any]) -> None:
         """Replace a workspace's node graph."""
 
