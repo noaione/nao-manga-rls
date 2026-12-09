@@ -33,10 +33,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Request, UploadFile
-from natsort import natsorted
 
 from ..encoder import open_image, save_image
-from .ops.base import page_id, read_names, write_names
+from .ops.base import page_entries, page_id, read_names, write_names
 from .paths import check_name, is_image_name
 
 __all__ = (
@@ -73,13 +72,9 @@ MEDIA_TYPES = {
 def list_pages(folder: Path) -> list[dict[str, Any]]:
     """The images of `folder`, each with its page id, the name it carries and its size."""
 
-    if not folder.is_dir():
-        return []
-    names = read_names(folder)
-    pages = [page for page in folder.iterdir() if page.is_file() and is_image_name(page.name)]
     return [
-        {"id": page.stem, "name": names.get(page.stem, page.name), "size": page.stat().st_size, "path": page}
-        for page in natsorted(pages, key=lambda entry: names.get(entry.stem, entry.name))
+        {"id": page.id, "name": page.name, "size": page.path.stat().st_size, "path": page.path}
+        for page in page_entries(folder)
     ]
 
 

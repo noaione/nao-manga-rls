@@ -205,7 +205,10 @@ page at the right number of **device** pixels and letting the user compare versi
 - Everything that addresses a page — thumbnails, the preview, the source switcher — goes by id, and
   the display name is only what the user sees. That is why a `.jpg` output still lines up with the
   `.png` step it came from.
-- Local folders (read-only, chosen by an admin) have no manifest; their ids are the file stems.
+- Local folders (read-only, chosen by an admin) have no manifest and must not be written to, so
+  their ids are derived from the file name the same way (`page_id(name)`) — short, stable, and
+  independent of where the folder lives. Both modes therefore address pages by id only; a file name
+  never appears in a link.
 
 ### Steps and paging
 

@@ -280,7 +280,9 @@ def page_entries(folder: Path) -> list[Page]:
         return []
     names = read_names(folder)
     pages = [
-        Page(path.stem, names.get(path.stem, path.name), path)
+        # Stored pages are already named by id; anything else (a local folder, an old workspace)
+        # gets an id derived from its name, so links stay short and stable without writing a manifest.
+        Page(path.stem if path.stem in names else page_id(path.name), names.get(path.stem, path.name), path)
         for path in folder.iterdir()
         if path.is_file() and is_image_name(path.name)
     ]
@@ -301,6 +303,10 @@ def resolve_page(folder: Path, page: str) -> Path | None:
     for path in folder.glob(f"{page}.*"):
         if path.is_file() and is_image_name(path.name) and path.stem == page:
             return path
+    # A folder without a manifest names its pages by the id derived from the file name.
+    for entry in page_entries(folder):
+        if entry.id == page:
+            return entry.path
     return None
 
 
