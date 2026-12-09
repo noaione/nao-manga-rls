@@ -411,12 +411,14 @@ def _execute(
         for page in pages:
             if ctx.cancelled():
                 raise PipelineCancelledError
+            before = page.stat().st_size
             try:
                 image = load_page(page)
                 produced = op.apply(page, image, params, prepared, ctx)
                 results = produced if isinstance(produced, list) else [produced]
-                for result in results:
-                    write_page(page, result, outputs[0])
+                written = [write_page(page, result, outputs[0]) for result in results]
+                after = sum(item.stat().st_size for item in written)
+                ctx.page(kind, page.name, before, after)
             except Exception as exc:  # one bad page must not lose the rest
                 ctx.log(f"{page.name}: {exc}", "warning")
                 failures += 1

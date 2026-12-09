@@ -434,3 +434,14 @@ def test_webp_can_encode_losslessly(tmp_path: Path):
 
     assert [entry.name for entry in page_entries(folder)] == ["p01.webp", "p02.webp", "p03.webp"]
     assert not [event for event in events if event.get("level") == "warning"]
+
+
+def test_each_page_reports_its_size_before_and_after(tmp_path: Path):
+    _, events = _run(tmp_path, [{"kind": "jpegify", "values": {"quality": 40}}])
+
+    pages = [event for event in events if event.get("type") == "page"]
+    assert len(pages) == 3
+    for event in pages:
+        assert event["kind"] == "jpegify"
+        assert event["before"] > 0
+        assert event["after"] > 0

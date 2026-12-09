@@ -1076,12 +1076,72 @@ class RunProps:
     error: str | None = None
 
 
-def _progress(events: list[dict[str, Any]]) -> tuple[float, float] | None:
-    latest = None
+@dataclass(frozen=True, slots=True)
+class RunProgress:
+    """What the events say about where the run is, and what it has changed so far."""
+
+    steps_done: int = 0
+    steps_total: int = 0
+    step_label: str = ""
+    page_done: int = 0
+    page_total: int = 0
+    before: int = 0
+    after: int = 0
+    pages: tuple[tuple[str, int, int], ...] = ()
+
+    @property
+    def step_fraction(self) -> float:
+        return self.steps_done / self.steps_total if self.steps_total else 0.0
+
+    @property
+    def page_fraction(self) -> float:
+        return self.page_done / self.page_total if self.page_total else 0.0
+
+
+def _format_bytes(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
+
+
+def _run_progress(events: list[dict[str, Any]]) -> RunProgress:
+    steps_done = steps_total = 0
+    step_label = ""
+    page_done = page_total = 0
+    before = after = 0
+    pages: list[tuple[str, int, int]] = []
     for event in events:
-        if event.get("type") == "progress" and isinstance(event.get("total"), (int, float)):
-            latest = (float(event["completed"]), float(event["total"]))
-    return latest
+        kind = event.get("type")
+        if kind == "step":
+            total = int(event.get("total") or 0)
+            if total:
+                steps_total = max(steps_total, total)
+                steps_done = max(steps_done, int(event.get("index") or 0) + 1)
+            step_label = str(event.get("kind") or step_label)
+        elif kind == "progress":
+            total = event.get("total")
+            if isinstance(total, (int, float)) and total:
+                page_total = int(total)
+                page_done = int(event.get("completed") or 0)
+        elif kind == "page":
+            size_before = int(event.get("before") or 0)
+            size_after = int(event.get("after") or 0)
+            before += size_before
+            after += size_after
+            pages.append((str(event.get("name") or ""), size_before, size_after))
+    return RunProgress(
+        steps_done=steps_done,
+        steps_total=steps_total,
+        step_label=step_label,
+        page_done=page_done,
+        page_total=page_total,
+        before=before,
+        after=after,
+        pages=tuple(pages[-12:]),
+    )
 
 
 def run_fragment(props: RunProps) -> ComponentType:
@@ -1107,7 +1167,7 @@ def run_fragment(props: RunProps) -> ComponentType:
     run_id = str(props.run["id"])
     state = str(props.run["state"])
     log_lines: list[ComponentType] = []
-    progress = _progress(props.events)
+    progress = _run_progress(props.events)
     for event in props.events[-80:]:
         kind = event.get("type")
         if kind == "log":
@@ -1157,13 +1217,63 @@ def run_fragment(props: RunProps) -> ComponentType:
             hx_confirm="Clear the run result and the output folder?",
         ),
     ]
-    if progress is not None:
-        completed, total = progress
-        bar.append(html.progress(value=str(completed), max=str(total)))
-
+    gauges: list[ComponentType] = []
+    if progress.steps_total:
+        gauges.append(
+            html.div(
+                html.span(
+                    f"{progress.steps_done}/{progress.steps_total} steps"
+                    + (f" \u00b7 {progress.step_label}" if progress.step_label else ""),
+                    class_="gauge-label",
+                ),
+                html.div(html.span(style=f"width: {progress.step_fraction * 100:.0f}%"), class_="gauge"),
+                class_="gauge-row",
+            )
+        )
+    if progress.page_total:
+        gauges.append(
+            html.div(
+                html.span(f"{progress.page_done}/{progress.page_total} pages", class_="gauge-label"),
+                html.div(html.span(style=f"width: {progress.page_fraction * 100:.0f}%"), class_="gauge"),
+                class_="gauge-row",
+            )
+        )
+    if progress.before:
+        saved = progress.before - progress.after
+        percent = (saved / progress.before * 100) if progress.before else 0.0
+        gauges.append(
+            html.div(
+                html.span(
+                    f"{_format_bytes(progress.before)} \u2192 {_format_bytes(progress.after)} ({percent:+.1f}%)",
+                    class_="gauge-label",
+                ),
+                class_="gauge-row totals",
+            )
+        )
+    stats: ComponentType = None
+    if progress.pages:
+        rows = [
+            html.tr(
+                html.td(name, class_="stat-name"),
+                html.td(_format_bytes(size_before), class_="muted"),
+                html.td(_format_bytes(size_after)),
+                html.td(
+                    f"{(size_after - size_before) / size_before * 100:+.1f}%" if size_before else "\u2014",
+                    class_="muted",
+                ),
+            )
+            for name, size_before, size_after in progress.pages
+        ]
+        stats = html.table(
+            html.thead(html.tr(html.th("Page"), html.th("Before"), html.th("After"), html.th(""))),
+            html.tbody(*rows),
+            class_="stat-table",
+        )
     return html.div(
         html.p(props.error, class_="error") if props.error else None,
         html.div(*_seq(*bar), class_="run-bar"),
+        html.div(*gauges, class_="run-gauges") if gauges else None,
+        stats,
         html.pre(*log_lines, class_="log"),
         id="run",
         **attrs,
