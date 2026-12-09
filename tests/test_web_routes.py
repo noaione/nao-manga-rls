@@ -328,56 +328,6 @@ def test_a_local_folder_addresses_pages_by_id_not_name(client: TestClient, tmp_p
     assert "a_very_long_page_name_that_should_not_reach_the_url.png" in body
 
 
-def test_the_release_page_previews_and_applies_names(client: TestClient):
-    headers = _setup(client)
-    ws_id = _workspace(client, headers)
-    root = Path(client.app.state.data) / "workspaces" / ws_id
-    (root / "output").mkdir(parents=True, exist_ok=True)
-    (root / "output" / "p01.png").write_bytes(PNG)
-
-    page = client.get(f"/app/ws/{ws_id}/release", headers=headers)
-    preview = client.post(
-        f"/app/ws/{ws_id}/release",
-        data={"action": "preview", "folder": "output", "series": "A Title", "volume": "1"},
-        headers=headers,
-    )
-    applied = client.post(
-        f"/app/ws/{ws_id}/release",
-        data={"action": "apply", "folder": "output", "series": "A Title", "volume": "1"},
-        headers=headers,
-    )
-
-    assert page.status_code == 200
-    assert "A Title v01 - p001.png" in preview.text.replace("&amp;", "&")
-    assert "Renamed 1 page(s)." in applied.text
-
-
-def test_the_chapters_page_marks_and_splits(client: TestClient):
-    headers = _setup(client)
-    ws_id = _workspace(client, headers)
-    root = Path(client.app.state.data) / "workspaces" / ws_id
-    (root / "output").mkdir(parents=True, exist_ok=True)
-    for name in ("p01.png", "p02.png", "p03.png"):
-        (root / "output" / name).write_bytes(PNG)
-
-    page = client.get(f"/app/ws/{ws_id}/chapters", headers=headers)
-    marked = client.post(
-        f"/app/ws/{ws_id}/chapters",
-        data={"action": "toggle:2", "folder": "output"},
-        headers=headers,
-    )
-    split = client.post(
-        f"/app/ws/{ws_id}/chapters",
-        data={"action": "split", "folder": "output"},
-        headers=headers,
-    )
-
-    assert page.status_code == 200
-    assert "Starts here" in marked.text
-    assert "Wrote 2 chapter folder(s)" in split.text
-    assert (root / "output" / "chapters" / "02").is_dir()
-
-
 def test_an_edit_can_be_undone_and_redone(client: TestClient):
     headers = _setup(client)
     ws_id = _workspace(client, headers)
@@ -433,25 +383,6 @@ def test_a_graph_can_be_saved_and_loaded(client: TestClient):
     assert "not a graph" in broken.text
 
 
-def test_the_export_page_builds_an_epub(client: TestClient):
-    headers = _setup(client)
-    ws_id = _workspace(client, headers)
-    root = Path(client.app.state.data) / "workspaces" / ws_id
-    (root / "output").mkdir(parents=True, exist_ok=True)
-    (root / "output" / "p01.png").write_bytes(PNG)
-
-    page = client.get(f"/app/ws/{ws_id}/export", headers=headers)
-    built = client.post(
-        f"/app/ws/{ws_id}/export",
-        data={"action": "epub", "title": "A Book", "folder": "output"},
-        headers=headers,
-    )
-
-    assert page.status_code == 200
-    assert "Built A Book.epub." in built.text
-    assert (root / "exports" / "A Book.epub").is_file()
-
-
 def test_run_history_lists_a_run_and_reuses_its_graph(client: TestClient):
     headers = _setup(client)
     ws_id = _workspace(client, headers)
@@ -474,3 +405,68 @@ def test_run_history_lists_a_run_and_reuses_its_graph(client: TestClient):
     kinds = {str(node.get("kind")) for node in graph["nodes"]}
     assert "posterize" in kinds
     assert "force_gray" not in kinds
+
+
+def test_the_tools_index_lists_the_three_tools(client: TestClient):
+    headers = _setup(client)
+
+    page = client.get("/tools", headers=headers)
+
+    assert "Release" in page.text
+    assert "Chapters" in page.text
+    assert "EPUB" in page.text
+
+
+def test_a_non_admin_cannot_open_the_tools(client: TestClient):
+    _setup(client)
+    key = client.app.state.db.add_user("reader", is_admin=False)
+
+    client.post("/login", data={"key": key})
+    response = client.get("/tools")
+
+    assert response.status_code == 403
+
+
+def test_the_release_tool_renames_a_folder(client: TestClient, tmp_path: Path):
+    headers = _setup(client)
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    (folder / "p01.png").write_bytes(PNG)
+
+    preview = client.post(
+        "/tools/release",
+        data={"action": "preview", "folder": str(folder), "series": "A Title", "volume": "1"},
+        headers=headers,
+    )
+    applied = client.post(
+        "/tools/release",
+        data={"action": "apply", "folder": str(folder), "series": "A Title", "volume": "1"},
+        headers=headers,
+    )
+
+    assert "A Title v01 - p001.png" in preview.text
+    assert "Renamed 1 page(s)." in applied.text
+
+
+def test_the_chapters_tool_marks_and_splits(client: TestClient, tmp_path: Path):
+    headers = _setup(client)
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    for name in ("p01.png", "p02.png", "p03.png"):
+        (folder / name).write_bytes(PNG)
+    target = tmp_path / "chapters"
+
+    marked = client.post(
+        "/tools/chapters",
+        data={"action": "toggle:2", "folder": str(folder), "target": str(target), "marks": ""},
+        headers=headers,
+    )
+    split = client.post(
+        "/tools/chapters",
+        data={"action": "split", "folder": str(folder), "target": str(target), "marks": "1,2"},
+        headers=headers,
+    )
+
+    assert "Starts here" in marked.text
+    assert "Wrote 2 chapter folder(s)" in split.text
+    assert (target / "02").is_dir()

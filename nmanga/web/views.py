@@ -27,14 +27,15 @@ SOFTWARE.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import shutil
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlencode
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -49,27 +50,23 @@ from .components import (
     AppProps,
     AuthProps,
     BrowseProps,
-    ChapterRow,
-    ChaptersProps,
-    ExportProps,
     GraphProps,
     HistoryProps,
     InputProps,
     PagesProps,
     PreviewProps,
-    ReleaseProps,
-    RenameRow,
     RunProps,
     RunRow,
     SettingsProps,
+    ToolRow,
     WebContext,
     analysis_fragment,
     analysis_panel,
     app_page,
     auth_card,
     auth_page,
-    chapters_panel,
-    export_panel,
+    chapters_tool_panel,
+    epub_tool_panel,
     folder_browser,
     history_panel,
     input_panel,
@@ -77,19 +74,20 @@ from .components import (
     pages_panel,
     pipeline_panel,
     preview_modal,
-    release_panel,
+    release_tool_panel,
     resolve_prop,
     run_fragment,
     settings_panel,
+    tools_index,
 )
-from .export import build_epub, expand_pdf
+from .export import expand_pdf
 from .maintenance import dir_usage
 from .ops import action_catalog
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from .ops.base import resolve_page
 from .ops.graph import layout, parse_graph
 from .ops.registry import OPS_TABLE
-from .paths import BadPathError, check_name, is_image_name, resolve_within
+from .paths import BadPathError, check_name, is_image_name
 from .release import ReleaseContext, apply_names, plan_rename, publish_named, strip_folder, tag_folder
 from .settings import WebSettings, save_settings
 from .storage import (
@@ -100,6 +98,7 @@ from .storage import (
     store_page,
     validate_folder,
 )
+from .tools import ToolError, clean_output, epub_diff, epub_render, resolve_folder
 from .volumes import resolve_volumes, validate_local_folder
 
 MAX_GRAPH_BYTES = 512 * 1024
@@ -434,10 +433,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 hx_swap="outerHTML",
                 hx_trigger="change",
             ),
-            html.a("Chapters", href=f"/app/ws/{ws_id}/chapters", class_="btn"),
-            html.a("Export", href=f"/app/ws/{ws_id}/export", class_="btn"),
             html.a("History", href=f"/app/ws/{ws_id}/history", class_="btn"),
-            html.a("Release", href=f"/app/ws/{ws_id}/release", class_="btn"),
             html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
         ]
     topbar = html.header(
@@ -1290,73 +1286,202 @@ async def set_input(
     return await _render(request, input_panel(props))
 
 
-# MARK: Chapters
+# MARK: Tools
+#
+# One-and-done tools over a folder on this machine. They keep no state between visits, and only an
+# admin may use them because they read and write paths outside the server's storage.
 
 
-def _chapters_props(
+def _tools_app(request: Request, user: sqlite3.Row, body: ComponentType) -> AppProps:
+    return _app_props(request, user, None, body=body)
+
+
+def _tool_folder(raw: str, *, must_exist: bool = True) -> Path:
+    try:
+        return resolve_folder(raw, must_exist=must_exist)
+    except ToolError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _tool_reason(exc: Exception) -> str:
+    detail = getattr(exc, "detail", None)
+    return str(detail if detail is not None else exc)
+
+
+def _tool_values(form: dict[str, Any]) -> dict[str, str]:
+    keys = (
+        "folder",
+        "target",
+        "series",
+        "title",
+        "volume",
+        "chapter",
+        "tags",
+        "email",
+        "template",
+        "epub",
+        "old",
+        "new",
+        "pdf",
+        "pdf_target",
+    )
+    return {key: str(form.get(key, "")) for key in keys}
+
+
+@router.get("/tools")
+async def tools_home(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    return await _render(request, app_page(_tools_app(request, user, tools_index())))
+
+
+@router.get("/tools/thumb")
+async def tools_thumb(
     request: Request,
-    workspace: sqlite3.Row,
-    form: dict[str, Any] | None = None,
-    *,
-    action: str = "",
-    message: str = "",
-) -> ChaptersProps:
-    ws_id = str(workspace["id"])
-    saved = json.loads(str(workspace["chapters"] or "[]")) if "chapters" in workspace.keys() else []
-    if not isinstance(saved, list):
-        saved = []
-    starts = [int(value) for value in saved if isinstance(value, (int, float))]
-    folder = str((form or {}).get("folder") or "output")
-    if folder not in ("upload", "output"):
-        folder = "output"
-    target = _media_dir(request, workspace, folder)
-    pages = list_pages(target)
+    user: HtmlUser,
+    path: Annotated[str, Query()],
+    page: Annotated[str, Query()],
+    size: Annotated[int, Query(ge=32, le=512)] = 96,
+) -> FileResponse:
+    _admin(user)
+    folder = _tool_folder(path)
+    source = resolve_page(folder, page)
+    if source is None:
+        raise HTTPException(404, "page not found")
+    digest = hashlib.sha1(f"{source}:{size}".encode(), usedforsecurity=False).hexdigest()
+    cache = Path(tempfile.gettempdir()) / "nmanga-tools-thumbs" / f"{digest}.webp"
+    if not cache.is_file():
+        await asyncio.to_thread(make_thumb, source, cache, size)
+    return FileResponse(cache, media_type="image/webp")
 
-    if action.startswith("toggle:"):
-        starts = toggle(starts, int(action.split(":", 1)[1]), len(pages))
-        _db(request).set_chapters(ws_id, json.dumps(starts))
-    elif action == "clear":
-        starts = []
-        _db(request).set_chapters(ws_id, "[]")
-    elif action == "split":
-        try:
-            written = split(target, starts)
-            message = f"Wrote {len(written)} chapter folder(s) under {target / 'chapters'}."
-        except OSError as exc:
-            message = f"Could not split: {exc}"
 
-    chapters = chapters_of(len(pages), starts)
+@router.get("/tools/release")
+async def release_tool(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    body = release_tool_panel({})
+    return await _render(request, app_page(_tools_app(request, user, body)))
+
+
+@router.post("/tools/release")
+async def release_tool_run(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    form = dict(await request.form())
+    action = str(form.get("action", ""))
+    message = error = ""
+    rows: tuple[tuple[str, str, str], ...] = ()
+    try:
+        folder = _tool_folder(str(form.get("folder", "")))
+        context = ReleaseContext.from_form(form)
+        if action == "preview":
+            plan = plan_rename(folder, context)
+            rows = tuple((entry.page.name, entry.new_name, entry.problem) for entry in plan.entries)
+            if plan.problems:
+                error = "; ".join(dict.fromkeys(plan.problems))
+            else:
+                message = f"{len(plan.entries)} page(s) would be renamed."
+        elif action == "apply":
+            changed = apply_names(folder, plan_rename(folder, context))
+            message = f"Renamed {changed} page(s)."
+        elif action == "publish":
+            target = _tool_folder(str(form.get("target", "")), must_exist=False)
+            written = publish_named(folder, target)
+            message = f"Wrote {written} page(s) into {target}."
+        elif action == "tag":
+            tagged = tag_folder(folder, context)
+            message = f'Tagged {tagged} page(s) with "{context.heading}".'
+        elif action == "strip":
+            stripped = strip_folder(folder)
+            message = f"Stripped metadata from {stripped} page(s)."
+    except (HTTPException, ToolError, ValueError, OSError) as exc:
+        error = _tool_reason(exc)
+    body = release_tool_panel(_tool_values(form), rows, message=message, error=error)
+    return await _render(request, app_page(_tools_app(request, user, body)))
+
+
+def _chapter_rows(folder: Path, marks: list[int]) -> tuple[tuple[ToolRow, ...], list[int]]:
+    pages = list_pages(folder)
+    chapters = chapters_of(len(pages), marks)
+    starts = {chapter.first for chapter in chapters}
     rows = tuple(
-        ChapterRow(
-            index=index,
-            page_id=page["id"],
-            name=page["name"],
-            starts=any(chapter.first == index for chapter in chapters),
-        )
+        ToolRow(index=index, page_id=str(page["id"]), name=str(page["name"]), starts=index in starts)
         for index, page in enumerate(pages, start=1)
     )
-    return ChaptersProps(
-        workspace=workspace,
-        folder=folder,
-        rows=rows,
-        chapters=tuple((chapter.number, chapter.first, chapter.last) for chapter in chapters),
-        message=message,
-    )
+    return rows, [chapter.first for chapter in chapters]
 
 
-@router.get("/app/ws/{ws_id}/chapters")
-async def chapters_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
-    workspace = _workspace(request, user, ws_id)
-    body = chapters_panel(_chapters_props(request, workspace))
-    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
+@router.get("/tools/chapters")
+async def chapters_tool(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    body = chapters_tool_panel((), (), {})
+    return await _render(request, app_page(_tools_app(request, user, body)))
 
 
-@router.post("/app/ws/{ws_id}/chapters")
-async def chapters_action(ws_id: str, request: Request, user: HtmlUser) -> Response:
-    workspace = _workspace(request, user, ws_id)
+@router.post("/tools/chapters")
+async def chapters_tool_run(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
     form = dict(await request.form())
-    props = _chapters_props(request, workspace, form, action=str(form.get("action", "")))
-    return await _render(request, chapters_panel(props))
+    action = str(form.get("action", ""))
+    marks = [int(part) for part in str(form.get("marks", "")).split(",") if part.strip().isdigit()]
+    message = error = ""
+    rows: tuple[ToolRow, ...] = ()
+    try:
+        folder = _tool_folder(str(form.get("folder", "")))
+        pages = list_pages(folder)
+        if action.startswith("toggle:"):
+            marks = toggle(marks, int(action.split(":", 1)[1]), len(pages))
+        elif action == "clear":
+            marks = []
+        elif action == "split":
+            target = _tool_folder(str(form.get("target", "")), must_exist=False)
+            written = split(folder, marks, target)
+            message = f"Wrote {len(written)} chapter folder(s) into {target}."
+        rows, marks = _chapter_rows(folder, marks)
+    except (HTTPException, ToolError, ValueError, OSError) as exc:
+        error = _tool_reason(exc)
+    body = chapters_tool_panel(rows, tuple(marks), _tool_values(form), message=message, error=error)
+    return await _render(request, app_page(_tools_app(request, user, body)))
+
+
+@router.get("/tools/epub")
+async def epub_tool(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    body = epub_tool_panel({})
+    return await _render(request, app_page(_tools_app(request, user, body)))
+
+
+@router.post("/tools/epub")
+async def epub_tool_run(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    form = dict(await request.form())
+    action = str(form.get("action", ""))
+    message = error = ""
+    rows: tuple[tuple[str, str, str], ...] = ()
+    try:
+        if action == "render":
+            source = _tool_folder(str(form.get("epub", "")))
+            target = clean_output(_tool_folder(str(form.get("target", "")), must_exist=False))
+            written = epub_render(source, target)
+            message = f"Rendered {written} page(s) into {target}."
+        elif action == "pdf":
+            source = _tool_folder(str(form.get("pdf", "")))
+            target = _tool_folder(str(form.get("pdf_target", "")), must_exist=False)
+            widened = expand_pdf(source, target)
+            message = f"Widened {widened} page(s) into {target}."
+        elif action == "diff":
+            old = _tool_folder(str(form.get("old", "")))
+            new = _tool_folder(str(form.get("new", "")))
+            report = epub_diff(old, new, strict_metadata=bool(form.get("strict")))
+            if report.identical:
+                message = f"Identical: {report.pages_total} page(s), {report.files_total} file(s)."
+            else:
+                message = (
+                    f"{report.pages_changed}/{report.pages_total} page(s) and "
+                    f"{report.files_changed}/{report.files_total} file(s) changed."
+                )
+            rows = report.details
+    except (HTTPException, ToolError, ValueError, OSError) as exc:
+        error = _tool_reason(exc)
+    body = epub_tool_panel(_tool_values(form), rows, message=message, error=error)
+    return await _render(request, app_page(_tools_app(request, user, body)))
 
 
 # MARK: History
@@ -1413,172 +1538,6 @@ async def history_reuse(ws_id: str, request: Request, user: HtmlUser, run: Annot
         request,
         history_panel(_history_props(request, workspace, message="The graph from that run is now the pipeline.")),
     )
-
-
-# MARK: Export
-
-
-def _export_props(request: Request, workspace: sqlite3.Row, *, message: str = "", error: str = "") -> ExportProps:
-    exports = _ws_dir(request, workspace) / "exports"
-    files = sorted(entry.name for entry in exports.glob("*")) if exports.is_dir() else []
-    saved = json.loads(str(workspace["release"] or "{}")) if "release" in workspace.keys() else {}
-    context = ReleaseContext.from_dict(saved)
-    return ExportProps(
-        workspace=workspace,
-        folder=context.title or context.series or str(workspace["name"]),
-        files=tuple(files),
-        message=message,
-        error=error,
-    )
-
-
-def _do_export(request: Request, workspace: sqlite3.Row, form: dict[str, Any]) -> tuple[str, str]:
-    action = str(form.get("action", ""))
-    exports = _ws_dir(request, workspace) / "exports"
-    saved = json.loads(str(workspace["release"] or "{}")) if "release" in workspace.keys() else {}
-    context = ReleaseContext.from_dict(saved)
-    title = str(form.get("title") or context.title or context.series or str(workspace["name"]))
-    try:
-        if action == "epub":
-            folder = _media_dir(request, workspace, str(form.get("folder") or "output"))
-            target = exports / f"{_safe_file(title)}.epub"
-            build_epub(folder, target, title)
-            return f"Built {target.name}.", ""
-        if action == "pdf":
-            upload = form.get("pdf")
-            if not isinstance(upload, UploadFile) or not upload.filename:
-                return "", "Pick a PDF first."
-            source = exports / f"source-{uuid4().hex[:8]}.pdf"
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_bytes(upload.file.read())
-            target = exports / f"{source.stem}.fixed.pdf"
-            widened = expand_pdf(source, target, factor=float(form.get("factor") or 2.0))
-            source.unlink(missing_ok=True)
-            return f"Widened {widened} page(s); {target.name} is ready.", ""
-    except (OSError, ValueError) as exc:
-        return "", str(exc)
-    return "", "unknown export"
-
-
-def _safe_file(name: str) -> str:
-    cleaned = "".join(char for char in name if char.isalnum() or char in " ._-").strip()
-    return cleaned or "export"
-
-
-@router.get("/app/ws/{ws_id}/export")
-async def export_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
-    workspace = _workspace(request, user, ws_id)
-    body = export_panel(_export_props(request, workspace))
-    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
-
-
-@router.post("/app/ws/{ws_id}/export")
-async def export_action(ws_id: str, request: Request, user: HtmlUser) -> Response:
-    workspace = _workspace(request, user, ws_id)
-    form = dict(await request.form())
-    message, error = _do_export(request, workspace, form)
-    return await _render(request, export_panel(_export_props(request, workspace, message=message, error=error)))
-
-
-@router.get("/app/ws/{ws_id}/export/{name}")
-async def export_download(ws_id: str, name: str, request: Request, user: HtmlUser) -> FileResponse:
-    workspace = _workspace(request, user, ws_id)
-    exports = _ws_dir(request, workspace) / "exports"
-    try:
-        target = resolve_within(exports, check_name(name))
-    except BadPathError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    if not target.is_file():
-        raise HTTPException(404, "no such export")
-    return FileResponse(target, media_type="application/octet-stream", filename=target.name)
-
-
-# MARK: Release
-
-
-def _release_props(
-    request: Request,
-    workspace: sqlite3.Row,
-    form: dict[str, Any] | None = None,
-    *,
-    action: str = "",
-    message: str = "",
-    error: str = "",
-) -> ReleaseProps:
-    saved = json.loads(str(workspace["release"] or "{}")) if "release" in workspace.keys() else {}
-    context = ReleaseContext.from_form(form) if form is not None else ReleaseContext.from_dict(saved)
-    folder = str((form or {}).get("folder") or saved.get("folder") or "output")
-    if folder not in ("upload", "output"):
-        folder = "output"
-    rows: list[RenameRow] = []
-    if action and not error:
-        try:
-            target = _media_dir(request, workspace, folder)
-        except HTTPException as exc:
-            error = exc.detail
-            target = None
-        if target is not None:
-            plan = plan_rename(target, context)
-            rows = [RenameRow(entry.page.name, entry.new_name, entry.problem) for entry in plan.entries]
-            if action == "apply":
-                try:
-                    changed = apply_names(target, plan)
-                    message = f"Renamed {changed} page(s)."
-                except ValueError as exc:
-                    error = str(exc)
-            elif action == "publish":
-                named = target / "named"
-                try:
-                    written = publish_named(target, named)
-                    message = f"Wrote {written} page(s) into {named}."
-                except OSError as exc:
-                    error = str(exc)
-            elif action == "tag":
-                try:
-                    tagged = tag_folder(target, context)
-                    message = f'Tagged {tagged} page(s) with "{context.heading}".'
-                except OSError as exc:
-                    error = str(exc)
-            elif action == "strip":
-                try:
-                    stripped = strip_folder(target)
-                    message = f"Stripped metadata from {stripped} page(s)."
-                except OSError as exc:
-                    error = str(exc)
-    payload = context.to_dict()
-    payload["folder"] = folder
-    if form is not None:
-        _db(request).set_release(str(workspace["id"]), json.dumps(payload))
-        workspace = _db(request).get_workspace(str(workspace["id"])) or workspace
-    return ReleaseProps(
-        workspace=workspace,
-        series=context.series,
-        title=context.title,
-        volume="" if context.volume is None else str(context.volume),
-        chapter="" if context.chapter is None else str(context.chapter),
-        tags=", ".join(context.tags),
-        email=context.email,
-        template=context.template,
-        folder=folder,
-        rows=tuple(rows),
-        message=message,
-        error=error,
-    )
-
-
-@router.get("/app/ws/{ws_id}/release")
-async def release_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
-    workspace = _workspace(request, user, ws_id)
-    body = release_panel(_release_props(request, workspace))
-    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
-
-
-@router.post("/app/ws/{ws_id}/release")
-async def release_action(ws_id: str, request: Request, user: HtmlUser) -> Response:
-    workspace = _workspace(request, user, ws_id)
-    form = dict(await request.form())
-    props = _release_props(request, workspace, form, action=str(form.get("action", "")))
-    return await _render(request, release_panel(props))
 
 
 # MARK: Runs

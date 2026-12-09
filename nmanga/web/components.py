@@ -262,6 +262,7 @@ def _sidebar(props: AppProps) -> ComponentType:
         )
     ]
     settings_attrs = {} if bool(props.user["is_admin"]) else {"title": "Needs an admin account"}
+    tools.append(html.a("Tools", href="/tools", class_="btn block", **settings_attrs))
     tools.append(html.a("Settings", href="/app/settings", class_="btn block", **settings_attrs))
 
     return html.aside(
@@ -1253,6 +1254,230 @@ def settings_panel(props: SettingsProps) -> ComponentType:
     )
 
 
+# MARK: Tools
+
+
+@dataclass(frozen=True, slots=True)
+class ToolRow:
+    index: int
+    page_id: str
+    name: str
+    starts: bool = False
+
+
+def tools_index() -> ComponentType:
+    cards = [
+        html.a(html.strong(title), html.span(text, class_="muted"), href=href, class_="tool-card")
+        for href, title, text in (
+            ("/tools/release", "Release", "Name a folder's pages, publish them under those names, tag or strip."),
+            ("/tools/chapters", "Chapters", "Mark where chapters start and split the folder into one per chapter."),
+            ("/tools/epub", "EPUB", "Render an EPUB into pages, or diff two EPUBs."),
+        )
+    ]
+    return html.div(
+        html.div(html.h2("Tools"), html.span("one folder at a time", class_="muted"), class_="panel-head"),
+        html.div(*cards, class_="tool-grid"),
+        html.div(id="folder-picker"),
+        class_="panel tools-panel",
+    )
+
+
+def _tool_head(section: str) -> ComponentType:
+    return html.div(html.h2(section), html.a("\u2190 Tools", href="/tools", class_="btn tiny"), class_="panel-head")
+
+
+def _tool_input(label: str, name: str, value: str, placeholder: str = "") -> ComponentType:
+    return html.div(
+        html.label(label, for_=f"tool-{name}"),
+        html.div(
+            html.input_(
+                type="text",
+                name=name,
+                value=value,
+                placeholder=placeholder,
+                id=f"tool-{name}",
+                class_="control",
+            ),
+            html.button(
+                "Browse",
+                type="button",
+                class_="btn tiny",
+                hx_get=f"/app/browse?field={name}&path={value}",
+                hx_target="#folder-picker",
+                hx_swap="innerHTML",
+            ),
+            class_="tool-pick",
+        ),
+        class_="input-row",
+    )
+
+
+def _tool_table(rows: tuple[ToolRow, ...]) -> ComponentType:
+    body = [html.tr(html.td(f"{row.index:02d}", class_="muted"), html.td(row.name)) for row in rows[:80]]
+    return html.table(html.thead(html.tr(html.th(""), html.th("Pages"))), html.tbody(*body))
+
+
+def release_tool_panel(
+    values: dict[str, str], rows: tuple[tuple[str, str, str], ...] = (), *, message: str = "", error: str = ""
+) -> ComponentType:
+    preview: ComponentType = (
+        html.table(
+            html.thead(html.tr(html.th("Now"), html.th("Becomes"), html.th(""))),
+            html.tbody(*[
+                html.tr(html.td(old, class_="muted"), html.td(new), html.td(problem, class_="error"))
+                for old, new, problem in rows
+            ]),
+        )
+        if rows
+        else None
+    )
+    return html.div(
+        _tool_head("Release"),
+        html.form(
+            _tool_input("Folder", "folder", values.get("folder", ""), "/path/to/pages"),
+            _tool_input("Publish into", "target", values.get("target", ""), "/path/to/output"),
+            _tool_input("Series", "series", values.get("series", ""), "Manga Title"),
+            _tool_input("Title", "title", values.get("title", ""), "Optional subtitle"),
+            _tool_input("Volume", "volume", values.get("volume", ""), "1"),
+            _tool_input("Chapter", "chapter", values.get("chapter", ""), "1"),
+            _tool_input("Tags", "tags", values.get("tags", ""), "comma separated"),
+            _tool_input("Email", "email", values.get("email", ""), "credit@example.com"),
+            _tool_input(
+                "Name template", "template", values.get("template", ""), "{series} v{volume:02d} - p{page:03d}"
+            ),
+            html.div(
+                html.button("Preview names", type="submit", name="action", value="preview", class_="btn primary"),
+                html.button("Apply names", type="submit", name="action", value="apply", class_="btn"),
+                html.button("Publish files", type="submit", name="action", value="publish", class_="btn"),
+                html.button("Tag pages", type="submit", name="action", value="tag", class_="btn"),
+                html.button("Strip metadata", type="submit", name="action", value="strip", class_="btn"),
+                class_="row release-actions",
+            ),
+            class_="tool-form",
+            hx_post="/tools/release",
+            hx_target="body",
+            hx_swap="none",
+        ),
+        html.p(message, class_="ok") if message else None,
+        html.p(error, class_="error") if error else None,
+        preview,
+        html.div(id="folder-picker"),
+        class_="panel tools-panel",
+    )
+
+
+def chapters_tool_panel(
+    rows: tuple[ToolRow, ...],
+    marks: tuple[int, ...],
+    values: dict[str, str],
+    *,
+    message: str = "",
+    error: str = "",
+) -> ComponentType:
+    items: list[ComponentType] = []
+    for row in rows:
+        thumb = urlencode({"path": values.get("folder", ""), "page": row.page_id, "size": 96})
+        items.append(
+            html.div(
+                html.span(f"{row.index:02d}", class_="chapter-index"),
+                html.img(src=f"/tools/thumb?{thumb}", alt=row.name),
+                html.span(row.name, class_="chapter-name"),
+                html.button(
+                    "Starts here" if row.starts else "Mark start",
+                    type="submit",
+                    name="action",
+                    value=f"toggle:{row.index}",
+                    class_="btn tiny on" if row.starts else "btn tiny",
+                    disabled=XBool.true if row.index == 1 else XBool.false,
+                ),
+                class_="chapter-row" + (" marked" if row.starts else ""),
+            )
+        )
+    return html.div(
+        _tool_head("Chapters"),
+        html.form(
+            _tool_input("Folder", "folder", values.get("folder", ""), "/path/to/pages"),
+            _tool_input("Split into", "target", values.get("target", ""), "/path/to/chapters"),
+            html.input_(type="hidden", name="marks", value=",".join(str(mark) for mark in marks)),
+            html.div(
+                html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
+                html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
+                class_="row chapter-actions",
+            ),
+            html.p(message, class_="ok") if message else None,
+            html.p(error, class_="error") if error else None,
+            html.div(*items, class_="chapter-list"),
+            class_="tool-form",
+            hx_post="/tools/chapters",
+            hx_target="body",
+            hx_swap="none",
+        ),
+        html.div(id="folder-picker"),
+        class_="panel tools-panel",
+    )
+
+
+def epub_tool_panel(
+    values: dict[str, str], rows: tuple[tuple[str, str, str], ...] = (), *, message: str = "", error: str = ""
+) -> ComponentType:
+    detail: ComponentType = (
+        html.table(
+            html.thead(html.tr(html.th(""), html.th("Entry"), html.th("Change"))),
+            html.tbody(*[
+                html.tr(html.td(kind, class_="muted"), html.td(name), html.td(change))
+                for kind, name, change in rows[:80]
+            ]),
+        )
+        if rows
+        else None
+    )
+    return html.div(
+        _tool_head("EPUB"),
+        html.form(
+            _tool_input("EPUB", "epub", values.get("epub", ""), "/path/to/book.epub"),
+            _tool_input("Render into", "target", values.get("target", ""), "/path/to/pages"),
+            html.div(
+                html.button("Render pages", type="submit", name="action", value="render", class_="btn primary"),
+                class_="row",
+            ),
+            class_="tool-form",
+            hx_post="/tools/epub",
+            hx_target="body",
+            hx_swap="none",
+        ),
+        html.form(
+            _tool_input("Old EPUB", "old", values.get("old", ""), "/path/to/old.epub"),
+            _tool_input("New EPUB", "new", values.get("new", ""), "/path/to/new.epub"),
+            html.div(
+                html.button("Diff", type="submit", name="action", value="diff", class_="btn"),
+                html.label(html.input_(type="checkbox", name="strict"), " count metadata"),
+                class_="row",
+            ),
+            class_="tool-form",
+            hx_post="/tools/epub",
+            hx_target="body",
+            hx_swap="none",
+        ),
+        html.form(
+            _tool_input("PDF", "pdf", values.get("pdf", ""), "/path/to/book.pdf"),
+            _tool_input("Fixed copy", "pdf_target", values.get("pdf_target", ""), "/path/to/fixed.pdf"),
+            html.div(
+                html.button("Widen cropped spreads", type="submit", name="action", value="pdf", class_="btn"),
+                class_="row",
+            ),
+            class_="tool-form",
+            hx_post="/tools/epub",
+            hx_target="body",
+            hx_swap="none",
+        ),
+        html.p(message, class_="ok") if message else None,
+        html.p(error, class_="error") if error else None,
+        detail,
+        html.div(id="folder-picker"),
+        class_="panel tools-panel",
+    )
+
+
 # MARK: History
 
 
@@ -1318,274 +1543,6 @@ def history_panel(props: HistoryProps) -> ComponentType:
         detail,
         id="history",
         class_="panel history-panel",
-    )
-
-
-# MARK: Export
-
-
-@dataclass(frozen=True, slots=True)
-class ExportProps:
-    workspace: sqlite3.Row
-    folder: str = ""
-    files: tuple[str, ...] = ()
-    message: str = ""
-    error: str = ""
-
-
-def export_panel(props: ExportProps) -> ComponentType:
-    ws_id = str(props.workspace["id"])
-    links = [html.li(html.a(name, href=f"/app/ws/{ws_id}/export/{name}")) for name in props.files]
-    return html.div(
-        html.div(html.h2("Export"), html.span("EPUB and PDF", class_="muted"), class_="panel-head"),
-        html.form(
-            html.div(
-                html.label("Title", for_="export-title"),
-                html.input_(type="text", name="title", value=props.folder, id="export-title", class_="control"),
-                class_="input-row",
-            ),
-            html.div(
-                html.label("From", for_="export-folder"),
-                html.select(
-                    html.option("Output", value="output", selected=XBool.true),
-                    html.option("Input", value="upload"),
-                    name="folder",
-                    id="export-folder",
-                    class_="control",
-                ),
-                class_="input-row",
-            ),
-            html.div(
-                html.button("Build EPUB", type="submit", name="action", value="epub", class_="btn primary"),
-                class_="row",
-            ),
-            class_="export-form",
-            hx_post=f"/app/ws/{ws_id}/export",
-            hx_target="#export",
-            hx_swap="outerHTML",
-            hx_encoding="multipart/form-data",
-        ),
-        html.form(
-            html.div(
-                html.label("PDF", for_="export-pdf"),
-                html.input_(type="file", name="pdf", id="export-pdf", accept="application/pdf,.pdf", class_="control"),
-                class_="input-row",
-            ),
-            html.div(
-                html.label("Wide factor", for_="export-factor"),
-                html.input_(
-                    type="number", name="factor", value="2", step="0.1", min="1", id="export-factor", class_="control"
-                ),
-                class_="input-row",
-            ),
-            html.div(
-                html.button("Widen cropped spreads", type="submit", name="action", value="pdf", class_="btn"),
-                class_="row",
-            ),
-            class_="export-form",
-            hx_post=f"/app/ws/{ws_id}/export",
-            hx_target="#export",
-            hx_swap="outerHTML",
-            hx_encoding="multipart/form-data",
-        ),
-        html.p(props.message, class_="ok") if props.message else None,
-        html.p(props.error, class_="error") if props.error else None,
-        html.ul(*links, class_="export-files") if links else html.p("Nothing exported yet.", class_="muted"),
-        id="export",
-        class_="panel export-panel",
-    )
-
-
-# MARK: Chapters
-
-
-@dataclass(frozen=True, slots=True)
-class ChapterRow:
-    index: int
-    page_id: str
-    name: str
-    starts: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ChaptersProps:
-    workspace: sqlite3.Row
-    folder: str = "output"
-    rows: tuple[ChapterRow, ...] = ()
-    chapters: tuple[tuple[int, int, int], ...] = ()
-    message: str = ""
-
-
-def chapters_panel(props: ChaptersProps) -> ComponentType:
-    ws_id = str(props.workspace["id"])
-    rows: list[ComponentType] = []
-    for row in props.rows:
-        thumb = urlencode({"kind": props.folder, "page": row.page_id, "size": 96})
-        rows.append(
-            html.div(
-                html.span(f"{row.index:02d}", class_="chapter-index"),
-                html.img(src=f"/app/ws/{ws_id}/thumb?{thumb}", alt=row.name),
-                html.span(row.name, class_="chapter-name"),
-                html.button(
-                    "Starts here" if row.starts else "Mark start",
-                    type="submit",
-                    name="action",
-                    value=f"toggle:{row.index}",
-                    class_="btn tiny on" if row.starts else "btn tiny",
-                    disabled=XBool.true if row.index == 1 else XBool.false,
-                ),
-                class_="chapter-row" + (" marked" if row.starts else ""),
-            )
-        )
-    summary = ", ".join(f"{number}: {first}\u2013{last}" for number, first, last in props.chapters)
-    return html.div(
-        html.div(html.h2("Chapters"), html.span(summary or "one chapter", class_="muted"), class_="panel-head"),
-        html.form(
-            html.input_(type="hidden", name="folder", value=props.folder),
-            html.div(
-                html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
-                html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
-                class_="row chapter-actions",
-            ),
-            html.p(props.message, class_="ok") if props.message else None,
-            html.div(*rows, class_="chapter-list"),
-            hx_post=f"/app/ws/{ws_id}/chapters",
-            hx_target="#chapters",
-            hx_swap="outerHTML",
-        ),
-        id="chapters",
-        class_="panel chapters-panel",
-    )
-
-
-# MARK: Release
-
-
-@dataclass(frozen=True, slots=True)
-class RenameRow:
-    old: str
-    new: str
-    problem: str
-
-
-@dataclass(frozen=True, slots=True)
-class ReleaseProps:
-    workspace: sqlite3.Row
-    series: str = ""
-    title: str = ""
-    volume: str = ""
-    chapter: str = ""
-    tags: str = ""
-    email: str = ""
-    template: str = ""
-    folder: str = "output"
-    rows: tuple[RenameRow, ...] = ()
-    message: str = ""
-    error: str = ""
-
-
-def release_panel(props: ReleaseProps) -> ComponentType:
-    ws_id = str(props.workspace["id"])
-
-    def text_field(label: str, name: str, value: str, placeholder: str = "", hint: str = "") -> ComponentType:
-        return html.div(
-            html.label(label, for_=f"release-{name}"),
-            html.div(
-                html.input_(
-                    type="text",
-                    name=name,
-                    value=value,
-                    placeholder=placeholder,
-                    id=f"release-{name}",
-                    class_="control",
-                ),
-                html.span(hint, class_="muted hint") if hint else None,
-            ),
-            class_="input-row",
-        )
-
-    fields: list[ComponentType] = [
-        html.div(
-            html.label("From", for_="release-folder"),
-            html.div(
-                html.select(
-                    html.option(
-                        "Output", value="output", selected=XBool.true if props.folder == "output" else XBool.false
-                    ),
-                    html.option(
-                        "Input", value="upload", selected=XBool.true if props.folder == "upload" else XBool.false
-                    ),
-                    name="folder",
-                    id="release-folder",
-                    class_="control",
-                ),
-                class_="",
-            ),
-            class_="input-row",
-        ),
-        text_field("Series", "series", props.series, "Manga Title"),
-        text_field("Title", "title", props.title, "Optional subtitle"),
-        text_field("Volume", "volume", props.volume, "1"),
-        text_field("Chapter", "chapter", props.chapter, "1"),
-        text_field("Tags", "tags", props.tags, "comma separated"),
-        text_field("Email", "email", props.email, "credit@example.com", "written by the tagging pass"),
-        text_field("Name template", "template", props.template, "{series} v{volume:02d} - p{page:03d}"),
-    ]
-
-    rows: list[ComponentType] = []
-    for row in props.rows[:60]:
-        rows.append(
-            html.tr(
-                html.td(row.old, class_="muted"),
-                html.td(row.new or "\u2014"),
-                html.td(html.span(row.problem, class_="error") if row.problem else ""),
-            )
-        )
-    preview: ComponentType = (
-        html.table(
-            html.thead(html.tr(html.th("Now"), html.th("Becomes"), html.th(""))),
-            html.tbody(*rows),
-        )
-        if props.rows
-        else html.p("Pick a folder and preview to see the names.", class_="muted")
-    )
-
-    def action(label: str, value: str, *, primary: bool = False, title: str = "") -> ComponentType:
-        return html.button(
-            label,
-            type="submit",
-            name="action",
-            value=value,
-            class_="btn primary" if primary else "btn",
-            title=title or None,
-        )
-
-    return html.div(
-        html.div(
-            html.h2("Release"),
-            html.span("Names and metadata", class_="muted"),
-            class_="panel-head",
-        ),
-        html.form(
-            *fields,
-            html.div(
-                action("Preview names", "preview", primary=True),
-                action("Apply names", "apply", title="Record these names; pages keep their ids"),
-                action("Publish files", "publish", title="Copy the pages out under their names"),
-                action("Tag pages", "tag", title="Write the release line into every page"),
-                action("Strip metadata", "strip"),
-                class_="row release-actions",
-            ),
-            html.p(props.message, class_="ok") if props.message else None,
-            html.p(props.error, class_="error") if props.error else None,
-            class_="release-form",
-            hx_post=f"/app/ws/{ws_id}/release",
-            hx_target="#release",
-            hx_swap="outerHTML",
-        ),
-        preview,
-        id="release",
-        class_="panel release-panel",
     )
 
 
