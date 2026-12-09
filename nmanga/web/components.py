@@ -1253,6 +1253,74 @@ def settings_panel(props: SettingsProps) -> ComponentType:
     )
 
 
+# MARK: History
+
+
+@dataclass(frozen=True, slots=True)
+class RunRow:
+    run_id: str
+    state: str
+    when: str
+    until: str
+    steps: str
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryProps:
+    workspace: sqlite3.Row
+    rows: tuple[RunRow, ...] = ()
+    run_id: str = ""
+    log: str = ""
+    message: str = ""
+
+
+def history_panel(props: HistoryProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    rows: list[ComponentType] = []
+    for row in props.rows:
+        rows.append(
+            html.tr(
+                html.td(row.when),
+                html.td(row.state),
+                html.td(row.steps or "\u2014"),
+                html.td(row.until or "the whole graph"),
+                html.td(
+                    html.div(
+                        html.a("Log", href=f"/app/ws/{ws_id}/history?run={row.run_id}", class_="btn tiny"),
+                        html.form(
+                            html.input_(type="hidden", name="run", value=row.run_id),
+                            html.button("Reuse graph", type="submit", class_="btn tiny"),
+                            hx_post=f"/app/ws/{ws_id}/history/reuse",
+                            hx_target="#history",
+                            hx_swap="outerHTML",
+                        ),
+                        class_="row",
+                    )
+                ),
+            )
+        )
+    detail: ComponentType = (
+        html.pre(props.log, class_="log") if props.run_id and props.log else html.p("", class_="muted")
+    )
+    return html.div(
+        html.div(html.h2("Run history"), html.span("graph and log only", class_="muted"), class_="panel-head"),
+        html.p(
+            "Step images and outputs are cleared between runs; a past run keeps its graph and its log.",
+            class_="muted",
+        ),
+        html.p(props.message, class_="ok") if props.message else None,
+        html.table(
+            html.thead(html.tr(html.th("When"), html.th("State"), html.th("Steps"), html.th("Ran to"), html.th(""))),
+            html.tbody(*rows),
+        )
+        if rows
+        else html.p("No runs yet.", class_="muted"),
+        detail,
+        id="history",
+        class_="panel history-panel",
+    )
+
+
 # MARK: Export
 
 

@@ -30,6 +30,7 @@ import asyncio
 import json
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlencode
@@ -52,12 +53,14 @@ from .components import (
     ChaptersProps,
     ExportProps,
     GraphProps,
+    HistoryProps,
     InputProps,
     PagesProps,
     PreviewProps,
     ReleaseProps,
     RenameRow,
     RunProps,
+    RunRow,
     SettingsProps,
     WebContext,
     analysis_fragment,
@@ -68,6 +71,7 @@ from .components import (
     chapters_panel,
     export_panel,
     folder_browser,
+    history_panel,
     input_panel,
     pages_fragment,
     pages_panel,
@@ -432,6 +436,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
             ),
             html.a("Chapters", href=f"/app/ws/{ws_id}/chapters", class_="btn"),
             html.a("Export", href=f"/app/ws/{ws_id}/export", class_="btn"),
+            html.a("History", href=f"/app/ws/{ws_id}/history", class_="btn"),
             html.a("Release", href=f"/app/ws/{ws_id}/release", class_="btn"),
             html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
         ]
@@ -1352,6 +1357,62 @@ async def chapters_action(ws_id: str, request: Request, user: HtmlUser) -> Respo
     form = dict(await request.form())
     props = _chapters_props(request, workspace, form, action=str(form.get("action", "")))
     return await _render(request, chapters_panel(props))
+
+
+# MARK: History
+
+
+def _history_props(request: Request, workspace: sqlite3.Row, *, run_id: str = "", message: str = "") -> HistoryProps:
+    ws_id = str(workspace["id"])
+    rows: list[RunRow] = []
+    for run in _db(request).list_runs(ws_id, 30):
+        events = _events(request, workspace, str(run["id"]))
+        steps = sum(1 for event in events if event.get("type") == "step" and event.get("state") == "finished")
+        rows.append(
+            RunRow(
+                run_id=str(run["id"]),
+                state=str(run["state"]),
+                when=time.strftime("%Y-%m-%d %H:%M", time.localtime(float(run["created"]))),
+                until=str(run["until"] or ""),
+                steps=f"{steps} step(s)" if steps else "",
+            )
+        )
+    log = ""
+    if run_id:
+        events = _events(request, workspace, run_id)
+        log = "".join(
+            f"[{event.get('level', event.get('type', 'log'))}] {event.get('message', event.get('kind', ''))}\n"
+            for event in events
+        )
+    return HistoryProps(workspace=workspace, rows=tuple(rows), run_id=run_id, log=log, message=message)
+
+
+@router.get("/app/ws/{ws_id}/history")
+async def history_view(ws_id: str, request: Request, user: HtmlUser, run: Annotated[str, Query()] = "") -> Response:
+    workspace = _workspace(request, user, ws_id)
+    body = history_panel(_history_props(request, workspace, run_id=run))
+    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
+
+
+@router.post("/app/ws/{ws_id}/history/reuse")
+async def history_reuse(ws_id: str, request: Request, user: HtmlUser, run: Annotated[str, Form()]) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    row = _db(request).get_run(run)
+    if row is None or str(row["workspace_id"]) != ws_id:
+        return await _render(request, history_panel(_history_props(request, workspace, message="no such run")))
+    try:
+        graph = json.loads(str(row["actions"]))
+        parse_graph(graph, OPS_TABLE)
+    except ValueError as exc:
+        return await _render(
+            request, history_panel(_history_props(request, workspace, message=f"that graph cannot be reused: {exc}"))
+        )
+    _remember(request, ws_id, _graph_of(request, ws_id))
+    _save(request, ws_id, graph)
+    return await _render(
+        request,
+        history_panel(_history_props(request, workspace, message="The graph from that run is now the pipeline.")),
+    )
 
 
 # MARK: Export
