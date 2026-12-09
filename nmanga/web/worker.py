@@ -81,32 +81,42 @@ def main(argv: list[str] | None = None) -> int:
     job: dict[str, Any] = json.loads(Path(args[0]).read_text(encoding="utf-8"))
     sink = EventSink(sys.stdout)
     work = Path(job["work"])
-    staged = work / "input"
-    staged.mkdir(parents=True, exist_ok=True)
-    copied = _copy_pages(Path(job["upload"]), staged)
-    sink.emit("log", level="info", message=f"Loaded {copied} page(s)")
-
+    out = Path(job["out"])
+    volumes: list[dict[str, str]] = job.get("volumes") or [{"name": "", "path": job["upload"]}]
     color_model = job.get("color_model")
-    try:
-        result = run_graph(
-            work,
-            job["graph"],
-            OPS_TABLE,
-            sink,
-            cancel_file=Path(job["cancel_file"]),
-            color_model=Path(color_model) if color_model else None,
-            color_fast=bool(job.get("color_fast", True)),
-            color_threads=int(job.get("color_threads", 4)),
-        )
-    except PipelineCancelledError:
-        sink.emit("state", state="cancelled")
-        return 3
-    except Exception as exc:
-        sink.emit("error", message=f"{type(exc).__name__}: {exc}")
-        return 1
 
-    published = _publish(result, Path(job["out"]))
-    sink.emit("done", files=published)
+    out.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for index, volume in enumerate(volumes):
+        name = volume.get("name", "")
+        label = name or "pages"
+        if len(volumes) > 1:
+            sink.emit("log", level="info", message=f"Volume {index + 1}/{len(volumes)}: {label}")
+        base = work / f"vol{index}"
+        staged = base / "input"
+        staged.mkdir(parents=True, exist_ok=True)
+        copied = _copy_pages(Path(volume["path"]), staged)
+        sink.emit("log", level="info", message=f"Loaded {copied} page(s) from {label}")
+        try:
+            result = run_graph(
+                base,
+                job["graph"],
+                OPS_TABLE,
+                sink,
+                cancel_file=Path(job["cancel_file"]),
+                color_model=Path(color_model) if color_model else None,
+                color_fast=bool(job.get("color_fast", True)),
+                color_threads=int(job.get("color_threads", 4)),
+            )
+        except PipelineCancelledError:
+            sink.emit("state", state="cancelled")
+            return 3
+        except Exception as exc:
+            sink.emit("error", message=f"{type(exc).__name__}: {exc}")
+            return 1
+        total += _publish(result, out / name if name else out)
+
+    sink.emit("done", files=total)
     return 0
 
 

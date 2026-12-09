@@ -44,6 +44,7 @@ __all__ = (
     "AppProps",
     "AuthProps",
     "GraphProps",
+    "InputProps",
     "PagesProps",
     "PreviewProps",
     "RunProps",
@@ -54,6 +55,7 @@ __all__ = (
     "app_shell",
     "auth_card",
     "auth_page",
+    "input_panel",
     "pages_fragment",
     "pages_panel",
     "pipeline_panel",
@@ -294,6 +296,105 @@ def app_page(props: AppProps) -> Component:
 
 
 # MARK: Pages
+
+
+@dataclass(frozen=True, slots=True)
+class InputProps:
+    workspace: sqlite3.Row
+    config: dict[str, Any]
+    volumes: list[tuple[str, int, int]]
+    is_admin: bool
+    error: str | None = None
+
+
+def input_panel(props: InputProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    local = props.config.get("mode") == "local"
+    editable = props.is_admin
+    modes = html.select(
+        html.option("Uploaded pages", value="upload", selected=XBool.true if not local else XBool.false),
+        html.option(
+            "Local folders",
+            value="local",
+            selected=XBool.true if local else XBool.false,
+            disabled=XBool.false if editable else XBool.true,
+        ),
+        name="mode",
+    )
+    disabled = {} if editable else {"disabled": XBool.true}
+    form = html.form(
+        html.input_(type="hidden", name="ws", value=ws_id),
+        html.label(html.span("Source", class_="field-name"), modes),
+        html.label(
+            html.span("Input folder", class_="field-name"),
+            html.input_(
+                type="text",
+                name="path",
+                value=str(props.config.get("path") or ""),
+                placeholder="/path/to/volumes",
+                **disabled,
+            ),
+        ),
+        html.label(
+            html.span("Output folder", class_="field-name"),
+            html.input_(
+                type="text",
+                name="output",
+                value=str(props.config.get("output") or ""),
+                placeholder="/path/to/output",
+                **disabled,
+            ),
+        ),
+        html.label(
+            html.span("Each subfolder is its own volume", class_="field-name"),
+            html.input_(
+                type="checkbox",
+                name="recursive",
+                **({"checked": XBool.true} if props.config.get("recursive") else {}),
+            ),
+            class_="field",
+        ),
+        html.button("Save", type="submit", class_="btn primary"),
+        html.p(props.error, class_="error") if props.error else None,
+        class_="input-form",
+        hx_post=f"/app/ws/{ws_id}/input",
+        hx_target="#input-panel",
+        hx_swap="outerHTML",
+    )
+
+    body: list[ComponentType] = [form]
+    if local:
+        if not props.config.get("output"):
+            body.append(html.p("Set an output folder before running.", class_="error"))
+        if props.volumes:
+            rows = [
+                html.tr(
+                    html.td(name or "(the folder itself)"),
+                    html.td(str(pages), class_="num"),
+                    html.td(str(out), class_="num"),
+                )
+                for name, pages, out in props.volumes
+            ]
+            body.append(
+                html.table(
+                    html.thead(html.tr(html.th("Volume"), html.th("In"), html.th("Out"))),
+                    html.tbody(*rows),
+                    class_="volumes",
+                )
+            )
+        else:
+            body.append(html.p("No pages found in the input folder.", class_="muted"))
+    else:
+        body.append(html.p("Pages are read from this workspace's uploads.", class_="muted"))
+    if not editable:
+        body.append(html.p("Only an admin can use local folders.", class_="muted"))
+
+    return html.section(
+        html.div(html.h2("Input"), class_="panel-head"),
+        *body,
+        id="input-panel",
+        class_="panel",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -712,6 +813,8 @@ def pipeline_panel(props: GraphProps, run: ComponentType | None = None) -> Compo
             type="button",
             class_="chip",
             title=str(item.get("description") or item["kind"]),
+            draggable="true",
+            data_kind=str(item["kind"]),
             hx_post=f"/app/ws/{ws_id}/pipeline/add",
             hx_vals=json.dumps({"kind": item["kind"]}),
             hx_target="#pipeline",

@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from .db import Db
+from .volumes import resolve_volumes
 
 __all__ = ("RunManager",)
 
@@ -119,12 +120,21 @@ class RunManager:
         events = run_dir / "events.jsonl"
         await asyncio.to_thread(events.write_text, "", "utf-8")
 
+        config = self.db.get_input(str(workspace["id"]))
+        if config["mode"] == "local" and config["output"]:
+            out_dir = Path(str(config["output"]))
+        else:
+            out_dir = workspace_dir / "output"
         job: dict[str, Any] = {
             "upload": str(workspace_dir / "upload"),
             "work": str(run_dir / "work"),
-            "out": str(workspace_dir / "output"),
+            "out": str(out_dir),
             "cancel_file": str(run_dir / "cancel"),
             "graph": json.loads(str(row["actions"])),
+            "volumes": [
+                {"name": name, "path": str(folder)}
+                for name, folder in resolve_volumes(self.db, workspace, self.data_dir)
+            ],
         }
         current = self._settings() if self._settings is not None else None
         if current is not None:

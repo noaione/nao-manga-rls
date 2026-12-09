@@ -122,8 +122,8 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 - Drag a node by its header to move it; the position is saved with the graph.
 - Drag a wire from an output chip onto an input's drop target to connect it. An input accepts one wire,
   so dropping replaces what was there.
-- A new node is added **detached**, below the graph, so repeated adds do not pile up; wire it in
-  yourself.
+- Add a step by clicking a palette chip, or by dragging it onto the canvas to drop it where you
+  want. Either way the node starts **detached**, so wire it in yourself.
 - The graph is validated leniently while editing (cycles and unknown kinds are refused) and strictly on
   run, where every port must be connected.
 
@@ -232,6 +232,24 @@ storage, workspace count and idle TTL. Saving writes `settings.json` next to `we
 at once; `0` disables a limit. The `serve` flags seed a fresh data folder, while `--trust-proxy` and
 `--secure-cookies` stay on the CLI because they describe how the process is exposed. Non-admins are
 redirected to `/app`, and `/api/settings` stays available for scripts.
+
+## Local folders
+
+A workspace reads either its uploads or **folders on the machine running the server**. Local mode is
+admin-only, because it reaches the host filesystem:
+
+- **Both folders are required.** Point at an input folder and an output folder; the run writes into the
+  output folder, not into the workspace. There is no upload, download or preview in this mode.
+- **Recursive volumes.** With *each subfolder is its own volume* on, every folder under the input root
+  that holds pages is one volume, processed by the same graph and written to the matching subfolder of
+  the output root. The input folder itself is included when it holds pages.
+- **The source is never modified**: pages are copied into the run folder first, and each volume's
+  output folder is replaced as a whole.
+- The input panel lists each volume with its input and output page counts.
+- Paths must be absolute, the output must differ from the input, and both must be folders (the output
+  may not exist yet).
+
+Only an admin can set them; members always run from uploads.
 
 ## Development
 
