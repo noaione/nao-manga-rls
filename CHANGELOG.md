@@ -10,6 +10,9 @@
 - Web UI node graph — the chain became a graph with per-edge folders, so `color_detect` can split pages into gray and color branches that run different ops and merge back; nodes are dragged into place and wired by dragging from an output onto an input
 - Web UI local folders — a workspace can read a folder on the server instead of uploads, writing to an output folder you name; with recursion each subfolder is its own volume, so a series tree is processed in one run
 - Web UI canvas — pan, wheel/button zoom with fit, draggable nodes with saved positions, and palette ops dropped straight onto the canvas
+- Web UI spread ops — `spread_split` turns each spread into two pages on two outputs and `spread_join` pairs facing pages back into one, so spreads are handled inside a run instead of a separate CLI pass
+- Web UI local preview — pages read from a local folder get thumbnails, the preview modal and the analysis reports, each per volume and compared against the same page of that volume's input folder
+- Web UI wire detach — connected inputs show the source wire and an `×` that removes just that wire, instead of deleting the node to re-wire it
 
 **Changes**
 - Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host

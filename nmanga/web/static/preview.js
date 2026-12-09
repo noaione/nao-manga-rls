@@ -133,10 +133,9 @@ function watchDensity() {
   densityQuery.addEventListener("change", onDensityChange);
 }
 
-async function fetchBlob(workspace, kind, name) {
-  const response = await fetch(`/api/ws/${workspace}/file?kind=${kind}&name=${encodeURIComponent(name)}`, {
-    credentials: "same-origin",
-  });
+async function fetchBlob(workspace, kind, name, volume = "") {
+  const query = new URLSearchParams({ kind, name, volume });
+  const response = await fetch(`/api/ws/${workspace}/file?${query}`, { credentials: "same-origin" });
   if (!response.ok) throw new Error(`cannot load ${name}`);
   return response.blob();
 }
@@ -163,6 +162,7 @@ function bind() {
     workspace: root.dataset.workspace,
     kind: root.dataset.kind,
     name: root.dataset.name,
+    volume: root.dataset.volume || "",
     before: root.dataset.before || null,
     mode: root.dataset.before ? "slider" : "single",
     zoom: null,
@@ -235,7 +235,7 @@ function bind() {
 
 async function load(ui, state) {
   try {
-    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.name);
+    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.name, state.volume);
     state.bitmaps.after = await createImageBitmap(state.blobs.after);
   } catch {
     notify("Could not load this page.");
@@ -243,7 +243,7 @@ async function load(ui, state) {
   if (!current) return;
   if (state.before) {
     try {
-      state.blobs.before = await fetchBlob(state.workspace, "upload", state.before);
+      state.blobs.before = await fetchBlob(state.workspace, "upload", state.before, state.volume);
       state.bitmaps.before = await createImageBitmap(state.blobs.before);
     } catch {
       state.mode = "single";

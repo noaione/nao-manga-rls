@@ -86,6 +86,9 @@ class ImageResult:
     data: bytes | None = None
     """Pre-encoded bytes, written as-is (JPEG XL, for example)."""
 
+    name: str | None = None
+    """The written stem, when the op turns one page into several."""
+
 
 @dataclass(slots=True)
 class ProgressHandle:
@@ -164,8 +167,8 @@ class PixelOp(abc.ABC):
         params: Any,
         prepared: Any,
         ctx: OpContext,
-    ) -> ImageResult:
-        """Process one decoded page; `source` is where it came from."""
+    ) -> ImageResult | list[ImageResult]:
+        """Process one decoded page; several results mean it became several pages."""
 
 
 class SplitOp(abc.ABC):
@@ -259,7 +262,7 @@ def write_page(source: Path, result: ImageResult, folder: Path) -> Path:
     """
 
     suffix = f".{result.image_format}" if result.image_format else source.suffix
-    target = folder / f"{source.stem}{suffix}"
+    target = folder / f"{result.name or source.stem}{suffix}"
     data = result.data
     if data is None:
         if result.image is None:

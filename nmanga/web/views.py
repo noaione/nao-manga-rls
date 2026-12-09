@@ -38,6 +38,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fasthx.htmy import HTMY
 from htmy import Component, ComponentType, Context, XBool, html
 
+from . import volumes as web_volumes
 from .auth import COOKIE
 from .components import (
     AnalysisProps,
@@ -164,6 +165,11 @@ def _ws_dir(request: Request, workspace: sqlite3.Row) -> Path:
     return _data(request) / "workspaces" / str(workspace["id"])
 
 
+def _input_config(request: Request, workspace: sqlite3.Row) -> dict[str, Any]:
+    config: dict[str, Any] = _db(request).get_input(str(workspace["id"]))
+    return config
+
+
 # MARK: Auth
 
 
@@ -226,15 +232,55 @@ async def logout() -> Response:
 # MARK: App shell
 
 
+def _media_root(request: Request, workspace: sqlite3.Row, kind: str) -> Path:
+    return web_volumes.media_root(_input_config(request, workspace), _ws_dir(request, workspace), kind)
+
+
+def _media_dir(request: Request, workspace: sqlite3.Row, kind: str, volume: str = "") -> Path:
+    """The folder for one volume, or the root when no volume is named."""
+
+    config = _input_config(request, workspace)
+    try:
+        folder = web_volumes.media_dir(config, _ws_dir(request, workspace), kind, volume)
+    except BadPathError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not folder.is_dir():
+        raise HTTPException(404, "volume not found")
+    return folder
+
+
+def _volume_names(request: Request, workspace: sqlite3.Row, kind: str) -> list[str]:
+    return web_volumes.volume_names(_input_config(request, workspace), _ws_dir(request, workspace), kind)
+
+
+def _upload_peer(request: Request, workspace: sqlite3.Row, volume: str) -> Path:
+    return web_volumes.upload_peer(_input_config(request, workspace), _ws_dir(request, workspace), volume)
+
+
 def _pages_props(
-    request: Request, workspace: sqlite3.Row, kind: str = "upload", error: str | None = None
+    request: Request,
+    workspace: sqlite3.Row,
+    kind: str = "upload",
+    error: str | None = None,
+    volume: str = "",
 ) -> PagesProps:
-    ws_dir = _ws_dir(request, workspace)
-    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(ws_dir / "upload")}
-    pages = list_pages(ws_dir / "output" if kind == "output" else ws_dir / "upload")
+    volumes = _volume_names(request, workspace, kind)
+    if volume not in volumes:
+        volume = volumes[0] if volumes else ""
+    folder = _media_dir(request, workspace, kind, volume)
+    peer = _upload_peer(request, workspace, volume if kind == "output" else "")
+    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer)}
+    pages = list_pages(folder)
     for page in pages:
         page["before"] = uploads.get(page["name"].rsplit(".", 1)[0].lower()) if kind == "output" else None
-    return PagesProps(workspace=workspace, kind=kind, pages=pages, error=error)
+    return PagesProps(
+        workspace=workspace,
+        kind=kind,
+        pages=pages,
+        error=error,
+        volume=volume,
+        volumes=tuple(volumes),
+    )
 
 
 def _events(request: Request, workspace: sqlite3.Row, run_id: str) -> list[dict[str, Any]]:
@@ -331,12 +377,27 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
     )
 
     if local:
-        # Local folders are read and written on this machine, so there is nothing to upload,
-        # download or preview here; the input panel lists each volume and its output count.
+        # Nothing to upload or download, but the volumes on disk can still be browsed and previewed.
+        kind = "output" if config["output"] else "upload"
+        props = _pages_props(request, workspace, kind)
         return html.div(
             topbar,
             input_panel(_input_props(request, workspace, user)),
-            html.div(_graph_component(request, workspace), class_="workspace"),
+            html.div(
+                _graph_component(request, workspace),
+                pages_panel(props),
+                analysis_panel(
+                    AnalysisProps(
+                        workspace=workspace,
+                        kind="",
+                        rows=[],
+                        color=_settings(request).color_model is not None,
+                        folder=kind,
+                        volume=props.volume,
+                    )
+                ),
+                class_="workspace",
+            ),
         )
 
     analysis = analysis_panel(
@@ -414,9 +475,15 @@ async def delete_workspace(ws_id: str, request: Request, user: HtmlUser) -> Resp
 
 
 @router.get("/app/ws/{ws_id}/pages")
-async def pages(ws_id: str, request: Request, user: HtmlUser, kind: Annotated[str, Query()] = "upload") -> Response:
+async def pages(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    kind: Annotated[str, Query()] = "upload",
+    volume: Annotated[str, Query()] = "",
+) -> Response:
     workspace = _workspace(request, user, ws_id)
-    return await _render(request, pages_fragment(_pages_props(request, workspace, kind)))
+    return await _render(request, pages_fragment(_pages_props(request, workspace, kind, None, volume)))
 
 
 @router.get("/app/ws/{ws_id}/pages-panel")
@@ -425,9 +492,10 @@ async def pages_panel_view(
     request: Request,
     user: HtmlUser,
     kind: Annotated[str, Query()] = "upload",
+    volume: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    return await _render(request, pages_panel(_pages_props(request, workspace, kind)))
+    return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume)))
 
 
 @router.post("/app/ws/{ws_id}/upload")
@@ -502,17 +570,18 @@ async def thumb(
     user: HtmlUser,
     name: Annotated[str, Query()],
     kind: Annotated[str, Query()] = "upload",
+    volume: Annotated[str, Query()] = "",
     size: Annotated[int, Query(ge=32, le=2048)] = 256,
 ) -> FileResponse:
     workspace = _workspace(request, user, ws_id)
-    folder = _ws_dir(request, workspace) / ("output" if kind == "output" else "upload")
+    folder = _media_dir(request, workspace, kind, volume)
     try:
         source = resolve_within(folder, name)
     except BadPathError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source.is_file():
         raise HTTPException(404, "page not found")
-    cache = _ws_dir(request, workspace) / "thumbs" / kind / f"{source.name}.{size}.webp"
+    cache = _ws_dir(request, workspace) / "thumbs" / kind / volume / f"{source.name}.{size}.webp"
     if not cache.is_file():
         await asyncio.to_thread(make_thumb, source, cache, size)
     return FileResponse(cache, media_type="image/webp")
@@ -526,10 +595,12 @@ async def preview(
     kind: Annotated[str, Query()],
     name: Annotated[str, Query()],
     before: Annotated[str, Query()] = "",
+    volume: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
     return await _render(
-        request, preview_modal(PreviewProps(workspace=workspace, kind=kind, name=name, before=before or None))
+        request,
+        preview_modal(PreviewProps(workspace=workspace, kind=kind, name=name, before=before or None, volume=volume)),
     )
 
 
@@ -548,9 +619,10 @@ async def analyze(
     user: HtmlUser,
     kind: Annotated[str, Query()],
     folder: Annotated[str, Query()] = "upload",
+    volume: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    target = _ws_dir(request, workspace) / ("output" if folder == "output" else "upload")
+    target = _media_dir(request, workspace, folder, volume)
     error: str | None = None
     rows: list[Any] = []
     if kind == "sizes":
@@ -582,6 +654,7 @@ async def analyze(
                 rows=rows,
                 color=_settings(request).color_model is not None,
                 folder=folder,
+                volume=volume,
                 error=error,
             )
         ),
@@ -813,6 +886,23 @@ async def pipeline_connect(
         else:
             _save(request, ws_id, graph)
     return await _render(request, _graph_component(request, workspace, error))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/disconnect")
+async def pipeline_disconnect(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    dst: Annotated[str, Form()],
+    dst_port: Annotated[int, Form()] = 0,
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    graph = _graph_of(request, ws_id)
+    existing = _edge_into(graph, dst, dst_port)
+    if existing is not None:
+        _drop_edges(graph, edge=existing)
+        _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace))
 
 
 @router.post("/app/ws/{ws_id}/pipeline/position")

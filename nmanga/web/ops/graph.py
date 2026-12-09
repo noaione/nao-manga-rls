@@ -382,8 +382,10 @@ def _execute(
                 raise PipelineCancelledError
             try:
                 image = load_page(page)
-                result = op.apply(page, image, params, prepared, ctx)
-                write_page(page, result, outputs[0])
+                produced = op.apply(page, image, params, prepared, ctx)
+                results = produced if isinstance(produced, list) else [produced]
+                for result in results:
+                    write_page(page, result, outputs[0])
             except Exception as exc:  # one bad page must not lose the rest
                 ctx.log(f"{page.name}: {exc}", "warning")
                 failures += 1

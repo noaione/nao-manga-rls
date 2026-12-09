@@ -85,6 +85,8 @@ def test_catalog_carries_arity_and_schema():
         "optimize",
         "color_detect",
         "merge",
+        "spread_split",
+        "spread_join",
     }
     assert catalog["color_detect"]["outputs"] == 2
     assert catalog["color_detect"]["ports"] == ["Gray", "Color"]
@@ -259,3 +261,43 @@ def test_cancel_file_stops_the_run(tmp_path: Path):
 
     with pytest.raises(PipelineCancelledError):
         run_graph(work, _chain([{"kind": "posterize", "values": {}}]), OPS_TABLE, _Sink(), cancel_file=cancel)
+
+
+def test_spread_split_turns_one_page_into_two(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    save_image(gambaran.new("RGB", (200, 300), (30, 30, 30)), work / "input" / "p01.png", "png")
+    sink = _Sink()
+
+    folder = run_graph(work, _chain([{"kind": "spread_split", "values": {}}]), OPS_TABLE, sink)
+
+    assert _names(folder) == ["p01-1.png", "p01-2.png"]
+    assert open_image(folder / "p01-1.png").width == 100
+
+
+def test_spread_join_merges_a_forced_pair(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    for index in range(2):
+        save_image(
+            gambaran.new("RGB", (100, 300), (30 + index * 10, 30, 30)),
+            work / "input" / f"p{index + 1:02d}.png",
+            "png",
+        )
+    sink = _Sink()
+
+    folder = run_graph(
+        work,
+        _chain([{"kind": "spread_join", "values": {"pairs": "1-2", "detect": False}}]),
+        OPS_TABLE,
+        sink,
+    )
+
+    assert _names(folder) == ["p01.png"]
+    assert open_image(folder / "p01.png").width == 200
+
+
+def test_spread_join_leaves_unpaired_pages_alone(tmp_path: Path):
+    folder, _ = _run(tmp_path, [{"kind": "spread_join", "values": {"detect": False}}])
+
+    assert folder.is_dir()

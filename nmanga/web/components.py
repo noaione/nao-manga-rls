@@ -507,24 +507,21 @@ class PagesProps:
     kind: str
     pages: list[dict[str, Any]]
     error: str | None = None
+    volume: str = ""
+    volumes: tuple[str, ...] = ()
 
 
 def pages_fragment(props: PagesProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
-    query = urlencode({"kind": props.kind})
+    base = {"kind": props.kind, "volume": props.volume}
+    query = urlencode(base)
     cards: list[ComponentType] = []
     for page in props.pages:
-        params = urlencode({
-            "kind": props.kind,
-            "name": page["name"],
-            "before": page.get("before") or "",
-        })
+        params = urlencode({**base, "name": page["name"], "before": page.get("before") or ""})
+        thumb = urlencode({**base, "name": page["name"], "size": 256})
         cards.append(
             html.button(
-                html.img(
-                    src=f"/app/ws/{ws_id}/thumb?{urlencode({'kind': props.kind, 'name': page['name'], 'size': 256})}",
-                    alt=page["name"],
-                ),
+                html.img(src=f"/app/ws/{ws_id}/thumb?{thumb}", alt=page["name"]),
                 html.span(page["name"]),
                 type="button",
                 class_="page",
@@ -554,30 +551,48 @@ def pages_fragment(props: PagesProps) -> ComponentType:
 
 def pages_panel(props: PagesProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
-    return html.section(
+    head: list[ComponentType] = [
+        html.h2("Pages"),
         html.div(
-            html.h2("Pages"),
-            html.div(
-                html.button(
-                    "Uploaded",
-                    type="button",
-                    class_="on" if props.kind == "upload" else "",
-                    hx_get=f"/app/ws/{ws_id}/pages-panel?kind=upload",
-                    hx_target="#pages-panel",
-                    hx_swap="outerHTML",
-                ),
-                html.button(
-                    "Output",
-                    type="button",
-                    class_="on" if props.kind == "output" else "",
-                    hx_get=f"/app/ws/{ws_id}/pages-panel?kind=output",
-                    hx_target="#pages-panel",
-                    hx_swap="outerHTML",
-                ),
-                class_="seg",
+            html.button(
+                "Uploaded",
+                type="button",
+                class_="on" if props.kind == "upload" else "",
+                hx_get=f"/app/ws/{ws_id}/pages-panel?kind=upload&volume={props.volume}",
+                hx_target="#pages-panel",
+                hx_swap="outerHTML",
             ),
-            class_="panel-head",
+            html.button(
+                "Output",
+                type="button",
+                class_="on" if props.kind == "output" else "",
+                hx_get=f"/app/ws/{ws_id}/pages-panel?kind=output&volume={props.volume}",
+                hx_target="#pages-panel",
+                hx_swap="outerHTML",
+            ),
+            class_="seg",
         ),
+    ]
+    if props.volumes:
+        head.append(
+            html.select(
+                *[
+                    html.option(
+                        name,
+                        value=name,
+                        selected=XBool.true if name == props.volume else XBool.false,
+                    )
+                    for name in props.volumes
+                ],
+                name="volume",
+                class_="volume-select",
+                hx_get=f"/app/ws/{ws_id}/pages-panel?kind={props.kind}",
+                hx_target="#pages-panel",
+                hx_swap="outerHTML",
+            )
+        )
+    return html.section(
+        html.div(*head, class_="panel-head"),
         pages_fragment(props),
         id="pages-panel",
         class_="panel",
@@ -596,6 +611,7 @@ class AnalysisProps:
     color: bool
     folder: str = "upload"
     error: str | None = None
+    volume: str = ""
 
 
 def analysis_fragment(props: AnalysisProps) -> ComponentType:
@@ -633,6 +649,10 @@ def analysis_fragment(props: AnalysisProps) -> ComponentType:
 
 def analysis_panel(props: AnalysisProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
+
+    def url(kind: str) -> str:
+        return f"/app/ws/{ws_id}/analyze?" + urlencode({"kind": kind, "folder": props.folder, "volume": props.volume})
+
     buttons: list[ComponentType] = []
     for kind, label in (("sizes", "Sizes"), ("nongray", "Non-gray"), ("broken", "Broken")):
         buttons.append(
@@ -641,7 +661,7 @@ def analysis_panel(props: AnalysisProps) -> ComponentType:
                 type="button",
                 class_="btn tiny on" if props.kind == kind else "btn tiny",
                 data_analysis=kind,
-                hx_get=f"/app/ws/{ws_id}/analyze?{urlencode({'kind': kind, 'folder': props.folder})}",
+                hx_get=url(kind),
                 hx_target="#analysis",
                 hx_swap="outerHTML",
             )
@@ -653,7 +673,7 @@ def analysis_panel(props: AnalysisProps) -> ComponentType:
             class_="btn tiny on" if props.kind == "color" else "btn tiny",
             title="Classify pages with the goresan pack" if props.color else "Needs --color-model",
             data_analysis="color",
-            hx_get=f"/app/ws/{ws_id}/analyze?{urlencode({'kind': 'color', 'folder': props.folder})}",
+            hx_get=url("color"),
             hx_target="#analysis",
             hx_swap="outerHTML",
         )
@@ -802,6 +822,7 @@ def _label_for(options: list[tuple[str, str]], value: str) -> str:
 
 
 def _input_rows(
+    ws_id: str,
     node: dict[str, Any],
     catalog: dict[str, dict[str, Any]],
     graph: dict[str, Any],
@@ -817,7 +838,19 @@ def _input_rows(
         label = _label_for(options, current) if current else "drop a wire"
         rows.append(
             html.div(
-                label,
+                html.span(label),
+                html.button(
+                    "\u00d7",
+                    type="button",
+                    class_="wire-detach",
+                    title="Remove this wire",
+                    hx_post=f"/app/ws/{ws_id}/pipeline/disconnect",
+                    hx_vals=json.dumps({"dst": node_id, "dst_port": port}),
+                    hx_target="#pipeline",
+                    hx_swap="outerHTML",
+                )
+                if current
+                else None,
                 class_="port-drop wired" if current else "port-drop",
                 data_dst=node_id,
                 data_port=str(port),
@@ -862,7 +895,7 @@ def _node_card(
 
     parts: list[ComponentType] = [html.div(*head, class_="gnode-head")]
     if inputs:
-        parts.append(_input_rows(node, catalog, graph, inputs))
+        parts.append(_input_rows(ws_id, node, catalog, graph, inputs))
 
     if kind not in ("source", "output"):
         schema = op.get("schema", {})
@@ -1157,6 +1190,7 @@ class PreviewProps:
     kind: str
     name: str
     before: str | None
+    volume: str = ""
 
 
 def preview_modal(props: PreviewProps) -> ComponentType:
@@ -1196,4 +1230,5 @@ def preview_modal(props: PreviewProps) -> ComponentType:
         data_kind=props.kind,
         data_name=props.name,
         data_before=props.before or "",
+        data_volume=props.volume,
     )

@@ -180,3 +180,47 @@ def test_an_admin_can_open_the_settings_page(client: TestClient):
 
     assert page.status_code == 200
     assert "Server settings" in page.text
+
+
+def test_a_wire_can_be_detached_again(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+    client.post(
+        f"/app/ws/{ws_id}/pipeline/connect",
+        data={"src": "source:0", "dst": "output", "dst_port": 0},
+        headers=headers,
+    )
+
+    response = client.post(
+        f"/app/ws/{ws_id}/pipeline/disconnect",
+        data={"dst": "output", "dst_port": 0},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert "drop a wire" in response.text
+
+
+def test_output_pages_compare_against_their_own_volume(client: TestClient, tmp_path: Path):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    source = tmp_path / "in"
+    output = tmp_path / "out"
+    (source / "Vol 01").mkdir(parents=True)
+    (output / "Vol 01").mkdir(parents=True)
+    (source / "Vol 01" / "p01.png").write_bytes(PNG)
+    (output / "Vol 01" / "p01.png").write_bytes(PNG)
+    client.post(
+        f"/app/ws/{ws_id}/input",
+        data={"mode": "local", "path": str(source), "output": str(output), "recursive": "on"},
+        headers=headers,
+    )
+
+    response = client.get(
+        f"/app/ws/{ws_id}/pages",
+        params={"kind": "output", "volume": "Vol 01"},
+        headers=headers,
+    )
+
+    assert "before=p01.png" in response.text.replace("before%3D", "before=")
