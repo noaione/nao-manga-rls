@@ -22,13 +22,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Pixel ops that change the page itself: posterize, rescale, grayscale.
+# Pixel ops that change the page itself: posterize, deblur, rescale, grayscale.
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from goresan import deblur
 from pydantic import Field
 
 from ...autolevel import PosterizePointMethod, analyze_gray_shades, detect_nearest_bpc, posterize_image_by_bits
@@ -38,7 +39,7 @@ from .base import ImageResult, OpContext, OpParams, PixelOp
 if TYPE_CHECKING:
     import gambaran
 
-__all__ = ("ForceGrayOp", "PosterizeOp", "RescaleOp")
+__all__ = ("DeblurOp", "ForceGrayOp", "PosterizeOp", "RescaleOp")
 
 
 class PosterizeParams(OpParams):
@@ -74,6 +75,54 @@ class PosterizeOp(PixelOp):
             return ImageResult(image=image)
         quantized = posterize_image_by_bits(image, num_bits=bits, method=params.method)
         return ImageResult(image=quantized, image_format="png")
+
+
+class DeblurParams(OpParams):
+    method: Literal["deconv", "edge"] = Field("deconv", title="Method")
+    """`deconv` recovers lost detail, `edge` sharpens edges with a mask over the flat areas."""
+
+    radius: float = Field(0.8, ge=0.1, le=10.0, title="Radius")
+    """Softness the correction is measured at; lower targets fine lines, higher targets coarse blur."""
+
+    strength: float | None = Field(None, ge=0.0, le=5.0, title="Strength")
+    """How much of the correction lands; empty keeps the method's own default (0.65 deconv, 0.85 edge)."""
+
+    iterations: int = Field(6, ge=1, le=64, title="Iterations")
+    """Refinement passes for `deconv`; `edge` ignores it."""
+
+    threshold: float = Field(2.0, ge=0.0, le=255.0, title="Edge threshold")
+    """Only edges stronger than this many 8-bit levels are touched."""
+
+    overshoot: float = Field(0.0, ge=0.0, le=255.0, title="Overshoot")
+    """How far an edge may pass its target; higher looks crisper and rings more."""
+
+
+class DeblurOp(PixelOp):
+    kind: ClassVar[str] = "deblur"
+    title: ClassVar[str] = "Deblur"
+    description: ClassVar[str] = "Sharpen each page with a deconvolution pass or an edge-masked unsharp mask."
+    params: ClassVar[type[DeblurParams]] = DeblurParams
+
+    def apply(
+        self,
+        source: Path,
+        image: gambaran.Image,
+        params: DeblurParams,
+        prepared: Any,
+        ctx: OpContext,
+    ) -> ImageResult:
+        method = deblur.Method.EDGE_SHARPEN if params.method == "edge" else deblur.Method.DECONVOLUTION
+        # goresan moves the luma and carries the change onto the colour planes, so the mode is left alone.
+        sharpened = deblur.apply(
+            image,
+            method=method,
+            radius=params.radius,
+            strength=params.strength,
+            iterations=params.iterations,
+            threshold=params.threshold,
+            overshoot=params.overshoot,
+        )
+        return ImageResult(image=sharpened)
 
 
 class RescaleParams(OpParams):

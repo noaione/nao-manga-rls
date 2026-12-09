@@ -87,6 +87,7 @@ def test_catalog_carries_arity_and_schema():
     assert set(catalog) == {
         "autolevel",
         "posterize",
+        "deblur",
         "rescale",
         "force_gray",
         "jpegify",
@@ -125,6 +126,33 @@ def test_posterize_keeps_png_names(tmp_path: Path):
     folder, _ = _run(tmp_path, [{"kind": "posterize", "values": {"bpc": 3}}])
 
     assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
+
+
+def test_deblur_sharpens_a_soft_edge(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    # A logistic edge: soft enough that a one-pixel step is only a few levels.
+    ramp = 255 / (1 + np.exp(-(np.arange(120) - 60) / 2.5))
+    soft = np.repeat(np.tile(ramp, (160, 1))[:, :, None], 3, axis=2).astype(np.uint8)
+    save_image(gambaran.from_array(soft), work / "input" / "p01.png", "png")
+    before = _edge_step(work / "input" / "p01.png")
+
+    folder = run_graph(
+        work,
+        _chain([{"kind": "deblur", "values": {"radius": 3.0, "strength": 1.5}}]),
+        OPS_TABLE,
+        _Sink(),
+    )
+
+    assert _edge_step(_page(folder, "p01.png")) > before
+
+
+def _edge_step(path: Path) -> int:
+    """The steepest neighbouring step in a row, which is what sharpening raises."""
+
+    image = open_image(path).convert("L")
+    pixels = np.frombuffer(image.tobytes(), dtype=np.uint8).reshape(image.height, image.width)
+    return int(np.abs(np.diff(pixels[image.height // 2].astype(np.int16))).max())
 
 
 def test_rescale_reaches_the_target_width(tmp_path: Path):
