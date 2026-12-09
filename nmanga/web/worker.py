@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import EventSink
+from .ops.base import MANIFEST
 from .ops.graph import run_graph
 from .ops.pipeline import PipelineCancelledError
 from .ops.registry import OPS_TABLE
@@ -48,6 +49,9 @@ def _copy_pages(source: Path, target: Path) -> int:
     if not source.is_dir():
         return copied
     for page in sorted(source.iterdir()):
+        if page.is_file() and page.name == MANIFEST:
+            shutil.copy2(page, target / page.name)
+            continue
         if page.is_file() and is_image_name(page.name):
             shutil.copy2(page, target / page.name)
             copied += 1
@@ -61,6 +65,12 @@ def _publish(source: Path, target: Path) -> int:
     target.mkdir(parents=True, exist_ok=True)
     published = 0
     for page in sorted(source.rglob("*")):
+        if page.name == MANIFEST:
+            relative = page.relative_to(source)
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(page, destination)
+            continue
         if page.is_file() and is_image_name(page.name):
             relative = page.relative_to(source)
             destination = target / relative
@@ -83,7 +93,7 @@ def _publish_steps(source: Path, target: Path) -> None:
         destination = target / step.name
         destination.mkdir(parents=True, exist_ok=True)
         for page in sorted(step.iterdir()):
-            if page.is_file() and is_image_name(page.name):
+            if page.is_file() and (is_image_name(page.name) or page.name == MANIFEST):
                 shutil.copy2(page, destination / page.name)
 
 

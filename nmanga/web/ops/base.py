@@ -27,6 +27,7 @@ SOFTWARE.
 from __future__ import annotations
 
 import abc
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
@@ -41,14 +42,22 @@ if TYPE_CHECKING:
     import gambaran
 
 __all__ = (
+    "MANIFEST",
     "FolderOp",
     "ImageResult",
     "OpContext",
     "OpParams",
+    "Page",
     "PageCancelledError",
     "PixelOp",
     "ProgressHandle",
+    "copy_pages",
     "list_pages",
+    "page_entries",
+    "page_id",
+    "read_names",
+    "resolve_page",
+    "write_names",
     "write_page",
 )
 
@@ -218,8 +227,50 @@ class FolderOp(abc.ABC):
         """Process the pages in `folder`, rewriting them in place."""
 
 
-def list_pages(folder: Path) -> list[Path]:
-    """The decodable pages in `folder`, in name order."""
+MANIFEST = "_pages.json"
+"""Per-folder map of page id to the file name it should be published under."""
+
+
+def page_id(name: str) -> str:
+    """A stable id for a file name, so a page keeps its identity across steps."""
+
+    import hashlib
+
+    # Not a security hash: it only has to be stable and short.
+    return "p" + hashlib.sha1(name.encode("utf-8"), usedforsecurity=False).hexdigest()[:15]
+
+
+def read_names(folder: Path) -> dict[str, str]:
+    """The page id to display name map of a folder; empty when it has none."""
+
+    path = folder / MANIFEST
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): str(value) for key, value in raw.items()}
+
+
+def write_names(folder: Path, names: dict[str, str]) -> None:
+    """Replace a folder's page name map."""
+
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / MANIFEST).write_text(json.dumps(names, indent=0, sort_keys=True), encoding="utf-8")
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    """One page in a folder: its id, the name it carries, and where it lives."""
+
+    id: str
+    name: str
+    path: Path
+
+
+def page_entries(folder: Path) -> list[Page]:
+    """The pages of `folder`, ordered by the name they carry rather than by id."""
 
     from natsort import natsorted
 
@@ -227,10 +278,36 @@ def list_pages(folder: Path) -> list[Path]:
 
     if not folder.is_dir():
         return []
-    return natsorted(
-        [page for page in folder.iterdir() if page.is_file() and is_image_name(page.name)],
-        key=lambda page: page.name,
-    )
+    names = read_names(folder)
+    pages = [
+        Page(path.stem, names.get(path.stem, path.name), path)
+        for path in folder.iterdir()
+        if path.is_file() and is_image_name(path.name)
+    ]
+    return natsorted(pages, key=lambda page: page.name)
+
+
+def resolve_page(folder: Path, page: str) -> Path | None:
+    """The file backing a page id, or None when the folder has no such page."""
+
+    from ..paths import BadPathError, is_image_name, resolve_within
+
+    try:
+        direct = resolve_within(folder, page)
+    except BadPathError:
+        return None
+    if direct.is_file() and is_image_name(direct.name):
+        return direct
+    for path in folder.glob(f"{page}.*"):
+        if path.is_file() and is_image_name(path.name) and path.stem == page:
+            return path
+    return None
+
+
+def list_pages(folder: Path) -> list[Path]:
+    """The decodable pages in `folder`, in the order they are shown."""
+
+    return [page.path for page in page_entries(folder)]
 
 
 def copy_pages(folder: Path, target: Path) -> int:
@@ -245,9 +322,12 @@ def copy_pages(folder: Path, target: Path) -> int:
     import shutil
 
     target.mkdir(parents=True, exist_ok=True)
-    pages = list_pages(folder)
+    pages = page_entries(folder)
+    names = read_names(target)
     for page in pages:
-        shutil.copy2(page, target / page.name)
+        shutil.copy2(page.path, target / page.path.name)
+        names[page.id] = page.name
+    write_names(target, names)
     return len(pages)
 
 
@@ -262,7 +342,13 @@ def write_page(source: Path, result: ImageResult, folder: Path) -> Path:
     """
 
     suffix = f".{result.image_format}" if result.image_format else source.suffix
-    target = folder / f"{result.name or source.stem}{suffix}"
+    # The file is keyed by page id; a split gives each half a new id of its own.
+    identifier = result.name or source.stem
+    target = folder / f"{identifier}{suffix}"
+    names = read_names(folder)
+    origin = read_names(source.parent)
+    carried = names.get(identifier) or origin.get(source.stem) or source.name
+    names[identifier] = f"{result.name or carried.rsplit('.', 1)[0]}{suffix}"
     data = result.data
     if data is None:
         if result.image is None:
@@ -271,6 +357,7 @@ def write_page(source: Path, result: ImageResult, folder: Path) -> Path:
     temporary = folder / f".{source.name}.part"
     temporary.write_bytes(data)
     Path(temporary).replace(target)
+    write_names(folder, names)
     if target != source:
         source.unlink(missing_ok=True)
     return target

@@ -223,7 +223,8 @@ def test_output_pages_compare_against_their_own_volume(client: TestClient, tmp_p
         headers=headers,
     )
 
-    assert "before=p01.png" in response.text.replace("before%3D", "before=")
+    # Pages are addressed by id and compared against the same id in the upload folder.
+    assert "before=p01" in response.text.replace("before%3D", "before=")
 
 
 def test_a_node_can_be_muted_and_unmuted(client: TestClient):
@@ -268,3 +269,26 @@ def test_running_to_a_node_is_queued_with_that_target(client: TestClient):
 
     assert response.status_code == 200
     assert "not in the graph" in unknown.text
+
+
+def test_preview_sources_find_a_step_that_changed_the_extension(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    root = Path(client.app.state.data) / "workspaces" / ws_id
+    (root / "upload").mkdir(parents=True, exist_ok=True)
+    (root / "upload" / "p01.png").write_bytes(PNG)
+    (root / "steps" / "n1-0").mkdir(parents=True, exist_ok=True)
+    (root / "steps" / "n1-0" / "p01.png").write_bytes(PNG)
+    (root / "output").mkdir(parents=True, exist_ok=True)
+    (root / "output" / "p01.jpg").write_bytes(encode_image_bytes(gambaran.new("RGB", (16, 24), (30, 30, 30)), "jpeg"))
+
+    modal = client.get(
+        f"/app/ws/{ws_id}/preview",
+        params={"kind": "output", "page": "p01", "before": "p01"},
+        headers=headers,
+    )
+
+    # The jpeg output must still offer the png step it came from.
+    body = modal.text.replace("&amp;", "&")
+    assert "step=n1-0" in body
+    assert "page=p" in body

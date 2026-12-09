@@ -36,6 +36,7 @@ from fastapi import HTTPException, Request, UploadFile
 from natsort import natsorted
 
 from ..encoder import open_image, save_image
+from .ops.base import page_id, read_names, write_names
 from .paths import check_name, is_image_name
 
 __all__ = (
@@ -70,12 +71,16 @@ MEDIA_TYPES = {
 
 
 def list_pages(folder: Path) -> list[dict[str, Any]]:
-    """The images directly inside `folder`, naturally sorted."""
+    """The images of `folder`, each with its page id, the name it carries and its size."""
 
     if not folder.is_dir():
         return []
+    names = read_names(folder)
     pages = [page for page in folder.iterdir() if page.is_file() and is_image_name(page.name)]
-    return [{"name": page.name, "size": page.stat().st_size} for page in natsorted(pages, key=lambda p: p.name)]
+    return [
+        {"id": page.stem, "name": names.get(page.stem, page.name), "size": page.stat().st_size, "path": page}
+        for page in natsorted(pages, key=lambda entry: names.get(entry.stem, entry.name))
+    ]
 
 
 def make_thumb(source: Path, cache: Path, size: int) -> None:
@@ -83,6 +88,18 @@ def make_thumb(source: Path, cache: Path, size: int) -> None:
     thumb = image.thumbnail((size, size))
     cache.parent.mkdir(parents=True, exist_ok=True)
     save_image(thumb, cache, "webp")
+
+
+def store_page(folder: Path, name: str) -> Path:
+    """Where a freshly uploaded page is written: keyed by its page id."""
+
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = Path(name).suffix
+    destination = folder / f"{page_id(name)}{suffix}"
+    names = read_names(folder)
+    names[destination.stem] = name
+    write_names(folder, names)
+    return destination
 
 
 def validate_folder(folder: Path) -> int:
@@ -124,9 +141,10 @@ def extract_archive(archive: Path, target: Path) -> list[str]:
                 if name in seen or not is_image_name(name):
                     continue
                 seen.add(name)
-                with bundle.open(info) as source, (target / name).open("wb") as destination:
-                    shutil.copyfileobj(source, destination)
-                written.append(name)
+                destination = store_page(target, name)
+                with bundle.open(info) as source, destination.open("wb") as handle:
+                    shutil.copyfileobj(source, handle)
+                written.append(destination.name)
     except Exception:
         for name in written:
             (target / name).unlink(missing_ok=True)

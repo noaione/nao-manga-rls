@@ -955,16 +955,17 @@ pre,
   z-index: 4;
   display: flex;
   align-items: center;
-  max-width: calc(100vw - 1.5rem);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+  max-width: calc(100vw - 1rem);
   padding: 0.3rem 0.45rem;
   border: 1px solid #2f3237;
-  border-radius: 999px;
+  border-radius: 1rem;
   background: rgb(18 19 21 / 0.88);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
   transform: translateX(-50%);
   backdrop-filter: blur(8px);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .preview-title {
   position: absolute;

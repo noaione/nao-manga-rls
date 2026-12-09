@@ -69,7 +69,8 @@ def _run(tmp_path: Path, steps: list[dict[str, Any]]) -> tuple[Path, list[dict[s
 
 
 def _names(folder: Path) -> list[str]:
-    return sorted(path.name for path in folder.iterdir())
+    # The manifest is bookkeeping, not a page.
+    return sorted(path.name for path in folder.iterdir() if path.name != "_pages.json")
 
 
 def test_catalog_carries_arity_and_schema():
