@@ -350,3 +350,29 @@ def test_the_release_page_previews_and_applies_names(client: TestClient):
     assert page.status_code == 200
     assert "A Title v01 - p001.png" in preview.text.replace("&amp;", "&")
     assert "Renamed 1 page(s)." in applied.text
+
+
+def test_the_chapters_page_marks_and_splits(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    root = Path(client.app.state.data) / "workspaces" / ws_id
+    (root / "output").mkdir(parents=True, exist_ok=True)
+    for name in ("p01.png", "p02.png", "p03.png"):
+        (root / "output" / name).write_bytes(PNG)
+
+    page = client.get(f"/app/ws/{ws_id}/chapters", headers=headers)
+    marked = client.post(
+        f"/app/ws/{ws_id}/chapters",
+        data={"action": "toggle:2", "folder": "output"},
+        headers=headers,
+    )
+    split = client.post(
+        f"/app/ws/{ws_id}/chapters",
+        data={"action": "split", "folder": "output"},
+        headers=headers,
+    )
+
+    assert page.status_code == 200
+    assert "Starts here" in marked.text
+    assert "Wrote 2 chapter folder(s)" in split.text
+    assert (root / "output" / "chapters" / "02").is_dir()

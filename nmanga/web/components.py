@@ -1212,6 +1212,69 @@ def settings_panel(props: SettingsProps) -> ComponentType:
     )
 
 
+# MARK: Chapters
+
+
+@dataclass(frozen=True, slots=True)
+class ChapterRow:
+    index: int
+    page_id: str
+    name: str
+    starts: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChaptersProps:
+    workspace: sqlite3.Row
+    folder: str = "output"
+    rows: tuple[ChapterRow, ...] = ()
+    chapters: tuple[tuple[int, int, int], ...] = ()
+    message: str = ""
+
+
+def chapters_panel(props: ChaptersProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    rows: list[ComponentType] = []
+    for row in props.rows:
+        thumb = urlencode({"kind": props.folder, "page": row.page_id, "size": 96})
+        rows.append(
+            html.div(
+                html.span(f"{row.index:02d}", class_="chapter-index"),
+                html.img(src=f"/app/ws/{ws_id}/thumb?{thumb}", alt=row.name),
+                html.span(row.name, class_="chapter-name"),
+                html.button(
+                    "Starts here" if row.starts else "Mark start",
+                    type="submit",
+                    name="action",
+                    value=f"toggle:{row.index}",
+                    class_="btn tiny on" if row.starts else "btn tiny",
+                    disabled=XBool.true if row.index == 1 else XBool.false,
+                ),
+                class_="chapter-row" + (" marked" if row.starts else ""),
+            )
+        )
+    summary = ", ".join(f"{number}: {first}\u2013{last}" for number, first, last in props.chapters)
+    return html.div(
+        html.div(html.h2("Chapters"), html.span(summary or "one chapter", class_="muted"), class_="panel-head"),
+        html.form(
+            html.input_(type="hidden", name="folder", value=props.folder),
+            html.div(
+                html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
+                html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
+                class_="row",
+            ),
+            html.p(props.message, class_="ok") if props.message else None,
+            class_="chapter-actions",
+            hx_post=f"/app/ws/{ws_id}/chapters",
+            hx_target="#chapters",
+            hx_swap="outerHTML",
+        ),
+        html.div(*rows, class_="chapter-list"),
+        id="chapters",
+        class_="panel chapters-panel",
+    )
+
+
 # MARK: Release
 
 
