@@ -119,12 +119,12 @@ function clampPan(ui, state, zoom) {
 }
 
 // The page in the box fills it exactly; the other side is letterboxed inside it for the wipe.
+// Returns false when the modal has no layout yet, so the caller can try again on the next frame.
 function applyView(ui, state) {
   const primary = shown(state);
-  if (!primary) return;
+  if (!primary) return false;
   const box = stageBox(ui);
-  // A swap can render the new modal before the stage has a size; a bogus transform sticks.
-  if (!box.width || !box.height) return;
+  if (!box.width || !box.height) return false;
   const zoom = zoomOf(ui, state);
   clampPan(ui, state, zoom);
   const width = primary.width * zoom;
@@ -137,6 +137,7 @@ function applyView(ui, state) {
   sizePane(ui.before, state.bitmaps.before, primary, width, height);
   ui.zoom.textContent = `${Math.round(zoom * 100)}%`;
   ui.actualLabel.textContent = Math.abs(zoom - 1) < 0.001 ? "Fit" : "1:1";
+  return true;
 }
 
 function sizePane(canvas, bitmap, primary, width, height) {
@@ -177,10 +178,15 @@ function schedulePaint(ui, state) {
   }, delay);
 }
 
-function render(ui, state, repaint = true) {
-  applyView(ui, state);
+function render(ui, state, repaint = true, attempt = 0) {
+  const placed = applyView(ui, state);
   applyReveal(ui, state);
   if (repaint) schedulePaint(ui, state);
+  if (!placed && attempt < 8) {
+    requestAnimationFrame(() => {
+      if (current?.ui === ui) render(ui, state, repaint, attempt + 1);
+    });
+  }
 }
 
 function zoomAbout(ui, state, point, factor) {
@@ -225,6 +231,19 @@ async function fetchBlob(workspace, kind, name, volume = "", step = "") {
   const response = await fetch(`/api/ws/${workspace}/file?${query}`, { credentials: "same-origin" });
   if (!response.ok) throw new Error(`cannot load ${name}`);
   return response.blob();
+}
+
+// HTMX can hand over the modal before it has a box; sizing the page against nothing leaves an
+// unsized content box that paints at the stage's top-left, so wait for a real layout first.
+function whenLaidOut(ui, run, attempt = 0) {
+  const box = stageBox(ui);
+  if ((box.width && box.height) || attempt > 300) {
+    run();
+    return;
+  }
+  requestAnimationFrame(() => {
+    if (current?.ui === ui) whenLaidOut(ui, run, attempt + 1);
+  });
 }
 
 // Paging to the next page keeps the zoom and the wipe where you had them.
@@ -445,7 +464,7 @@ function bind() {
     if (current) centreWiper(current.ui, current.state);
   });
 
-  load(ui, state);
+  whenLaidOut(ui, () => load(ui, state));
 }
 
 async function load(ui, state) {
@@ -487,6 +506,10 @@ async function load(ui, state) {
 export function initPreview() {
   document.addEventListener("htmx:afterSwap", () => bind());
   document.addEventListener("htmx:load", () => bind());
+  // A last pass once the swap has settled, in case the first render found no layout.
+  document.addEventListener("htmx:afterSettle", () => {
+    if (current) render(current.ui, current.state, false);
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       // Close even when the modal was inserted without a bound state, so it cannot trap the page.
