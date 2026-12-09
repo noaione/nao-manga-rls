@@ -326,3 +326,27 @@ def test_a_local_folder_addresses_pages_by_id_not_name(client: TestClient, tmp_p
         assert page_id.startswith("p") and len(page_id) == 16
     # The name still appears, but only as the label.
     assert "a_very_long_page_name_that_should_not_reach_the_url.png" in body
+
+
+def test_the_release_page_previews_and_applies_names(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    root = Path(client.app.state.data) / "workspaces" / ws_id
+    (root / "output").mkdir(parents=True, exist_ok=True)
+    (root / "output" / "p01.png").write_bytes(PNG)
+
+    page = client.get(f"/app/ws/{ws_id}/release", headers=headers)
+    preview = client.post(
+        f"/app/ws/{ws_id}/release",
+        data={"action": "preview", "folder": "output", "series": "A Title", "volume": "1"},
+        headers=headers,
+    )
+    applied = client.post(
+        f"/app/ws/{ws_id}/release",
+        data={"action": "apply", "folder": "output", "series": "A Title", "volume": "1"},
+        headers=headers,
+    )
+
+    assert page.status_code == 200
+    assert "A Title v01 - p001.png" in preview.text.replace("&amp;", "&")
+    assert "Renamed 1 page(s)." in applied.text

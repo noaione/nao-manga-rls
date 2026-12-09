@@ -114,12 +114,19 @@ def _run_until(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE runs ADD COLUMN until TEXT")
 
 
+def _release_fields(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}
+    if "release" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN release TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial schema", _initial),
     Migration(2, "pipeline draft", _pipeline_draft),
     Migration(3, "graph", _graph_column),
     Migration(4, "local input", _local_input),
     Migration(5, "run until", _run_until),
+    Migration(6, "release fields", _release_fields),
 )
 
 
