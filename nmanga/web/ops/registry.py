@@ -33,7 +33,7 @@ from .base import FolderOp, MergeOp, OpParams, PixelOp, SplitOp
 from .colors import ColorDetectOp
 from .encode import AvififyOp, JpegifyOp, JxlifyOp, PngifyOp, WebpifyOp
 from .graph import Ops
-from .image import ForceGrayOp, PosterizeOp, RescaleOp
+from .image import DeblurOp, ForceGrayOp, PosterizeOp, RescaleOp
 from .leveling import AutolevelOp
 from .merge import MergeOpImpl
 from .optimize import OptimizeOp
@@ -46,6 +46,7 @@ Op = PixelOp | FolderOp | SplitOp | MergeOp
 OPS: tuple[type[Op], ...] = (
     AutolevelOp,
     PosterizeOp,
+    DeblurOp,
     RescaleOp,
     ForceGrayOp,
     JpegifyOp,
