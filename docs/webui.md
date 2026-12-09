@@ -63,6 +63,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/components.py` | `htmy` components for layout, auth, shell, pages, pipeline, runs, settings and preview. |
 | `nmanga/web/views.py` | Server-rendered HTMX pages and fragments; auth/setup, workspaces, upload, runs, settings. |
 | `nmanga/web/storage.py` | Upload, archive extraction, page listing, thumbnails and bulk zips. |
+| `nmanga/web/volumes.py` | Scanning and validating admin-supplied local input/output folders; recursive subfolders become volumes. |
 | `nmanga/web/auth.py` | Per-user keys (shown once, stored hashed), cookie + `Authorization: Bearer`, login throttle. |
 | `nmanga/web/db.py` | SQLite helpers for users, workspaces (including the pipeline draft) and runs. |
 | `nmanga/web/migrations.py` | Versioned schema migrations tracked in `PRAGMA user_version`. |
@@ -81,6 +82,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/ops/image.py` | `posterize`, `rescale`, `force_gray`. |
 | `nmanga/web/ops/encode.py` | `jpegify`, `jxlify`. |
 | `nmanga/web/ops/optimize.py` | `optimize`, the folder step. |
+| `nmanga/web/ops/spreads.py` | `spread_split` (page → two pages) and `spread_join` (facing pages → one spread). |
 | `nmanga/web/ops/analyze.py` | Read-only page sizes, non-gray and broken-page reports. |
 | `nmanga/web/static/` | `app.css`, `preview.js`, `preview-resize.js` (worker), and the vendored `vendor/htmx.min.js`. |
 
@@ -140,6 +142,8 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 | `optimize` | 1 → 1 (folder) | lossless rewrite, optional aggressive mode |
 | `color_detect` | 1 → 2 | goresan pack from Settings; ports are Gray and Color |
 | `merge` | 2 → 1 | joins two branches, keeping the first of any duplicate name |
+| `spread_split` | 1 → 2 | every spread becomes two pages named `<stem>-1`/`<stem>-2`; reading direction and discarded gap |
+| `spread_join` | 1 → 1 | pairs facing pages back into spreads with `detect_spreads` |
 
 ML ops (denoise/upscale) are the next addition: they fit the same contract, with the session built in
 `prepare()`.

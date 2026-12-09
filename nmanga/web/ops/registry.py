@@ -37,6 +37,7 @@ from .image import ForceGrayOp, PosterizeOp, RescaleOp
 from .leveling import AutolevelOp
 from .merge import MergeOpImpl
 from .optimize import OptimizeOp
+from .spreads import SpreadJoinOp, SpreadSplitOp
 
 __all__ = ("OPS", "OPS_TABLE", "Step", "action_catalog", "parse_actions")
 
@@ -52,6 +53,8 @@ OPS: tuple[type[Op], ...] = (
     OptimizeOp,
     ColorDetectOp,
     MergeOpImpl,
+    SpreadSplitOp,
+    SpreadJoinOp,
 )
 
 _BY_KIND: dict[str, type[Op]] = {op.kind: op for op in OPS}

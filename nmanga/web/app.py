@@ -77,6 +77,7 @@ from .storage import (
     zip_folder as _zip_folder,
 )
 from .views import router as views_router
+from .volumes import media_dir
 
 STATIC = Path(__file__).parent / "static"
 TERMINAL = frozenset({"done", "failed", "cancelled"})
@@ -167,10 +168,17 @@ def _used_storage(request: Request, user_id: str) -> int:
     return sum(dir_usage(data / "workspaces" / str(row["id"])) for row in db.list_workspaces(user_id))
 
 
-def _folder(workspace_dir: Path, kind: str) -> Path:
+def _folder(request: Request, workspace: sqlite3.Row, kind: str, volume: str = "") -> Path:
     if kind not in {"upload", "output"}:
         raise HTTPException(400, "unknown folder")
-    return workspace_dir / kind
+    config: dict[str, Any] = request.app.state.db.get_input(str(workspace["id"]))
+    try:
+        folder = media_dir(config, _ws_dir(request, workspace), kind, volume)
+    except BadPathError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not folder.is_dir():
+        raise HTTPException(404, "volume not found")
+    return folder
 
 
 MAINTENANCE_INTERVAL = 600
@@ -422,9 +430,10 @@ def create_app(
         request: Request,
         user: User,
         kind: Annotated[str, Query()] = "upload",
+        volume: Annotated[str, Query()] = "",
     ) -> dict[str, Any]:
         workspace = _workspace(request, user, ws_id)
-        return {"files": _list_pages(_folder(_ws_dir(request, workspace), kind))}
+        return {"files": _list_pages(_folder(request, workspace, kind, volume))}
 
     @app.get("/api/ws/{ws_id}/analyze")
     async def analyze(
@@ -433,9 +442,10 @@ def create_app(
         user: User,
         kind: Annotated[str, Query()],
         folder: Annotated[str, Query()] = "upload",
+        volume: Annotated[str, Query()] = "",
     ) -> dict[str, Any]:
         workspace = _workspace(request, user, ws_id)
-        target = _folder(_ws_dir(request, workspace), folder)
+        target = _folder(request, workspace, folder, volume)
         if kind == "sizes":
             return {"kind": kind, "rows": await asyncio.to_thread(page_sizes, target)}
         if kind == "nongray":
@@ -465,17 +475,18 @@ def create_app(
         user: User,
         name: Annotated[str, Query()],
         kind: Annotated[str, Query()] = "upload",
+        volume: Annotated[str, Query()] = "",
         size: Annotated[int, Query(ge=32, le=2048)] = 256,
     ) -> FileResponse:
         workspace = _workspace(request, user, ws_id)
-        folder = _folder(_ws_dir(request, workspace), kind)
+        folder = _folder(request, workspace, kind, volume)
         try:
             source = resolve_within(folder, name)
         except BadPathError as exc:
             raise HTTPException(400, str(exc)) from exc
         if not source.is_file():
             raise HTTPException(404, "page not found")
-        cache = _ws_dir(request, workspace) / "thumbs" / kind / f"{source.name}.{size}.webp"
+        cache = _ws_dir(request, workspace) / "thumbs" / kind / volume / f"{source.name}.{size}.webp"
         if not cache.is_file():
             try:
                 _make_thumb(source, cache, size)
@@ -490,9 +501,10 @@ def create_app(
         user: User,
         name: Annotated[str, Query()],
         kind: Annotated[str, Query()] = "output",
+        volume: Annotated[str, Query()] = "",
     ) -> FileResponse:
         workspace = _workspace(request, user, ws_id)
-        folder = _folder(_ws_dir(request, workspace), kind)
+        folder = _folder(request, workspace, kind, volume)
         try:
             source = resolve_within(folder, name)
         except BadPathError as exc:

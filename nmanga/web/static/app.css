@@ -721,6 +721,10 @@ pre,
   border-bottom: 1px solid var(--line);
 }
 .port-drop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
   padding: 0.2rem 0.45rem;
   border: 1px dashed var(--line-strong);
   border-radius: 6px;
@@ -736,6 +740,18 @@ pre,
   &.hot {
     border-color: var(--accent);
     background: var(--bg);
+  }
+}
+.wire-detach {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--danger);
   }
 }
 .port-chip {

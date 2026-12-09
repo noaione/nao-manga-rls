@@ -28,11 +28,21 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from .db import Db
-from .paths import is_image_name
+from .paths import BadPathError, is_image_name, resolve_within
 
-__all__ = ("has_pages", "resolve_volumes", "scan_volumes", "validate_local_folder")
+__all__ = (
+    "has_pages",
+    "media_dir",
+    "media_root",
+    "resolve_volumes",
+    "scan_volumes",
+    "upload_peer",
+    "validate_local_folder",
+    "volume_names",
+)
 
 
 def has_pages(folder: Path) -> bool:
@@ -99,3 +109,74 @@ def resolve_volumes(
     if not root.is_dir():
         return []
     return scan_volumes(root, bool(config["recursive"]))
+
+
+def media_root(config: dict[str, Any], ws_dir: Path, kind: str) -> Path:
+    """
+    Where one kind of page lives.
+
+    :param config: The workspace input config
+    :param ws_dir: The workspace folder
+    :param kind: `upload` or `output`
+    :return: The root folder that holds the volumes
+    """
+
+    if config["mode"] == "local":
+        raw = config["output"] if kind == "output" else config["path"]
+        return Path(str(raw)) if raw else ws_dir / kind
+    return ws_dir / ("output" if kind == "output" else "upload")
+
+
+def media_dir(config: dict[str, Any], ws_dir: Path, kind: str, volume: str = "") -> Path:
+    """
+    The folder holding one volume's pages.
+
+    :param config: The workspace input config
+    :param ws_dir: The workspace folder
+    :param kind: `upload` or `output`
+    :param volume: The volume name, or "" for the root
+    :return: The folder, which may not exist
+    :raises BadPathError: If the volume name escapes the root
+    """
+
+    root = media_root(config, ws_dir, kind)
+    return resolve_within(root, volume) if volume else root
+
+
+def volume_names(config: dict[str, Any], ws_dir: Path, kind: str) -> list[str]:
+    """
+    The local subfolders under a root that hold pages.
+
+    :param config: The workspace input config
+    :param ws_dir: The workspace folder
+    :param kind: `upload` or `output`
+    :return: Sorted volume names; empty when the workspace is not reading a local folder
+    """
+
+    if config["mode"] != "local":
+        return []
+    root = media_root(config, ws_dir, kind)
+    if not root.is_dir():
+        return []
+    return sorted(entry.name for entry in root.iterdir() if entry.is_dir() and has_pages(entry))
+
+
+def upload_peer(config: dict[str, Any], ws_dir: Path, volume: str) -> Path:
+    """
+    The pre-run pages an output volume is compared against.
+
+    :param config: The workspace input config
+    :param ws_dir: The workspace folder
+    :param volume: The volume name
+    :return: The matching folder under the input root, or the input root itself
+    """
+
+    root = media_root(config, ws_dir, "upload")
+    if volume:
+        try:
+            peer = resolve_within(root, volume)
+        except BadPathError:
+            return root
+        if peer.is_dir():
+            return peer
+    return root
