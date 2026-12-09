@@ -80,13 +80,19 @@ function stageBox(ui) {
   return ui.stage.getBoundingClientRect();
 }
 
+// The page the box is built around: the wipe always uses the output, a lone page uses its side.
+function shown(state) {
+  if (state.mode !== "slider" && state.side === "before" && state.bitmaps.before) return state.bitmaps.before;
+  return state.bitmaps.after ?? state.bitmaps.before ?? null;
+}
+
 function fitZoom(ui, state) {
-  const after = state.bitmaps.after;
-  if (!after) return 1;
+  const primary = shown(state);
+  if (!primary) return 1;
   const box = stageBox(ui);
   const width = Math.max(64, box.width - STAGE_PAD * 2);
   const height = Math.max(64, box.height - STAGE_PAD * 2);
-  return Math.min(1, width / after.width, height / after.height);
+  return Math.min(1, width / primary.width, height / primary.height);
 }
 
 function zoomOf(ui, state) {
@@ -96,41 +102,50 @@ function zoomOf(ui, state) {
 // Where the page sits when it is centred in the stage, before any panning.
 function centred(ui, state, zoom) {
   const box = stageBox(ui);
+  const primary = shown(state);
   return {
-    x: (box.width - state.bitmaps.after.width * zoom) / 2,
-    y: (box.height - state.bitmaps.after.height * zoom) / 2,
+    x: (box.width - primary.width * zoom) / 2,
+    y: (box.height - primary.height * zoom) / 2,
   };
 }
 
 function clampPan(ui, state, zoom) {
   const box = stageBox(ui);
-  const maxX = Math.max(0, (state.bitmaps.after.width * zoom - box.width) / 2);
-  const maxY = Math.max(0, (state.bitmaps.after.height * zoom - box.height) / 2);
+  const primary = shown(state);
+  const maxX = Math.max(0, (primary.width * zoom - box.width) / 2);
+  const maxY = Math.max(0, (primary.height * zoom - box.height) / 2);
   state.pan.x = Math.min(maxX, Math.max(-maxX, state.pan.x));
   state.pan.y = Math.min(maxY, Math.max(-maxY, state.pan.y));
 }
 
+// The page in the box fills it exactly; the other side is letterboxed inside it for the wipe.
 function applyView(ui, state) {
-  const after = state.bitmaps.after;
-  if (!after) return;
+  const primary = shown(state);
+  if (!primary) return;
   const zoom = zoomOf(ui, state);
   clampPan(ui, state, zoom);
-  const width = after.width * zoom;
-  const height = after.height * zoom;
+  const width = primary.width * zoom;
+  const height = primary.height * zoom;
   const origin = centred(ui, state, zoom);
   ui.content.style.width = `${width}px`;
   ui.content.style.height = `${height}px`;
   ui.content.style.transform = `translate(${origin.x + state.pan.x}px, ${origin.y + state.pan.y}px)`;
-  ui.after.style.width = `${width}px`;
-  ui.after.style.height = `${height}px`;
-  if (state.bitmaps.before) {
-    const before = state.bitmaps.before;
-    const fit = Math.min(width / before.width, height / before.height);
-    ui.before.style.width = `${before.width * fit}px`;
-    ui.before.style.height = `${before.height * fit}px`;
-  }
+  sizePane(ui.after, state.bitmaps.after, primary, width, height);
+  sizePane(ui.before, state.bitmaps.before, primary, width, height);
   ui.zoom.textContent = `${Math.round(zoom * 100)}%`;
   ui.actual.textContent = Math.abs(zoom - 1) < 0.001 ? "Fit" : "1:1";
+}
+
+function sizePane(canvas, bitmap, primary, width, height) {
+  if (!bitmap) return;
+  if (bitmap === primary) {
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    return;
+  }
+  const scale = Math.min(width / bitmap.width, height / bitmap.height);
+  canvas.style.width = `${bitmap.width * scale}px`;
+  canvas.style.height = `${bitmap.height * scale}px`;
 }
 
 function applyReveal(ui, state) {
@@ -143,20 +158,18 @@ function schedulePaint(ui, state) {
   clearTimeout(state.paintTimer);
   const delay = state.painted == null ? 0 : PAINT_DELAY;
   state.paintTimer = setTimeout(() => {
-    if (current?.state !== state || !state.bitmaps.after) return;
+    const primary = shown(state);
+    if (current?.state !== state || !primary) return;
     const zoom = zoomOf(ui, state);
     const density = (window.devicePixelRatio || 1) * (window.visualViewport?.scale || 1);
     state.painted = zoom;
-    const [deviceWidth, deviceHeight] = cap(
-      state.bitmaps.after.width * zoom * density,
-      state.bitmaps.after.height * zoom * density,
-    );
-    paint("after", state.blobs.after, deviceWidth, deviceHeight);
-    if (state.bitmaps.before) {
-      const before = state.bitmaps.before;
-      const fit = Math.min(deviceWidth / before.width, deviceHeight / before.height);
-      const [beforeWidth, beforeHeight] = cap(before.width * fit, before.height * fit);
-      paint("before", state.blobs.before, beforeWidth, beforeHeight);
+    const [deviceWidth, deviceHeight] = cap(primary.width * zoom * density, primary.height * zoom * density);
+    for (const pane of ["after", "before"]) {
+      const bitmap = state.bitmaps[pane];
+      if (!bitmap) continue;
+      const scale = bitmap === primary ? 1 : Math.min(deviceWidth / bitmap.width, deviceHeight / bitmap.height);
+      const [paneWidth, paneHeight] = cap(bitmap.width * scale, bitmap.height * scale);
+      paint(pane, state.blobs[pane], paneWidth, paneHeight);
     }
   }, delay);
 }
@@ -234,6 +247,25 @@ function setComparing(ui, state, on) {
   ui.root.classList.toggle("comparing", on);
   ui.wiper.hidden = !on;
   ui.centre.disabled = !on;
+  ui.swap.disabled = on;
+  if (on) setSide(ui, state, "after");
+}
+
+function setSide(ui, state, side) {
+  state.side = side;
+  ui.root.classList.toggle("flipped", side === "before");
+  ui.swap.textContent = side === "after" ? "Input" : "Output";
+  ui.swap.title = side === "after" ? "Show the input page" : "Show the output page";
+  if (state.bitmaps.after || state.bitmaps.before) render(ui, state);
+}
+
+// The wipe lands where you are looking, which is not the page's middle once you zoom or pan.
+function centreWiper(ui, state) {
+  const box = stageBox(ui);
+  const rect = ui.content.getBoundingClientRect();
+  const ratio = rect.width ? (box.left + box.width / 2 - rect.left) / rect.width : 0.5;
+  state.reveal = Math.min(1, Math.max(0, ratio));
+  applyReveal(ui, state);
 }
 
 function bind() {
@@ -256,6 +288,7 @@ function bind() {
     zoom: null,
     pan: { x: 0, y: 0 },
     reveal: 0.5,
+    side: "after",
     painted: null,
     paintTimer: 0,
     blobs: {},
@@ -272,6 +305,7 @@ function bind() {
     zoomOut: root.querySelector("#preview-zoom-out"),
     fit: root.querySelector("#preview-fit"),
     compare: root.querySelector("#preview-compare"),
+    swap: root.querySelector("#preview-swap"),
     actual: root.querySelector("#preview-actual"),
     centre: root.querySelector("#preview-centre"),
     close: root.querySelector("#preview-close"),
@@ -284,6 +318,8 @@ function bind() {
 
   ui.compare.textContent = state.before ? "Compare" : "No upload";
   ui.compare.disabled = !state.before;
+  ui.swap.disabled = !state.before;
+  setSide(ui, state, "after");
   setComparing(ui, state, Boolean(state.before));
 
   ui.compare.addEventListener("click", () => {
@@ -306,9 +342,13 @@ function bind() {
     zoomAbout(view, model, { x: box.width / 2, y: box.height / 2 }, 1 / zoomOf(view, model));
   });
   ui.centre.addEventListener("click", () => {
+    if (current) centreWiper(current.ui, current.state);
+  });
+  ui.swap.addEventListener("click", () => {
     if (!current) return;
-    current.state.reveal = 0.5;
-    applyReveal(current.ui, current.state);
+    const { ui: view, state: model } = current;
+    if (!model.bitmaps.before) return;
+    setSide(view, model, model.side === "after" ? "before" : "after");
   });
   ui.close.addEventListener("click", closePreview);
 
@@ -364,9 +404,7 @@ function bind() {
   // Double-clicking the line is the quickest way back to a centred wipe.
   ui.wiper.addEventListener("dblclick", (event) => {
     event.preventDefault();
-    if (!current) return;
-    current.state.reveal = 0.5;
-    applyReveal(current.ui, current.state);
+    if (current) centreWiper(current.ui, current.state);
   });
 
   load(ui, state);
@@ -421,6 +459,11 @@ export function initPreview() {
     } else if (event.key === "1") {
       const box = stageBox(ui);
       zoomAbout(ui, state, { x: box.width / 2, y: box.height / 2 }, 1 / zoomOf(ui, state));
+    } else if (event.key === "c" && state.mode === "slider") {
+      centreWiper(ui, state);
+    } else if (event.key === "s" && state.bitmaps.before) {
+      setComparing(ui, state, false);
+      setSide(ui, state, state.side === "after" ? "before" : "after");
     }
   });
 }

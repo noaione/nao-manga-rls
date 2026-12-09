@@ -1021,9 +1021,10 @@ pre,
     max-width: none;
     max-height: none;
   }
-  &.before {
-    clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
-  }
+}
+/* Only the wipe cuts the before page; showing one page must show all of it. */
+.preview.comparing .preview-pane.before {
+  clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
 }
 .preview-wiper {
   position: absolute;
@@ -1077,7 +1078,8 @@ pre,
   }
 }
 .preview:not(.comparing) .preview-wiper,
-.preview:not(.comparing) .preview-pane.before {
+.preview:not(.comparing):not(.flipped) .preview-pane.before,
+.preview.flipped .preview-pane.after {
   display: none;
 }
 html.preview-open,

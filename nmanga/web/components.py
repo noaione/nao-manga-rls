@@ -1205,7 +1205,10 @@ def preview_modal(props: PreviewProps) -> ComponentType:
                 ),
                 html.button("1:1", type="button", class_="btn tiny", id="preview-actual", title="Show actual pixels"),
                 html.button("Compare", type="button", class_="btn tiny", id="preview-compare"),
-                html.button("Centre", type="button", class_="btn tiny", id="preview-centre", title="Middle the line"),
+                html.button("Input", type="button", class_="btn tiny", id="preview-swap", title="Show the input page"),
+                html.button(
+                    "Centre", type="button", class_="btn tiny", id="preview-centre", title="Move the line to the middle"
+                ),
                 html.button("Close", type="button", class_="btn tiny", id="preview-close"),
                 class_="preview-tools",
             ),
@@ -1213,7 +1216,7 @@ def preview_modal(props: PreviewProps) -> ComponentType:
         ),
         html.div(
             html.div(
-                html.div(html.canvas(), id="pane-after", class_="preview-pane"),
+                html.div(html.canvas(), id="pane-after", class_="preview-pane after"),
                 html.div(html.canvas(), id="pane-before", class_="preview-pane before"),
                 html.div(
                     html.div(class_="preview-wiper-grip"),
