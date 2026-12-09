@@ -427,3 +427,10 @@ def test_the_encode_titles_match_the_cli_names():
     assert catalog["avifify"]["title"] == "AVIFify"
     assert catalog["webpify"]["title"] == "WEBPify"
     assert catalog["pngify"]["title"] == "PNGify"
+
+
+def test_webp_can_encode_losslessly(tmp_path: Path):
+    folder, events = _run(tmp_path, [{"kind": "webpify", "values": {"lossless": True, "preset": "photo"}}])
+
+    assert [entry.name for entry in page_entries(folder)] == ["p01.webp", "p02.webp", "p03.webp"]
+    assert not [event for event in events if event.get("level") == "warning"]
