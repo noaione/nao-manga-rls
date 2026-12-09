@@ -1416,6 +1416,14 @@ def chapters_tool_panel(
             html.input_(type="hidden", name="marks", value=",".join(str(mark) for mark in marks)),
             html.div(
                 html.button("Load pages", type="submit", name="action", value="load", class_="btn"),
+                html.button(
+                    "Suggest starts",
+                    type="submit",
+                    name="action",
+                    value="suggest",
+                    class_="btn",
+                    title="Guess the boundaries from the page numbers",
+                ),
                 html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
                 html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
                 html.span(summary or "click between two pages to start a chapter", class_="muted chapter-summary"),
@@ -1462,9 +1470,23 @@ def epub_tool_panel(
         _tool_head("EPUB"),
         html.form(
             _tool_input("EPUB", "epub", values.get("epub", ""), browse=True, placeholder="/path/to/book.epub"),
-            _tool_input("Render into", "target", values.get("target", ""), "/path/to/pages", browse=True),
+            _tool_input(
+                "Render or extract into",
+                "target",
+                values.get("target", ""),
+                "/path/to/pages",
+                browse=True,
+            ),
             html.div(
                 html.button("Render pages", type="submit", name="action", value="render", class_="btn primary"),
+                html.button(
+                    "Extract",
+                    type="submit",
+                    name="action",
+                    value="extract",
+                    class_="btn",
+                    title="Unpack the book into the folder above",
+                ),
                 class_="row",
             ),
             class_="tool-form",

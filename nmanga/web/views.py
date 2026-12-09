@@ -44,7 +44,7 @@ from htmy import Component, ComponentType, Context, XBool, html
 
 from . import volumes as web_volumes
 from .auth import COOKIE
-from .chapters import chapters_of, split, toggle
+from .chapters import chapters_of, split, suggest_marks, toggle
 from .components import (
     AnalysisProps,
     AppProps,
@@ -99,7 +99,7 @@ from .storage import (
     store_page,
     validate_folder,
 )
-from .tools import ToolError, clean_output, epub_diff, epub_render, resolve_folder
+from .tools import ToolError, clean_output, epub_diff, epub_extract, epub_render, resolve_folder
 from .volumes import resolve_volumes, validate_local_folder
 
 MAX_GRAPH_BYTES = 512 * 1024
@@ -1430,6 +1430,9 @@ async def chapters_tool_run(request: Request, user: HtmlUser) -> Response:
             marks = toggle(marks, int(action.split(":", 1)[1]), len(pages))
         elif action == "clear":
             marks = []
+        elif action == "suggest":
+            marks = suggest_marks(folder)
+            message = f"Suggested {len(marks)} chapter start(s) from the page numbers."
         elif action == "split":
             target = _tool_folder(str(form.get("target", "")), must_exist=False)
             written = split(folder, marks, target)
@@ -1457,7 +1460,12 @@ async def epub_tool_run(request: Request, user: HtmlUser) -> Response:
     message = error = ""
     rows: tuple[tuple[str, str, str], ...] = ()
     try:
-        if action == "render":
+        if action == "extract":
+            source = _tool_folder(str(form.get("epub", "")))
+            target = clean_output(_tool_folder(str(form.get("target", "")), must_exist=False))
+            written = epub_extract(source, target)
+            message = f"Extracted {written} file(s) into {target}."
+        elif action == "render":
             source = _tool_folder(str(form.get("epub", "")))
             target = clean_output(_tool_folder(str(form.get("target", "")), must_exist=False))
             written = epub_render(source, target)

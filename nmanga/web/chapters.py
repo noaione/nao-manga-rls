@@ -32,7 +32,7 @@ from pathlib import Path
 
 from .ops.base import page_entries, read_names, write_names
 
-__all__ = ("Chapter", "chapters_of", "split", "toggle")
+__all__ = ("Chapter", "chapters_of", "split", "suggest_marks", "toggle")
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +93,36 @@ def toggle(starts: list[int], index: int, total: int) -> list[int]:
     elif 1 <= index <= total:
         marks.add(index)
     return sorted(marks)
+
+
+def suggest_marks(folder: Path) -> list[int]:
+    """
+    Guess boundaries from the page numbers in the file names.
+
+    A chapter restarts its numbering, so a page whose number drops to at most the one before it
+    starts a new chapter — the same cue a reader uses when the folio resets.
+
+    :param folder: The folder to look at
+    :return: The suggested one-based start indexes, always beginning at one
+    """
+
+    from ..chapter_split import ChapterSplitError, extract_page_num
+
+    marks: list[int] = [1]
+    previous: int | None = None
+    for index, page in enumerate(page_entries(folder), start=1):
+        try:
+            numbers = extract_page_num(page.path.stem)
+        except ChapterSplitError:
+            # A cover or an odd name carries no folio; it cannot signal a restart either.
+            continue
+        if not numbers:
+            continue
+        first = numbers[0]
+        if index > 1 and previous is not None and first <= previous:
+            marks.append(index)
+        previous = first
+    return marks
 
 
 def split(folder: Path, starts: list[int], target: Path | None = None) -> list[Path]:

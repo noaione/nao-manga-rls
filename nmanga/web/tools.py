@@ -35,7 +35,14 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ("EpubDiffReport", "ToolError", "epub_diff", "epub_render", "resolve_folder")
+__all__ = (
+    "EpubDiffReport",
+    "ToolError",
+    "epub_diff",
+    "epub_extract",
+    "epub_render",
+    "resolve_folder",
+)
 
 
 class ToolError(Exception):
@@ -119,6 +126,20 @@ def epub_diff(old: Path, new: Path, *, strict_metadata: bool = False) -> EpubDif
         identical=bool(getattr(result, "identical", False)),
         details=tuple(details),
     )
+
+
+def epub_extract(epub: Path, target: Path) -> int:
+    """
+    Unpack an EPUB into a folder, ready to edit or to feed back into a merge.
+
+    :param epub: The book to unpack
+    :param target: Where its contents go
+    :return: How many entries were written
+    """
+
+    target.mkdir(parents=True, exist_ok=True)
+    root = _extract(epub, target)
+    return sum(1 for path in root.rglob("*") if path.is_file())
 
 
 def epub_render(epub: Path, target: Path, *, width: int = 1600, height: int = 2400) -> int:

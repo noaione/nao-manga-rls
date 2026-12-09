@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import gambaran
@@ -9,6 +10,7 @@ import pikepdf
 
 from nmanga.encoder import save_image
 from nmanga.web.export import expand_pdf
+from nmanga.web.tools import epub_extract
 
 
 def _pages(folder: Path, count: int = 2) -> None:
@@ -37,3 +39,16 @@ def test_the_pdf_fix_widens_a_cropped_spread(tmp_path: Path):
     with pikepdf.open(tmp_path / "fixed.pdf") as pdf:
         box = [float(value) for value in pdf.pages[0].CropBox]
     assert box[2] > 150
+
+
+def test_extracting_an_epub_writes_its_entries(tmp_path: Path):
+    book = tmp_path / "book.epub"
+    with zipfile.ZipFile(book, "w") as bundle:
+        bundle.writestr("mimetype", "application/epub+zip")
+        bundle.writestr("META-INF/container.xml", "<container/>")
+        bundle.writestr("OEBPS/content.opf", "<package/>")
+
+    written = epub_extract(book, tmp_path / "out")
+
+    assert written == 3
+    assert (tmp_path / "out" / "META-INF" / "container.xml").is_file()

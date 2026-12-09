@@ -7,7 +7,7 @@ from pathlib import Path
 import gambaran
 
 from nmanga.encoder import save_image
-from nmanga.web.chapters import chapters_of, split, toggle
+from nmanga.web.chapters import chapters_of, split, suggest_marks, toggle
 from nmanga.web.ops.base import page_entries
 
 
@@ -52,3 +52,25 @@ def test_split_writes_one_folder_per_chapter(tmp_path: Path):
     assert [entry.id for entry in second] == before[3:]
     # The originals are left alone.
     assert len(page_entries(folder)) == 5
+
+
+def test_numbers_that_restart_suggest_a_boundary(tmp_path: Path):
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    # Two chapters, each numbered from one; a cover that has no folio.
+    for name in ("0-cover", "a-p001", "a-p002", "a-p003", "b-p001", "b-p002"):
+        save_image(gambaran.new("RGB", (16, 24), (30, 30, 30)), folder / f"{name}.png", "png")
+
+    marks = suggest_marks(folder)
+
+    # 0-cover sorts first and carries no folio; the fifth file is where the numbering restarts.
+    assert marks == [1, 5]
+
+
+def test_a_continuous_run_suggests_only_the_first_page(tmp_path: Path):
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    for index in range(5):
+        save_image(gambaran.new("RGB", (16, 24), (30, 30, 30)), folder / f"p{index + 1:03d}.png", "png")
+
+    assert suggest_marks(folder) == [1]
