@@ -49,7 +49,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray, broken-page and color reports for the selected folder; Color uses the goresan pack from `--color-model`. |
 | Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak), posterize, rescale, grayscale, encoders and optimize. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
-| Archive Processing | `epub`, `pdf` | The Export page builds an EPUB from a folder and widens cropped PDF spreads; `diff`/`render`/`extract` stay CLI-only. |
+| Archive Processing | `epub`, `pdf` | The EPUB tool renders a spine into pages and diffs two books; the PDF tool widens cropped spreads; `extract`/`merge-images` stay CLI-only. |
 | Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | The Release page holds the fields and does the renaming, tagging and stripping; `releases`/`timewizard` stay CLI-only. |
 | Packing Utilities | `pack`, `packepub`, `packcomment` | Archive outputs built from pages + context (filenames, tags). |
 | Splitting Utilities | `autosplit`, `manualsplit`, `merge` | The visual chapter editor marks boundaries and splits into folders; `autosplit` heuristics stay CLI-only. |
@@ -89,8 +89,8 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/ops/analyze.py` | Read-only page sizes, non-gray and broken-page reports. |
 | `nmanga/web/static/` | `app.css`, the `js/` module tree (`app.js` entry, `core.js`, `pages.js`, `input.js`, `graph/`, `preview.js`, `preview-worker.js`), and the vendored `vendor/htmx.min.js`. |
 
-The other feature adapters (`split`, `release`, `pack`, `archive`, `ml`, `analyze`) are planned
-additions to the same catalog: each will declare its inputs and call the matching library functions.
+Everything else lives outside the op catalog on purpose: the release, chapter and EPUB/PDF work are
+one-off folder jobs under **Tools**, ML has no model to verify with, and packing stays in the CLI.
 
 ## The op model
 
@@ -259,9 +259,9 @@ server-side folder browser. They are admin-only, like every other feature that t
 - The server supplies the pair: the output page and the matching upload page, carried on the modal's
   data attributes and loaded by `preview.js`. Opening the modal locks page scrolling; closing it
   restores the scroll position.
-- The upload stays immutable and the run publishes into `output/`, so the first comparison is always
-  upload vs. output. Per-step snapshots (`steps/<kind-n>/`, hardlinks where possible) are a planned
-  addition, which would let the editor compare any two steps.
+- The upload stays immutable and the run publishes into `output/`. Each step also keeps its own
+  pages (`steps/<node>-<port>/`, hardlinked where possible), so the source switcher can compare the
+  upload against any step, not only the final output.
 
 ### Server thumbnails vs client preview
 
