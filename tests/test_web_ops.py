@@ -155,3 +155,16 @@ def test_cancel_file_stops_the_run(tmp_path: Path):
 
     with pytest.raises(PipelineCancelledError):
         run_pipeline(work, [{"kind": "posterize", "values": {}}], _Sink(), cancel_file=cancel)
+
+
+def test_a_bad_step_configuration_fails_before_any_page(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "output").mkdir(parents=True)
+    _pages(work / "output")
+    sink = _Sink()
+
+    with pytest.raises(ValueError, match="needs a width"):
+        run_pipeline(work, [{"kind": "rescale", "values": {"mode": "width", "width": 0}}], sink)
+
+    warnings = [event for event in sink.events if event.get("level") == "warning"]
+    assert not warnings, warnings

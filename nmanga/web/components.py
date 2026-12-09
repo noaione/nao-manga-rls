@@ -121,6 +121,7 @@ def base_page(title: str, body: ComponentType) -> Component:
                 html.div(id="toast", class_="toast", hidden=XBool.true),
                 html.script(src=_asset("vendor/htmx.min.js")),
                 html.script(type="module", src=_asset("preview.js")),
+                html.script(type="module", src=_asset("app.js")),
                 hx_headers=_hx_headers(),
             ),
             lang="en",
@@ -375,6 +376,7 @@ def pages_panel(props: PagesProps) -> ComponentType:
         pages_fragment(props),
         id="pages-panel",
         class_="panel",
+        data_upload=f"/app/ws/{ws_id}/upload",
     )
 
 
@@ -562,7 +564,7 @@ def _step_card(ws_id: str, index: int, step: dict[str, Any], catalog: dict[str, 
         fields.append(_field(schema, key, prop, values.get(key, prop.get("default"))))
     return html.li(
         html.div(
-            html.span("⠿", class_="grip"),
+            html.span("\u283f", class_="grip", title="Drag to reorder"),
             html.strong(str(op.get("title") or kind)),
             html.button(
                 "↑",
@@ -603,6 +605,8 @@ def _step_card(ws_id: str, index: int, step: dict[str, Any], catalog: dict[str, 
             hx_swap="outerHTML",
         ),
         class_="step",
+        draggable="true",
+        data_index=str(index),
     )
 
 
@@ -634,6 +638,7 @@ def pipeline_panel(props: PipelineProps, run: ComponentType | None = None) -> Co
         *_seq(html.p(props.error, class_="error") if props.error else None, run),
         id="pipeline",
         class_="panel",
+        data_ws=ws_id,
     )
 
 
@@ -840,8 +845,12 @@ def preview_modal(props: PreviewProps) -> ComponentType:
             class_="preview-bar",
         ),
         html.div(
-            html.div(html.canvas(), id="pane-after", class_="preview-pane"),
-            html.div(html.canvas(), id="pane-before", class_="preview-pane before"),
+            html.div(
+                html.div(html.canvas(), id="pane-after", class_="preview-pane"),
+                html.div(html.canvas(), id="pane-before", class_="preview-pane before"),
+                id="preview-content",
+                class_="preview-content",
+            ),
             html.input_(
                 type="range",
                 min="0",

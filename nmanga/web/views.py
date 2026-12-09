@@ -642,6 +642,23 @@ async def pipeline_move(
     return await _render(request, _pipeline_component(request, workspace))
 
 
+@router.post("/app/ws/{ws_id}/pipeline/reorder")
+async def pipeline_reorder(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    source: Annotated[int, Form(alias="from")],
+    target: Annotated[int, Form(alias="to")],
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    draft = _db(request).get_pipeline(ws_id)
+    if 0 <= source < len(draft):
+        step = draft.pop(source)
+        draft.insert(max(0, min(len(draft), target)), step)
+        _db(request).set_pipeline(ws_id, draft)
+    return await _render(request, _pipeline_component(request, workspace))
+
+
 @router.post("/app/ws/{ws_id}/pipeline/step")
 async def pipeline_step(ws_id: str, request: Request, user: HtmlUser) -> Response:
     workspace = _workspace(request, user, ws_id)

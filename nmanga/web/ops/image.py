@@ -99,6 +99,10 @@ class RescaleOp(PixelOp):
     description: ClassVar[str] = "Resize each page to a target size or factor."
     params: ClassVar[type[RescaleParams]] = RescaleParams
 
+    def validate(self, params: RescaleParams) -> None:
+        # Build the target once, so a bad configuration fails the step instead of every page.
+        _target(params)
+
     def apply(
         self,
         source: Path,
