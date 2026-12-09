@@ -71,11 +71,19 @@ from .components import (
 from .maintenance import dir_usage
 from .ops import action_catalog
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
+from .ops.base import resolve_page
 from .ops.graph import layout, parse_graph
 from .ops.registry import OPS_TABLE
-from .paths import BadPathError, check_name, is_image_name, resolve_within
+from .paths import BadPathError, check_name, is_image_name
 from .settings import WebSettings, save_settings
-from .storage import extract_archive, list_pages, make_thumb, receive_upload, validate_folder
+from .storage import (
+    extract_archive,
+    list_pages,
+    make_thumb,
+    receive_upload,
+    store_page,
+    validate_folder,
+)
 from .volumes import resolve_volumes, validate_local_folder
 
 router = APIRouter()
@@ -306,10 +314,10 @@ def _pages_props(
         _media_dir(request, workspace, kind, volume, step) if kind != "step" or step else _ws_dir(request, workspace)
     )
     peer = _upload_peer(request, workspace, volume if kind in ("output", "step") else "")
-    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer)}
+    uploads = {page["id"] for page in list_pages(peer)}
     pages = list_pages(folder) if folder.is_dir() else []
     for page in pages:
-        page["before"] = uploads.get(page["name"].rsplit(".", 1)[0].lower()) if kind in ("output", "step") else None
+        page["before"] = page["id"] if kind in ("output", "step") and page["id"] in uploads else None
     return PagesProps(
         workspace=workspace,
         kind=kind,
@@ -565,7 +573,7 @@ async def upload(
         except BadPathError as exc:
             error = str(exc)
             break
-        destination = upload_dir / safe
+        destination = store_page(upload_dir, safe)
         used = sum(
             dir_usage(_data(request) / "workspaces" / str(row["id"]))
             for row in _db(request).list_workspaces(str(user["id"]))
@@ -614,7 +622,7 @@ async def thumb(
     ws_id: str,
     request: Request,
     user: HtmlUser,
-    name: Annotated[str, Query()],
+    page: Annotated[str, Query()],
     kind: Annotated[str, Query()] = "upload",
     volume: Annotated[str, Query()] = "",
     step: Annotated[str, Query()] = "",
@@ -622,11 +630,8 @@ async def thumb(
 ) -> FileResponse:
     workspace = _workspace(request, user, ws_id)
     folder = _media_dir(request, workspace, kind, volume, step)
-    try:
-        source = resolve_within(folder, name)
-    except BadPathError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    if not source.is_file():
+    source = resolve_page(folder, page)
+    if source is None:
         raise HTTPException(404, "page not found")
     cache = _ws_dir(request, workspace) / "thumbs" / kind / volume / step / f"{source.name}.{size}.webp"
     if not cache.is_file():
@@ -640,13 +645,17 @@ async def preview(
     request: Request,
     user: HtmlUser,
     kind: Annotated[str, Query()],
-    name: Annotated[str, Query()],
+    page: Annotated[str, Query()],
     before: Annotated[str, Query()] = "",
     volume: Annotated[str, Query()] = "",
     step: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    props = PreviewProps(workspace=workspace, kind=kind, name=name, before=before or None, volume=volume, step=step)
+    folder = _media_dir(request, workspace, kind, volume, step)
+    label = next((entry["name"] for entry in list_pages(folder) if entry["id"] == page), page)
+    props = PreviewProps(
+        workspace=workspace, kind=kind, page=page, before=before or None, volume=volume, step=step, label=label
+    )
     previous, following = _preview_neighbours(request, workspace, props)
     return await _render(
         request,
@@ -654,13 +663,14 @@ async def preview(
             PreviewProps(
                 workspace=workspace,
                 kind=kind,
-                name=name,
+                page=page,
                 before=before or None,
                 volume=volume,
                 step=step,
                 previous=previous,
                 following=following,
                 sources=_preview_sources(request, workspace, props),
+                label=label,
             )
         ),
     )
@@ -669,32 +679,31 @@ async def preview(
 def _preview_sources(
     request: Request, workspace: sqlite3.Row, props: PreviewProps
 ) -> tuple[tuple[str, str, bool], ...]:
-    """Every folder holding this page, so the viewer can jump from the upload to any step."""
+    """Every folder holding this page, so the viewer can jump from the upload to any step.
+
+    Steps may change the extension (`jpegify` writes `.jpg`), so pages are matched by stem.
+    """
 
     ws_id = str(workspace["id"])
-    peer_folder = _upload_peer(request, workspace, props.volume)
-    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer_folder)}
-    candidates: list[tuple[str, str, str, str]] = [("upload", "Input", "", "")]
+    steps_dir = _ws_dir(request, workspace) / "steps"
+
+    def ids_of(folder: Path) -> set[str]:
+        if not folder.is_dir():
+            return set()
+        return {page["id"] for page in list_pages(folder)}
+
+    uploads = ids_of(_upload_peer(request, workspace, props.volume))
+    candidates: list[tuple[str, str, str, set[str]]] = [("upload", "Input", "", uploads)]
     for name, label in _step_entries(request, workspace, props.volume):
-        candidates.append(("step", label, name, name))
-    output_folder = _ws_dir(request, workspace) / "output"
-    candidates.append(("output", "Output", "", ""))
-    lower = props.name.rsplit(".", 1)[0].lower()
+        candidates.append(("step", label, name, ids_of(steps_dir / name)))
+    candidates.append(("output", "Output", "", ids_of(_ws_dir(request, workspace) / "output")))
+
     sources: list[tuple[str, str, bool]] = []
-    for kind, label, step, _ in candidates:
-        if kind == "upload":
-            present = lower in uploads
-            page_name = uploads.get(lower, props.name)
-        elif kind == "output":
-            present = (output_folder / props.name).is_file()
-            page_name = props.name
-        else:
-            present = (_ws_dir(request, workspace) / "steps" / step / props.name).is_file()
-            page_name = props.name
-        if not present:
+    for kind, label, step, pages in candidates:
+        if props.page not in pages:
             continue
-        base = {"kind": kind, "volume": props.volume, "step": step, "name": page_name}
-        base["before"] = uploads.get(lower, "") if kind != "upload" else ""
+        base = {"kind": kind, "volume": props.volume, "step": step, "page": props.page}
+        base["before"] = props.page if kind != "upload" and props.page in uploads else ""
         url = f"/app/ws/{ws_id}/preview?{urlencode(base)}"
         active = kind == props.kind and step == props.step
         sources.append((label, url, active))
@@ -705,21 +714,22 @@ def _preview_neighbours(request: Request, workspace: sqlite3.Row, props: Preview
     """The pages either side of this one, so the viewer can page through without closing."""
 
     folder = _media_dir(request, workspace, props.kind, props.volume, props.step)
-    names = [page["name"] for page in list_pages(folder)]
-    if props.name not in names:
+    pages = list_pages(folder)
+    ids = [page["id"] for page in pages]
+    if props.page not in ids:
         return "", ""
     peer_folder = _upload_peer(request, workspace, props.volume if props.kind in ("output", "step") else "")
-    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer_folder)}
-    index = names.index(props.name)
+    uploads = {page["id"] for page in list_pages(peer_folder)}
+    index = ids.index(props.page)
     base = {"kind": props.kind, "volume": props.volume, "step": props.step}
     peers: list[str] = []
     for offset in (-1, 1):
-        neighbour = names[index + offset] if 0 <= index + offset < len(names) else None
+        neighbour = ids[index + offset] if 0 <= index + offset < len(ids) else None
         if neighbour is None:
             peers.append("")
             continue
-        before = uploads.get(neighbour.rsplit(".", 1)[0].lower(), "") if props.kind != "upload" else ""
-        query = urlencode({**base, "name": neighbour, "before": before})
+        before = neighbour if props.kind != "upload" and neighbour in uploads else ""
+        query = urlencode({**base, "page": neighbour, "before": before})
         peers.append(f"/app/ws/{workspace['id']}/preview?{query}")
     return peers[0], peers[1]
 

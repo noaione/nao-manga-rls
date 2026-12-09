@@ -197,6 +197,16 @@ page at the right number of **device** pixels and letting the user compare versi
   Keyboard: `+`/`-` zoom, `0` fit, `1` actual pixels, `c` compare on/off, `Shift+C` centre the wipe,
   `s` swap pages, `Esc` close. Each button carries its key (`Fit 0`, `Compare C`, …) so the
   shortcuts are visible without a legend.
+### Page identity
+
+- Every page has a stable id (`p` plus a hash of the name it was uploaded under). Folders store pages
+  as `<id>.<ext>` and keep a `_pages.json` manifest of id to display name, so a page keeps its
+  identity through an op that changes its extension (`jpegify` writes `.jpg`) or its name.
+- Everything that addresses a page — thumbnails, the preview, the source switcher — goes by id, and
+  the display name is only what the user sees. That is why a `.jpg` output still lines up with the
+  `.png` step it came from.
+- Local folders (read-only, chosen by an admin) have no manifest; their ids are the file stems.
+
 ### Steps and paging
 
 - Every node's output is kept (`steps/<node>-<port>/`, hardlinked where the filesystem allows), so

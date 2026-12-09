@@ -226,10 +226,10 @@ function watchDensity() {
   densityQuery.addEventListener("change", onDensityChange);
 }
 
-async function fetchBlob(workspace, kind, name, volume = "", step = "") {
-  const query = new URLSearchParams({ kind, name, volume, step });
+async function fetchBlob(workspace, kind, page, volume = "", step = "") {
+  const query = new URLSearchParams({ kind, page, volume, step });
   const response = await fetch(`/api/ws/${workspace}/file?${query}`, { credentials: "same-origin" });
-  if (!response.ok) throw new Error(`cannot load ${name}`);
+  if (!response.ok) throw new Error(`cannot load ${page}`);
   return response.blob();
 }
 
@@ -321,7 +321,8 @@ function bind() {
   const state = {
     workspace: root.dataset.workspace,
     kind: root.dataset.kind,
-    name: root.dataset.name,
+    name: root.dataset.label || root.dataset.page,
+    page: root.dataset.page,
     volume: root.dataset.volume || "",
     step: root.dataset.step || "",
     previous: root.dataset.previous || "",
@@ -469,7 +470,7 @@ function bind() {
 
 async function load(ui, state) {
   try {
-    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.name, state.volume, state.step);
+    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.page, state.volume, state.step);
     state.bitmaps.after = await createImageBitmap(state.blobs.after);
   } catch {
     notify("Could not load this page.");

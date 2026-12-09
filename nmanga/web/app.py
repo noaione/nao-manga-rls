@@ -47,6 +47,7 @@ from .db import Db
 from .maintenance import cleanup_expired, dir_usage
 from .ops import action_catalog
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
+from .ops.base import resolve_page
 from .ops.graph import parse_graph
 from .ops.registry import OPS_TABLE
 from .paths import BadPathError, check_name, is_image_name, resolve_within
@@ -514,18 +515,15 @@ def create_app(
         ws_id: str,
         request: Request,
         user: User,
-        name: Annotated[str, Query()],
+        page: Annotated[str, Query()],
         kind: Annotated[str, Query()] = "output",
         volume: Annotated[str, Query()] = "",
         step: Annotated[str, Query()] = "",
     ) -> FileResponse:
         workspace = _workspace(request, user, ws_id)
         folder = _folder(request, workspace, kind, volume, step)
-        try:
-            source = resolve_within(folder, name)
-        except BadPathError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if not source.is_file():
+        source = resolve_page(folder, page)
+        if source is None:
             raise HTTPException(404, "page not found")
         media = MEDIA_TYPES.get(source.suffix.lower(), "application/octet-stream")
         return FileResponse(source, media_type=media)

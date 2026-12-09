@@ -518,8 +518,8 @@ def pages_fragment(props: PagesProps) -> ComponentType:
     query = urlencode(base)
     cards: list[ComponentType] = []
     for page in props.pages:
-        params = urlencode({**base, "name": page["name"], "before": page.get("before") or ""})
-        thumb = urlencode({**base, "name": page["name"], "size": 256})
+        params = urlencode({**base, "page": page["id"], "before": page.get("before") or ""})
+        thumb = urlencode({**base, "page": page["id"], "size": 256})
         cards.append(
             html.button(
                 html.img(src=f"/app/ws/{ws_id}/thumb?{thumb}", alt=page["name"]),
@@ -1219,13 +1219,14 @@ def settings_panel(props: SettingsProps) -> ComponentType:
 class PreviewProps:
     workspace: sqlite3.Row
     kind: str
-    name: str
+    page: str
     before: str | None
     volume: str = ""
     step: str = ""
     previous: str = ""
     following: str = ""
     sources: tuple[tuple[str, str, bool], ...] = ()
+    label: str = ""
 
 
 def preview_modal(props: PreviewProps) -> ComponentType:
@@ -1336,12 +1337,13 @@ def preview_modal(props: PreviewProps) -> ComponentType:
             id="preview-stage",
             class_="preview-stage",
         ),
-        html.div(html.strong(props.name), class_="preview-title"),
+        html.div(html.strong(props.label or props.page), class_="preview-title"),
         id="preview",
         class_="preview",
         data_workspace=str(props.workspace["id"]),
         data_kind=props.kind,
-        data_name=props.name,
+        data_page=props.page,
+        data_label=props.label or props.page,
         data_before=props.before or "",
         data_volume=props.volume,
         data_step=props.step,
