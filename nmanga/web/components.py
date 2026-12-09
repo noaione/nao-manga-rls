@@ -82,6 +82,19 @@ def _seq(*children: ComponentType | None) -> list[ComponentType]:
     return [child for child in children if child is not None]
 
 
+_STATIC = Path(__file__).parent / "static"
+
+
+def _asset(relative: str) -> str:
+    """URL for a static file, stamped with its mtime so edits are never served stale."""
+
+    try:
+        stamp = int((_STATIC / relative).stat().st_mtime)
+    except OSError:
+        stamp = 0
+    return f"/static/{relative}?v={stamp}"
+
+
 def _stem(name: str) -> str:
     return name.rsplit(".", 1)[0].lower()
 
@@ -101,13 +114,13 @@ def base_page(title: str, body: ComponentType) -> Component:
                 html.meta(charset="utf-8"),
                 html.meta(name="viewport", content="width=device-width, initial-scale=1"),
                 html.title(title),
-                html.link(rel="stylesheet", href="/static/app.css"),
+                html.link(rel="stylesheet", href=_asset("app.css")),
             ),
             html.body(
                 body,
                 html.div(id="toast", class_="toast", hidden=XBool.true),
-                html.script(src="/static/vendor/htmx.min.js"),
-                html.script(type="module", src="/static/preview.js"),
+                html.script(src=_asset("vendor/htmx.min.js")),
+                html.script(type="module", src=_asset("preview.js")),
                 hx_headers=_hx_headers(),
             ),
             lang="en",
