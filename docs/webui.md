@@ -29,14 +29,16 @@ second implementation of them.
 - **Components.** `nmanga/web/components.py` builds the page with `htmy`; `views.py` is the router.
   `fasthx.htmy.HTMY` supplies the request/app context, and `htmy[rs]` transparently accelerates tags.
 - **Partials.** Workspaces, pages, analysis, pipeline, runs and settings return fragments; HTMX swaps
-  them into place. Run progress polls a fragment once a second; terminal runs fire `pages-changed`.
+  them into place. The run panel is the exception: the server-rendered fragment is the first paint and
+  the final word, and everything in between arrives on a WebSocket (see below). Terminal runs fire
+  `pages-changed`.
 - **No app shell before login.** `GET /` renders either setup or login. The shell only exists after a
   valid session, so there is no hidden signed-in DOM to leak.
 - **JS.** ES modules under `static/js/`, loaded as one `type="module"` entry (`app.js`) that imports
   the rest: `core.js` (toast, form POST), `pages.js` (drop-to-upload), `input.js` (folder picker),
-  `graph/` (canvas view, dragging, palette) and `preview.js` (+ `preview-worker.js`). Static files are
-  served with `cache-control: no-cache`, so a module edit is picked up on reload. Everything else is
-  server-rendered.
+  `graph/` (canvas view, dragging, palette), `preview.js` (+ `preview-worker.js`) and `run.js`
+  (live run panel). Static files are served with `cache-control: no-cache`, so a module edit is picked
+  up on reload. Everything else is server-rendered.
 
 ## Feature coverage
 
@@ -243,6 +245,21 @@ server-side folder browser. They are admin-only, like every other feature that t
 - A run reports two gauges — steps done, and the pages of the step in flight — plus what the pages
   weighed coming in and going out, with the percentage. Below them, the last pages handled show their
   own before/after size and change, so an encoder can be judged from the run panel.
+- Those numbers stream. Opening a workspace opens one socket to `GET /app/ws/<id>/run/stream`; it
+  stays open for as long as the page lives, and the header shows `Live` or `Offline · retrying` next
+  to the workspace actions. The cookie is checked and the workspace must be yours, otherwise the
+  socket closes with `4403`.
+- The socket replays the last 500 events of the newest run first, so a reload or a reconnect lands on
+  the current state, then forwards each step, page and log event as the worker writes it. `run.js`
+  keeps the panel in step and repaints at most once per animation frame (a timer in a background tab,
+  where animation frames stop). When a terminal state arrives it fetches `/app/runs/<id>` once so the
+  buttons (`Run again`, `Reset`) and any error come from the server.
+- Both ends keep it alive: the server sends `{"type":"ping"}` every 15 s while the workspace is quiet
+  and reads the socket so a close is noticed at once, and the page pings on the same interval and
+  reconnects if 45 s pass without a word. That is what keeps a proxy from dropping an idle
+  connection. `websockets` (in the `web` extra) is what lets uvicorn speak the protocol at all.
+- Nothing depends on the socket for correctness: renaming a page, cancelling, or the run finishing
+  still fire `pages-changed` from the routes.
 
 ### Filmstrip
 

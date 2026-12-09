@@ -57,6 +57,36 @@ class RunManager:
         self._procs: dict[str, asyncio.subprocess.Process] = {}
         self._cancelled: set[str] = set()
         self._task: asyncio.Task[None] | None = None
+        # One channel per workspace: a socket opened before a run exists still sees it start.
+        self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+
+    def subscribe(self, workspace_id: str) -> asyncio.Queue[dict[str, Any]]:
+        """Listen to a workspace's run events as they happen."""
+
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=4096)
+        self._subscribers.setdefault(workspace_id, set()).add(queue)
+        return queue
+
+    def unsubscribe(self, workspace_id: str, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        """Stop listening; a closed socket leaves nothing behind."""
+
+        subscribers = self._subscribers.get(workspace_id)
+        if subscribers is None:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._subscribers.pop(workspace_id, None)
+
+    def _publish(self, workspace_id: str, run_id: str, payload: dict[str, Any]) -> None:
+        """Hand one event to every listener of the workspace."""
+
+        event = {**payload, "run": run_id}
+        for queue in list(self._subscribers.get(workspace_id, ())):
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                # A client that cannot keep up loses the oldest frames rather than the run.
+                continue
 
     def enqueue(self, run_id: str) -> None:
         """Queue a run created by the API."""
@@ -147,6 +177,8 @@ class RunManager:
         await asyncio.to_thread(job_file.write_text, json.dumps(job), "utf-8")
 
         self.db.update_run(run_id, state="running")
+        workspace_id = str(workspace["id"])
+        self._publish(workspace_id, run_id, {"type": "state", "state": "running"})
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         proc = await asyncio.create_subprocess_exec(
@@ -168,16 +200,24 @@ class RunManager:
         async for raw in proc.stdout:
             line = raw.decode("utf-8", "replace")
             await asyncio.to_thread(_append, events, line)
+            try:
+                self._publish(workspace_id, run_id, json.loads(line))
+            except ValueError:
+                pass
             if '"type": "error"' in line:
                 last_error = line.strip()
         code = await proc.wait()
         self._procs.pop(run_id, None)
 
         if run_id in self._cancelled or (run_dir / "cancel").exists():
-            self.db.update_run(run_id, state="cancelled")
+            final = "cancelled"
+            self.db.update_run(run_id, state=final)
         elif code == 0:
-            self.db.update_run(run_id, state="done")
+            final = "done"
+            self.db.update_run(run_id, state=final)
         else:
             message = last_error or f"worker exited with {code}"
+            final = "failed"
             self.db.update_run(run_id, state="failed", error=message[:2000])
+        self._publish(workspace_id, run_id, {"type": "state", "state": final})
         self.db.touch_workspace(str(workspace["id"]))

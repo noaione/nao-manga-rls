@@ -1230,15 +1230,10 @@ def run_fragment(props: RunProps) -> ComponentType:
         elif kind == "error":
             log_lines.append(html.span(f"[error] {event.get('message', '')}\n", class_="err"))
 
+    # Live updates come from the socket; this fragment is the first paint and the final word.
     attrs: dict[str, Any] = {}
-    if props.active:
-        attrs = {
-            "hx_get": f"/app/runs/{run_id}",
-            "hx_trigger": "every 1s",
-            "hx_target": "this",
-            "hx_swap": "outerHTML",
-        }
 
+    # A run replaces the output folder, so another run never needs a reset first.
     bar: list[ComponentType] = [
         html.span(state, class_="muted"),
         html.button(
@@ -1250,7 +1245,14 @@ def run_fragment(props: RunProps) -> ComponentType:
             hx_swap="outerHTML",
         )
         if props.active
-        else None,
+        else html.button(
+            "Run again",
+            type="button",
+            class_="btn primary",
+            hx_post=f"/app/ws/{ws_id}/run",
+            hx_target="#run",
+            hx_swap="outerHTML",
+        ),
         html.button(
             "Reset",
             type="button",

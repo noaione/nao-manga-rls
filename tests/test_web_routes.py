@@ -16,10 +16,14 @@ pytest.importorskip("httpx")
 
 import gambaran
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from nmanga.encoder import encode_image_bytes
+from nmanga.web import views
 from nmanga.web.app import create_app
+from nmanga.web.db import Db
 from nmanga.web.ops.base import page_entries
+from nmanga.web.runs import RunManager
 
 PNG = encode_image_bytes(gambaran.new("RGB", (16, 24), (30, 30, 30)), "png")
 
@@ -382,6 +386,89 @@ def test_a_graph_can_be_saved_and_loaded(client: TestClient):
     assert loaded.status_code == 200
     assert "node-posterize" in loaded.text
     assert "not a graph" in broken.text
+
+
+def test_the_workspace_keeps_a_socket_open_and_shows_it(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+
+    page = client.get(f"/app/ws/{ws_id}", headers=headers)
+
+    # One socket per page, opened with the page rather than with a run.
+    assert f'data-stream="/app/ws/{ws_id}/run/stream"' in page.text
+    assert 'id="conn"' in page.text
+
+
+def test_the_run_panel_streams_instead_of_polling(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    run_id = client.app.state.db.create_run(ws_id, "[]")
+    client.app.state.db.update_run(run_id, state="done")
+
+    panel = client.get(f"/app/runs/{run_id}", headers=headers)
+
+    assert "every 1s" not in panel.text
+    # A finished run can be started again without clearing the output first.
+    assert "Run again" in panel.text
+
+
+def test_the_run_socket_refuses_someone_elses_workspace(client: TestClient):
+    _setup(client)
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with client.websocket_connect("/app/ws/missing/run/stream"):
+            pass
+
+    assert closed.value.code == 4403
+
+
+def test_the_run_socket_replays_what_already_happened(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    run_id = client.app.state.db.create_run(ws_id, "[]")
+    directory = Path(client.app.state.data) / "workspaces" / ws_id / "runs" / run_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "events.jsonl").write_text(
+        '{"type": "progress", "completed": 1, "total": 2}\nA truncated line\n',
+        encoding="utf-8",
+    )
+
+    with client.websocket_connect(f"/app/ws/{ws_id}/run/stream") as socket:
+        event = socket.receive_json()
+
+    assert event == {"type": "progress", "completed": 1, "total": 2, "run": run_id}
+
+
+def test_the_run_socket_answers_keepalives(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.app.state.db.create_run(ws_id, "[]")
+    monkeypatch.setattr(views, "HEARTBEAT_SECONDS", 0.05)
+
+    with client.websocket_connect(f"/app/ws/{ws_id}/run/stream") as socket:
+        # What the page sends while nothing is happening; the reply is the idle heartbeat.
+        socket.send_json({"type": "ping"})
+        event = socket.receive_json()
+
+    assert event == {"type": "ping"}
+
+
+def test_run_events_reach_every_listener_of_a_workspace(tmp_path: Path):
+    manager = RunManager(tmp_path, Db(tmp_path / "db.sqlite3"))
+
+    first = manager.subscribe("vol")
+    second = manager.subscribe("vol")
+    elsewhere = manager.subscribe("other")
+    manager._publish("vol", "run-1", {"type": "log", "message": "start"})
+    manager.unsubscribe("vol", second)
+    manager._publish("vol", "run-1", {"type": "state", "state": "done"})
+    mine = [first.get_nowait(), first.get_nowait()]
+    muted = [second.get_nowait()]
+    assert [event["type"] for event in mine] == ["log", "state"]
+    assert mine[1]["state"] == "done"
+    assert mine[0]["run"] == "run-1"
+    # A socket that left stops receiving, and another workspace never receives at all.
+    assert len(muted) == 1
+    assert elsewhere.empty()
 
 
 def test_run_history_lists_a_run_and_reuses_its_graph(client: TestClient):

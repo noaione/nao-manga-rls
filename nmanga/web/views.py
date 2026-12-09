@@ -33,11 +33,24 @@ import shutil
 import sqlite3
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fasthx.htmy import HTMY
 from htmy import Component, ComponentType, Context, XBool, html
@@ -442,7 +455,12 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
         ]
     topbar = html.header(
         html.h1(str(workspace["name"])),
-        html.div(*actions, class_="top-actions"),
+        html.div(
+            *actions,
+            # The page keeps a socket open to its workspace, so this is the live/offline indicator.
+            html.span("Connecting", id="conn", class_="conn", data_state="wait"),
+            class_="top-actions",
+        ),
         class_="topbar",
     )
 
@@ -469,6 +487,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 ),
                 class_="workspace",
             ),
+            data_stream=f"/app/ws/{ws_id}/run/stream",
         )
 
     analysis = analysis_panel(
@@ -488,6 +507,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
             analysis,
             class_="workspace",
         ),
+        data_stream=f"/app/ws/{ws_id}/run/stream",
     )
 
 
@@ -1678,6 +1698,77 @@ def _run_for(request: Request, user: sqlite3.Row, run_id: str) -> tuple[sqlite3.
         raise HTTPException(404, "run not found")
     workspace = _workspace(request, user, str(run["workspace_id"]))
     return run, workspace
+
+
+# Long enough not to chatter, short enough to stay under the usual 30-60 s proxy idle timeout.
+HEARTBEAT_SECONDS = 15.0
+
+
+@router.websocket("/app/ws/{ws_id}/run/stream")
+async def run_stream(websocket: WebSocket, ws_id: str) -> None:
+    """Stream a workspace's run events as they happen, until the socket closes."""
+
+    db = websocket.app.state.db
+    key = websocket.cookies.get(COOKIE, "")
+    user = db.user_by_key(key) if 0 < len(key) <= 200 else None
+    workspace = db.get_workspace(ws_id) if user is not None else None
+    if user is None or workspace is None or str(workspace["user_id"]) != str(user["id"]):
+        await websocket.close(code=4403)
+        return
+    manager = websocket.app.state.manager
+    channel = str(workspace["id"])
+    queue = manager.subscribe(channel)
+    await websocket.accept()
+    closed = asyncio.Event()
+
+    async def read_until_closed() -> None:
+        # Nothing arrives on this socket, but reading answers keepalive pings and notices a close
+        # instead of finding out on the next send, which can be minutes later on an idle workspace.
+        try:
+            while True:
+                await websocket.receive()
+        except (WebSocketDisconnect, RuntimeError):
+            closed.set()
+
+    reader = asyncio.create_task(read_until_closed())
+    try:
+        # Whatever already happened, so a reconnect lands on the current state.
+        for event in _events_raw(websocket, workspace)[-500:]:
+            await websocket.send_json(event)
+        while not closed.is_set():
+            try:
+                # A heartbeat keeps proxies and idle timeouts from dropping a quiet connection.
+                event = await asyncio.wait_for(queue.get(), timeout=HEARTBEAT_SECONDS)
+            except TimeoutError:
+                await websocket.send_json({"type": "ping"})
+                continue
+            await websocket.send_json(event)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        closed.set()
+        reader.cancel()
+        with suppress(asyncio.CancelledError):
+            await reader
+        manager.unsubscribe(channel, queue)
+
+
+def _events_raw(websocket: WebSocket, workspace: sqlite3.Row) -> list[dict[str, Any]]:
+    runs = websocket.app.state.db.list_runs(str(workspace["id"]), 1)
+    if not runs:
+        return []
+    run_id = str(runs[0]["id"])
+    directory = websocket.app.state.data / "workspaces" / str(workspace["id"]) / "runs" / run_id
+    events_path = directory / "events.jsonl"
+    if not events_path.is_file():
+        return []
+    events: list[dict[str, Any]] = []
+    for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines()[-500:]:
+        try:
+            events.append({**json.loads(line), "run": run_id})
+        except ValueError:
+            continue
+    return events
 
 
 @router.get("/app/runs/{run_id}")
