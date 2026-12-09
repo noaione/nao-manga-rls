@@ -3,39 +3,15 @@
 ## Unreleased
 
 **New Features**
-- Web UI live run panel — each workspace page keeps one WebSocket open and step, page and log events arrive as the worker reports them, so the gauges, the per-page size table and the log move without a fragment fetched every second; the header shows `Live` or `Offline · retrying`, both ends ping every 15 s so a proxy leaves an idle connection alone, and a dropped connection reconnects and replays
-- Web UI run panel — the per-page size rows are grouped under the step that made them, named by the op's title, because two steps touch the same pages and the sizes were indistinguishable; a finished run also offers `Run again` instead of only `Reset`, since a run replaces the output folder anyway
-- `nmanga web` — a server-rendered Web UI (FastAPI + HTMX + `htmy` with the Rust accelerator): first-run admin setup, admin settings, workspaces, uploads, a per-workspace pipeline draft, HTMX run progress, page analysis (sizes, non-gray, broken, color) and a HiDPI before/after preview
-- Web UI admin and limits — `nmanga web add-user --admin` and `set-admin`; storage, workspace, TTL and goresan color-pack settings are editable from the admin panel and persisted in `settings.json`
-- Web schema migrations — versioned migrations tracked in `PRAGMA user_version`, so an existing Web UI database upgrades in place instead of being recreated
-- Web UI op chain — steps are image-in/image-out ops rather than orchestrator actions, so a run is a plain page-by-page chain; autolevel reads every page's peak first and reuses the book's peak, which is the only op that needs a prepass
-- Web UI node graph — the chain became a graph with per-edge folders, so `color_detect` can split pages into gray and color branches that run different ops and merge back; nodes are dragged into place and wired by dragging from an output onto an input
-- Web UI local folders — a workspace can read a folder on the server instead of uploads, writing to an output folder you name; with recursion each subfolder is its own volume, so a series tree is processed in one run
-- Web UI canvas — pan, wheel/button zoom with fit, draggable nodes with saved positions, and palette ops dropped straight onto the canvas
-- Web UI spread ops — `spread_split` turns each spread into two pages on two outputs and `spread_join` pairs facing pages back into one, so spreads are handled inside a run instead of a separate CLI pass
-- Web UI local preview — pages read from a local folder get thumbnails, the preview modal and the analysis reports, each per volume and compared against the same page of that volume's input folder
-- Web UI wire detach — connected inputs show the source wire and an `×` that removes just that wire, instead of deleting the node to re-wire it
-- Web UI preview controls — the preview zooms about the pointer with `+`/`-`/`1:1`/Fit and pans by dragging, and the comparison line follows the image so you can drag it anywhere or send it back to the middle, instead of picking between two fixed sizes
-- Web UI preview compare modes — `Input`/`Output` (or `s`) flips between the two pages for a straight A/B look, `Compare` (or `c`) turns the wipe on and off, and `Centre` (or `Shift+C`, or a double-click on the line) lands the wipe at the middle of the visible area rather than the page's middle, which is off-screen once you zoom or pan
-- Web UI preview shortcuts — every preview button shows its key (`Fit 0`, `1:1 1`, `Compare C`, `Input S`, `Centre ⇧C`, `Close Esc`), so the keys are discoverable instead of folklore
-- Web UI step previews — every node's output is kept and the pages panel can show any step of the last run, so a change can be traced to the op that made it instead of only comparing upload with the final page
-- Web UI run to here — a node's `▶` runs the graph only up to that node, so one step can be checked without waiting for the rest
-- Web UI mute a step — a node's `○` passes its pages through untouched, for comparing a run with and without that op without rewiring
-- Web UI preview paging — `[`/`]` and the `‹`/`›` buttons move through the folder without closing the viewer, keeping the zoom and the wipe while the new page is centred (the previous page's pan used to follow it and strand it off-screen)
-- Web UI preview sources — the viewer lists every folder that holds the page (Input, each step, Output last) so you can jump straight from the upload to a step, and the pages picker is a styled control rather than the platform dropdown
-- Web UI chapter strip — the splitter shows the pages as cards and puts the control in the gap between two of them: click a gap to start a chapter, the starting cards take an accent edge and a `Chapter NN` badge, and the ranges read out as you mark
-- Web UI run stats — every page reports its size before and after, shown as step and page gauges, a total with the percentage, and a table of the last pages, so an encoder can be judged without leaving the run
-- Web UI filmstrip — the preview shows the folder as thumbnails along the bottom; clicking one swaps the page in place, keeping the zoom
-- Web UI page edits — a page can be moved, renamed or deleted from its card, instead of re-uploading the whole folder
-- Web UI autosplit and EPUB extract — the chapter tool guesses boundaries from the page numbers, and the EPUB tool can unpack a book into a folder
-- Web UI page identity — pages are addressed by a stable id in every link, uploads and local folders alike (stored as `<id>.<ext>` with a `_pages.json` name map, or a name-derived id where the folder is read-only), so a step that changes the extension (`jpegify`) or the name no longer breaks the preview's source switcher, its before/after pairing, or leaks a long file name into a URL — a run stages each volume as `<id>.<ext>` with its manifest and every op writes through the same rule, so a local page keeps one id from Input to Output
-- Web UI tools — Release naming, the chapter splitter, the EPUB work and the PDF fix are a **Tools** area now instead of workspace pages, since they are one-and-done jobs over a folder; the EPUB tool renders a book into pages and diffs two EPUBs (replacing the exporter) and the PDF tool keeps the wide-page fix, each on its own page
-- Web UI run history — the last thirty runs with their state, step count, target node and log, and a way to put an old run's graph back; the pages and snapshots are gone, and the page says so
-- Web UI graph editing — undo and redo (buttons or `ctrl+z` / `ctrl+shift+z`), duplicating a node, and saving/loading the graph as JSON so a layout can be reused
-- Web UI encoders — `Encode JPEG`/`Encode JPEG XL` are now JPEGify/JXLify, joined by AVIFify (libaom or maroontree), WEBPify (libwebp) and PNGify, so a run can deliver AVIF, WebP or PNG without leaving the graph
-- Web UI preview page box — the frame follows the page on screen, so flipping to a portrait input inside a wide output no longer squeezes it into the output's aspect
-- Web UI preview scroll lock — opening a page locks the page behind it and closing it restores the scroll position, so the full-screen viewer no longer scrolls the workspace underneath
-- Web UI modules — the shell scripts are split into ES modules under `static/js/` (canvas, pages, input, preview), so one part can change without reading the whole file
+- `nmanga web` — a server-rendered Web UI (FastAPI + HTMX + `htmy`) for the whole release pipeline, behind the key login the CLI already uses
+  - Workspaces fed by uploads or by a folder on the server; a page keeps one stable id from Input to Output, so an op that changes the extension or the name cannot break a preview or a before/after pairing, and pages are moved, renamed or deleted in place
+  - A node graph of image-in/image-out ops with a folder on every edge, so colour pages can split off down their own branch and merge back; nodes are dragged, wired, muted, run up to (`▶`) or run whole, and the graph saves and loads as JSON
+  - Ops: autolevel (with the book's own peak), posterize, deblur, rescale, grayscale, optimize, colour detection, merge, spread split/join, and JPEGify, JXLify, AVIFify (libaom or maroontree), WEBPify and PNGify with their encoder settings exposed
+  - A HiDPI preview with pointer zoom, pan, a draggable wipe, `Input`/`Output` flipping, a filmstrip, paging that keeps the zoom, and every step's output to compare against the upload
+  - Runs stream page by page over a WebSocket — step and page gauges, a per-page size table grouped under the step that made it, and the log as it happens — with `Run again`, and a history of the last thirty runs that can put an old graph back
+  - Reports for the selected folder: sizes, non-gray pages, broken pages, and colour through the goresan pack from Settings
+  - A **Tools** area for the one-and-done jobs over a folder: Release naming, the chapter splitter (boundaries guessed from the page numbers), EPUB render/diff/extract and the PDF wide-page fix
+  - First-run admin setup, `add-user --admin`/`set-admin`, and storage, workspace, TTL and colour-pack limits from an admin panel; the database migrates itself in place through `PRAGMA user_version`
 
 **Changes**
 - Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host

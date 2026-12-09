@@ -49,7 +49,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | Panel | Commands | What the WebUI adds |
 | --- | --- | --- |
 | Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray, broken-page and color reports for the selected folder; Color uses the goresan pack from `--color-model`. |
-| Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak), posterize, rescale, grayscale, encoders and optimize. |
+| Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak), posterize, deblur, rescale, grayscale, encoders and optimize. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
 | Archive Processing | `epub`, `pdf` | The EPUB tool renders a spine into pages and diffs two books; the PDF tool widens cropped spreads; `extract`/`merge-images` stay CLI-only. |
 | Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | The Release page holds the fields and does the renaming, tagging and stripping; `releases`/`timewizard` stay CLI-only. |
@@ -140,6 +140,7 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 | --- | --- | --- |
 | `autolevel` | 1 → 1 (+ prepass) | book peak, peak offset, skip-white, optional grayscale |
 | `posterize` | 1 → 1 | automatic bit depth or a fixed one, PNG out |
+| `deblur` | 1 → 1 | goresan `deblur`: deconvolution or edge-masked sharpening, radius, strength, iterations, threshold, overshoot |
 | `rescale` | 1 → 1 | mode + kernel, reuses `nmanga.resizer` |
 | `force_gray` | 1 → 1 | every page, or only colored ones |
 | `jpegify` | 1 → 1 | JPEGify: quality, optional progressive scan search |
@@ -282,7 +283,7 @@ server-side folder browser. They are admin-only, like every other feature that t
   the node they ran to, shows any run's log, and can put that run's graph back into the pipeline. It
   only ever restores the graph: pages, snapshots and output are cleared between runs.
 
-### Steps and paging### Steps and paging
+### Steps and paging
 
 - Every node's output is kept (`steps/<node>-<port>/`, hardlinked where the filesystem allows), so
   the pages panel can show **Uploaded**, **Output** or any step of the last run by name. Previewing a
@@ -391,9 +392,24 @@ server; existing databases apply only the missing versions, each in its own tran
 5. Release tooling: release/pack/tag forms, then the visual chapter/merge editor.
 6. Hardening and tests: traversal, archive limits, auth, and the no-GPU test rule.
 
+## Pending
+
+Known gaps, none of them blocking work today:
+
+- **Runs are serialised.** `RunManager` consumes one queue with one worker (`nmanga/web/runs.py`), so a
+  second user's run waits at `queued` until the first finishes, and the panel never says where it is.
+  Needs a settings-driven concurrency cap and a queue position; this is the one that matters on a
+  shared instance.
+- **The pages panel renders every card.** `pages_fragment` emits one thumbnail per page with no
+  `loading="lazy"` and no windowing, so a 300-page volume asks for 300 thumbnails on load.
+- **A past run keeps its graph and log, not its numbers.** The events file survives under the run
+  folder, so the per-page size table (and its step headings) could be shown for any run in
+  `/app/ws/<id>/history`.
+- **Nothing warns before the TTL sweep deletes a workspace.** `cleanup_expired` drops a workspace left
+  idle for longer than the setting; the workspace header could say when that lands.
+
 ## Out of scope for v1
 
 - Branching/merging graphs and per-image ports; these need a different execution engine, not a UI.
-- Concurrent runs of more than one job.
 - A frontend build step or a JS framework.
 - CLI-only commands (`config`, `install-completion`, `simulate-progress`) stay in the CLI.
