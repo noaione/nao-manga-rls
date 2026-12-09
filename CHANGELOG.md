@@ -14,6 +14,8 @@
 - Web UI local preview — pages read from a local folder get thumbnails, the preview modal and the analysis reports, each per volume and compared against the same page of that volume's input folder
 - Web UI wire detach — connected inputs show the source wire and an `×` that removes just that wire, instead of deleting the node to re-wire it
 - Web UI preview controls — the preview zooms about the pointer with `+`/`-`/`1:1`/Fit and pans by dragging, and the comparison line follows the image so you can drag it anywhere or send it back to the middle, instead of picking between two fixed sizes
+- Web UI preview compare modes — `Input`/`Output` (or `s`) flips between the two pages for a straight A/B look, and the wipe's `Centre` (or `c`, or a double-click on the line) lands at the middle of the visible area rather than the page's middle, which is off-screen once you zoom or pan
+- Web UI preview page box — the frame follows the page on screen, so flipping to a portrait input inside a wide output no longer squeezes it into the output's aspect
 - Web UI preview scroll lock — opening a page locks the page behind it and closing it restores the scroll position, so the full-screen viewer no longer scrolls the workspace underneath
 - Web UI modules — the shell scripts are split into ES modules under `static/js/` (canvas, pages, input, preview), so one part can change without reading the whole file
 

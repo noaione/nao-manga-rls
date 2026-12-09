@@ -184,14 +184,17 @@ page at the right number of **device** pixels and letting the user compare versi
 
 ### Before/after
 
-- Two modes: the "after" page alone, or a slider overlay where the before layer is clipped with
-  `clip-path: inset(...)` at the wiper's position. The wiper sits inside the page box, so it stays
-  glued to the image while zooming and panning; drag the line to move it, double-click it or press
-  **Centre** to put it back at 50%.
+- Three modes: the output page, the input page, or a slider overlay where the before layer is
+  clipped with `clip-path: inset(...)` at the wiper's position. **Input**/**Output** (or `s`) swaps
+  which single page is shown, for comparing without the wipe; **Compare** turns the wipe on and off.
+- The wiper sits inside the page box, so it stays glued to the image while zooming and panning. Drag
+  the line to move it; double-click it, press **Centre**, or press `c` to bring it to the middle of
+  what is on screen — the page's middle is often off-view once zoomed in.
 - Wheel zooms about the pointer, `+`/`-` zoom about the centre, **Fit** resets zoom and pan, **1:1**
   shows actual pixels, and dragging the stage pans (clamped to the page edges). The page is repainted
-  at the final zoom once a gesture settles, so zooming stays smooth on large scans. Keyboard:
-  `+`/`-`, `0` for fit, `1` for actual pixels, `Esc` to close.
+  at the final zoom once a gesture settles, so zooming stays smooth on large scans. The page box
+  follows the page being shown, so a portrait input inside a wide output still fits when flipped.
+  Keyboard: `+`/`-`, `0` fit, `1` actual pixels, `c` centre the wipe, `s` swap pages, `Esc` close.
 - The server supplies the pair: the output page and the matching upload page, carried on the modal's
   data attributes and loaded by `preview.js`. Opening the modal locks page scrolling; closing it
   restores the scroll position.
