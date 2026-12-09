@@ -1231,7 +1231,6 @@ class PreviewProps:
 def preview_modal(props: PreviewProps) -> ComponentType:
     return html.div(
         html.div(
-            html.strong(props.name),
             html.div(
                 html.button("\u2212", type="button", class_="btn tiny", id="preview-zoom-out", title="Zoom out (-)"),
                 html.span("100%", id="preview-zoom", class_="preview-zoom"),
@@ -1337,6 +1336,7 @@ def preview_modal(props: PreviewProps) -> ComponentType:
             id="preview-stage",
             class_="preview-stage",
         ),
+        html.div(html.strong(props.name), class_="preview-title"),
         id="preview",
         class_="preview",
         data_workspace=str(props.workspace["id"]),
