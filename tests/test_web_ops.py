@@ -61,6 +61,13 @@ def _chain(steps: list[dict[str, Any]]) -> dict[str, Any]:
     return {"nodes": nodes, "edges": edges}
 
 
+def _page(folder: Path, name: str) -> Path:
+    for entry in page_entries(folder):
+        if entry.name == name:
+            return entry.path
+    raise AssertionError(f"{name} is not in {[entry.name for entry in page_entries(folder)]}")
+
+
 def _run(tmp_path: Path, steps: list[dict[str, Any]]) -> tuple[Path, list[dict[str, Any]]]:
     work = tmp_path / "work"
     (work / "input").mkdir(parents=True, exist_ok=True)
@@ -70,8 +77,8 @@ def _run(tmp_path: Path, steps: list[dict[str, Any]]) -> tuple[Path, list[dict[s
 
 
 def _names(folder: Path) -> list[str]:
-    # The manifest is bookkeeping, not a page.
-    return sorted(path.name for path in folder.iterdir() if path.name != "_pages.json")
+    # What the pages are called; the files themselves are keyed by page id.
+    return sorted(entry.name for entry in page_entries(folder))
 
 
 def test_catalog_carries_arity_and_schema():
@@ -106,7 +113,7 @@ def test_autolevel_levels_every_page(tmp_path: Path):
     folder, events = _run(tmp_path, [{"kind": "autolevel", "values": {"book_peak": True}}])
 
     assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
-    assert open_image(folder / "p01.png").tobytes() != original
+    assert open_image(_page(folder, "p01.png")).tobytes() != original
     warnings = [event for event in events if event.get("level") == "warning"]
     assert not warnings, warnings
 
@@ -120,14 +127,14 @@ def test_posterize_keeps_png_names(tmp_path: Path):
 def test_rescale_reaches_the_target_width(tmp_path: Path):
     folder, _ = _run(tmp_path, [{"kind": "rescale", "values": {"mode": "width", "width": 60}}])
 
-    assert open_image(folder / "p01.png").width == 60
-    assert open_image(folder / "p01.png").height == 80
+    assert open_image(_page(folder, "p01.png")).width == 60
+    assert open_image(_page(folder, "p01.png")).height == 80
 
 
 def test_force_gray_converts_every_page(tmp_path: Path):
     folder, _ = _run(tmp_path, [{"kind": "force_gray", "values": {"mode": "always"}}])
 
-    assert open_image(folder / "p01.png").mode == "L"
+    assert open_image(_page(folder, "p01.png")).mode == "L"
 
 
 def test_encoders_change_the_extension(tmp_path: Path):
@@ -158,7 +165,7 @@ def test_steps_chain_in_order(tmp_path: Path):
     )
 
     assert _names(folder) == ["p01.jpg", "p02.jpg", "p03.jpg"]
-    assert open_image(folder / "p01.jpg").width == 48
+    assert open_image(_page(folder, "p01.jpg")).width == 48
 
 
 def test_a_branch_can_feed_a_merge(tmp_path: Path):
@@ -186,7 +193,7 @@ def test_a_branch_can_feed_a_merge(tmp_path: Path):
     folder = run_graph(work, graph, OPS_TABLE, sink)
 
     assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
-    assert open_image(folder / "p01.png").mode == "L"
+    assert open_image(_page(folder, "p01.png")).mode == "L"
 
 
 def test_layout_puts_the_source_first():
@@ -274,7 +281,7 @@ def test_spread_split_turns_one_page_into_two(tmp_path: Path):
     folder = run_graph(work, _chain([{"kind": "spread_split", "values": {}}]), OPS_TABLE, sink)
 
     assert _names(folder) == ["p01-1.png", "p01-2.png"]
-    assert open_image(folder / "p01-1.png").width == 100
+    assert open_image(_page(folder, "p01-1.png")).width == 100
 
 
 def test_spread_join_merges_a_forced_pair(tmp_path: Path):
@@ -296,7 +303,7 @@ def test_spread_join_merges_a_forced_pair(tmp_path: Path):
     )
 
     assert _names(folder) == ["p01.png"]
-    assert open_image(folder / "p01.png").width == 200
+    assert open_image(_page(folder, "p01.png")).width == 200
 
 
 def test_spread_join_leaves_unpaired_pages_alone(tmp_path: Path):
@@ -318,7 +325,7 @@ def test_a_muted_node_passes_its_pages_through(tmp_path: Path):
     folder = run_graph(work, graph, OPS_TABLE, _Sink())
 
     assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
-    untouched = open_image(folder / "p01.png")
+    untouched = open_image(_page(folder, "p01.png"))
     assert (untouched.width, untouched.height) == (120, 160)
 
 
@@ -331,7 +338,7 @@ def test_running_to_a_node_stops_there_and_keeps_its_pages(tmp_path: Path):
     folder = run_graph(work, graph, OPS_TABLE, _Sink(), until="n1")
 
     # The rescale ran, the posterize after it did not.
-    assert open_image(folder / "p01.png").width == 60
+    assert open_image(_page(folder, "p01.png")).width == 60
     assert sorted(path.name for path in (work / "steps").iterdir()) == ["n1-0"]
 
 
@@ -369,3 +376,19 @@ def test_pages_without_a_manifest_get_a_short_stable_id(tmp_path: Path):
         assert resolve_page(folder, entry.id) == entry.path
     # Derived from the name, so the same file keeps the same id across runs.
     assert [entry.id for entry in page_entries(folder)] == [entry.id for entry in entries]
+
+
+def test_a_plain_folder_keeps_its_page_id_through_a_step(tmp_path: Path):
+    # Input folders have no manifest; the run must still keep one id per page.
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True, exist_ok=True)
+    _pages(work / "input", 2)
+    before = {entry.id for entry in page_entries(work / "input")}
+
+    folder = run_graph(work, _chain([{"kind": "jpegify", "values": {}}]), OPS_TABLE, _Sink())
+
+    after = page_entries(folder)
+    assert {entry.id for entry in after} == before
+    assert [entry.name for entry in after] == ["p01.jpg", "p02.jpg"]
+    for entry in after:
+        assert resolve_page(folder, entry.id) == entry.path

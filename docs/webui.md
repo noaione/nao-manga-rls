@@ -209,6 +209,9 @@ page at the right number of **device** pixels and letting the user compare versi
   their ids are derived from the file name the same way (`page_id(name)`) — short, stable, and
   independent of where the folder lives. Both modes therefore address pages by id only; a file name
   never appears in a link.
+- A run normalises what it touches: staging a volume copies each page to `<id>.<ext>` and writes the
+  manifest, and every op writes through the same rule, so a local page keeps its id from Input
+  through each step to Output.
 
 ### Steps and paging
 

@@ -35,7 +35,18 @@ from pydantic import Field
 
 from ...encoder import save_image
 from ...spreads import SpreadDirection, detect_spreads, split_spreads
-from .base import FolderOp, ImageResult, OpContext, OpParams, PixelOp, list_pages, load_page
+from .base import (
+    MANIFEST,
+    FolderOp,
+    ImageResult,
+    OpContext,
+    OpParams,
+    PixelOp,
+    list_pages,
+    load_page,
+    read_names,
+    write_names,
+)
 
 if TYPE_CHECKING:
     from ...spreads import SpreadResult
@@ -124,6 +135,7 @@ class SpreadJoinOp(FolderOp):
         staging = folder.with_name(f"{folder.name}.joined")
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
+        names = read_names(folder)
         joined = 0
         for index, page in enumerate(pages, start=1):
             spread = by_page.get(index)
@@ -137,6 +149,8 @@ class SpreadJoinOp(FolderOp):
                 joined += 1
             else:
                 shutil.copy2(page, staging / page.name)
+        kept = {path.stem for path in staging.iterdir() if path.is_file() and path.name != MANIFEST}
+        write_names(staging, {key: value for key, value in names.items() if key in kept})
         shutil.rmtree(folder)
         staging.rename(folder)
         ctx.log(f"Joined {joined} spread(s) from {len(pages)} page(s).")

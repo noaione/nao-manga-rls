@@ -696,7 +696,8 @@ def _preview_sources(
     candidates: list[tuple[str, str, str, set[str]]] = [("upload", "Input", "", uploads)]
     for name, label in _step_entries(request, workspace, props.volume):
         candidates.append(("step", label, name, ids_of(steps_dir / name)))
-    candidates.append(("output", "Output", "", ids_of(_ws_dir(request, workspace) / "output")))
+    # Local workspaces publish into the folder the admin named, not into the workspace.
+    candidates.append(("output", "Output", "", ids_of(_media_dir(request, workspace, "output", props.volume))))
 
     sources: list[tuple[str, str, bool]] = []
     for kind, label, step, pages in candidates:
