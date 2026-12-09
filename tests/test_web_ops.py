@@ -301,3 +301,52 @@ def test_spread_join_leaves_unpaired_pages_alone(tmp_path: Path):
     folder, _ = _run(tmp_path, [{"kind": "spread_join", "values": {"detect": False}}])
 
     assert folder.is_dir()
+
+
+def test_a_muted_node_passes_its_pages_through(tmp_path: Path):
+    # posterize would change the pixels; muted, the pages reach the output untouched.
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True, exist_ok=True)
+    _pages(work / "input")
+    graph = _chain([{"kind": "posterize", "values": {}}])
+    for node in graph["nodes"]:
+        if node["id"] == "n1":
+            node["disabled"] = True
+
+    folder = run_graph(work, graph, OPS_TABLE, _Sink())
+
+    assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
+    untouched = open_image(folder / "p01.png")
+    assert (untouched.width, untouched.height) == (120, 160)
+
+
+def test_running_to_a_node_stops_there_and_keeps_its_pages(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True, exist_ok=True)
+    _pages(work / "input")
+    graph = _chain([{"kind": "rescale", "values": {"mode": "width", "width": 60}}, {"kind": "posterize"}])
+
+    folder = run_graph(work, graph, OPS_TABLE, _Sink(), until="n1")
+
+    # The rescale ran, the posterize after it did not.
+    assert open_image(folder / "p01.png").width == 60
+    assert sorted(path.name for path in (work / "steps").iterdir()) == ["n1-0"]
+
+
+def test_running_to_a_missing_node_is_refused(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True, exist_ok=True)
+    _pages(work / "input", 1)
+
+    with pytest.raises(ValueError, match="to run to"):
+        run_graph(work, _chain([{"kind": "posterize"}]), OPS_TABLE, _Sink(), until="nope")
+
+
+def test_every_step_keeps_a_snapshot(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True, exist_ok=True)
+    _pages(work / "input", 1)
+
+    run_graph(work, _chain([{"kind": "posterize"}, {"kind": "force_gray"}]), OPS_TABLE, _Sink())
+
+    assert sorted(path.name for path in (work / "steps").iterdir()) == ["n1-0", "n2-0"]

@@ -217,11 +217,30 @@ function watchDensity() {
   densityQuery.addEventListener("change", onDensityChange);
 }
 
-async function fetchBlob(workspace, kind, name, volume = "") {
-  const query = new URLSearchParams({ kind, name, volume });
+async function fetchBlob(workspace, kind, name, volume = "", step = "") {
+  const query = new URLSearchParams({ kind, name, volume, step });
   const response = await fetch(`/api/ws/${workspace}/file?${query}`, { credentials: "same-origin" });
   if (!response.ok) throw new Error(`cannot load ${name}`);
   return response.blob();
+}
+
+// Paging to the next page keeps the zoom and the wipe where you had them.
+let carry = null;
+
+function pageTo(url) {
+  const root = document.getElementById("preview");
+  if (!root || !url) return;
+  carry = current
+    ? {
+        zoom: current.state.zoom,
+        pan: { ...current.state.pan },
+        reveal: current.state.reveal,
+        side: current.state.side,
+        mode: current.state.mode,
+      }
+    : null;
+  const target = document.getElementById("modal");
+  if (target) htmx.ajax("GET", url, { target: "#modal", swap: "innerHTML" });
 }
 
 function closePreview() {
@@ -283,6 +302,9 @@ function bind() {
     kind: root.dataset.kind,
     name: root.dataset.name,
     volume: root.dataset.volume || "",
+    step: root.dataset.step || "",
+    previous: root.dataset.previous || "",
+    following: root.dataset.next || "",
     before: root.dataset.before || null,
     mode: root.dataset.before ? "slider" : "single",
     zoom: null,
@@ -305,6 +327,8 @@ function bind() {
     zoomOut: root.querySelector("#preview-zoom-out"),
     fit: root.querySelector("#preview-fit"),
     compare: root.querySelector("#preview-compare"),
+    previous: root.querySelector("#preview-previous"),
+    next: root.querySelector("#preview-next"),
     swap: root.querySelector("#preview-swap"),
     actual: root.querySelector("#preview-actual"),
     actualLabel: root.querySelector("#preview-actual .preview-label"),
@@ -353,6 +377,8 @@ function bind() {
     if (!model.bitmaps.before) return;
     setSide(view, model, model.side === "after" ? "before" : "after");
   });
+  ui.previous.addEventListener("click", () => pageTo(state.previous));
+  ui.next.addEventListener("click", () => pageTo(state.following));
   ui.close.addEventListener("click", closePreview);
 
   ui.stage.addEventListener(
@@ -415,7 +441,7 @@ function bind() {
 
 async function load(ui, state) {
   try {
-    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.name, state.volume);
+    state.blobs.after = await fetchBlob(state.workspace, state.kind, state.name, state.volume, state.step);
     state.bitmaps.after = await createImageBitmap(state.blobs.after);
   } catch {
     notify("Could not load this page.");
@@ -432,6 +458,14 @@ async function load(ui, state) {
     }
   }
   if (!current) return;
+  if (carry) {
+    state.zoom = carry.zoom;
+    state.pan = { ...carry.pan };
+    state.reveal = carry.reveal;
+    state.side = carry.side;
+    setComparing(ui, state, carry.mode === "slider" && Boolean(state.bitmaps.before));
+    carry = null;
+  }
   ui.observer = new ResizeObserver(() => render(ui, state));
   current.observer = ui.observer;
   ui.observer.observe(ui.stage);
@@ -469,6 +503,10 @@ export function initPreview() {
     } else if (event.key === "s" && state.bitmaps.before) {
       setComparing(ui, state, false);
       setSide(ui, state, state.side === "after" ? "before" : "after");
+    } else if (event.key === "[" || event.key === "ArrowLeft") {
+      pageTo(state.previous);
+    } else if (event.key === "]" || event.key === "ArrowRight") {
+      pageTo(state.following);
     }
   });
 }

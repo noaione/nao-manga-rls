@@ -70,6 +70,23 @@ def _publish(source: Path, target: Path) -> int:
     return published
 
 
+def _publish_steps(source: Path, target: Path) -> None:
+    """Copy the per-step snapshots out of the run folder so the UI can preview them."""
+
+    if not source.is_dir():
+        return
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True, exist_ok=True)
+    for step in sorted(source.iterdir()):
+        if not step.is_dir():
+            continue
+        destination = target / step.name
+        destination.mkdir(parents=True, exist_ok=True)
+        for page in sorted(step.iterdir()):
+            if page.is_file() and is_image_name(page.name):
+                shutil.copy2(page, destination / page.name)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one job file and report the result on stdout."""
 
@@ -84,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(job["out"])
     volumes: list[dict[str, str]] = job.get("volumes") or [{"name": "", "path": job["upload"]}]
     color_model = job.get("color_model")
+    steps = Path(job["steps"]) if job.get("steps") else None
+    until = job.get("until") or None
 
     out.mkdir(parents=True, exist_ok=True)
     total = 0
@@ -107,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
                 color_model=Path(color_model) if color_model else None,
                 color_fast=bool(job.get("color_fast", True)),
                 color_threads=int(job.get("color_threads", 4)),
+                until=until,
             )
         except PipelineCancelledError:
             sink.emit("state", state="cancelled")
@@ -115,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
             sink.emit("error", message=f"{type(exc).__name__}: {exc}")
             return 1
         total += _publish(result, out / name if name else out)
+        if steps is not None:
+            _publish_steps(base / "steps", steps / name if name else steps)
 
     sink.emit("done", files=total)
     return 0

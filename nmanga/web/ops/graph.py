@@ -29,6 +29,8 @@ SOFTWARE.
 
 from __future__ import annotations
 
+import os
+import shutil
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,6 +72,7 @@ class GraphNode:
     values: dict[str, Any] = field(default_factory=dict)
     x: float | None = None
     y: float | None = None
+    disabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +179,7 @@ def parse_graph(raw: Any, ops: Ops, *, strict: bool = True) -> Graph:
         if not isinstance(values, dict):
             raise ValueError(f"{node_id}: values must be an object")
         position = _position(entry)
-        nodes[node_id] = GraphNode(node_id, kind, values, *position)
+        nodes[node_id] = GraphNode(node_id, kind, values, *position, disabled=bool(entry.get("disabled", False)))
 
     sources = [node for node in nodes.values() if node.kind == SOURCE]
     sinks = [node for node in nodes.values() if node.kind == SINK]
@@ -285,6 +288,7 @@ def run_graph(
     color_model: Path | None = None,
     color_fast: bool = True,
     color_threads: int = 4,
+    until: str | None = None,
 ) -> Path:
     """
     Run a graph over `work/input` and return the folder the output node reads.
@@ -297,6 +301,7 @@ def run_graph(
     :param color_model: The goresan pack, for the color split
     :param color_fast: Use the pack's fast algorithm
     :param color_threads: Pages classified at once
+    :param until: Stop after this node and return its first output
     :return: The folder holding the final pages
     :raises PipelineCancelledError: If the cancel file appeared
     """
@@ -304,6 +309,8 @@ def run_graph(
     from .pipeline import PipelineCancelledError
 
     graph = parse_graph(raw, ops)
+    if until is not None and until not in graph.nodes:
+        raise ValueError(f"no node {until!r} to run to")
     ctx = OpContext(
         sink=sink,
         cancel_file=cancel_file,
@@ -324,24 +331,48 @@ def run_graph(
                 sink.emit("step", index=index, total=total, kind=SINK, state="finished")
             continue
         sink.emit("step", index=index, total=total, kind=node.kind, state="started")
-        op = ops.table[node.kind]()
-        params = op.params.model_validate(node.values)
         inputs = [folders[edge.src, edge.src_port] for edge in graph.inputs(node_id)]
         outputs = [_edge_dir(work, node_id, port) for port in range(ops.outputs(node.kind))]
-        _execute(node.kind, op, params, inputs, outputs, ctx)
+        if node.disabled:
+            # A muted step passes its pages straight through, so the rest of the graph still runs.
+            copy_pages(inputs[0], outputs[0])
+            for folder in outputs[1:]:
+                folder.mkdir(parents=True, exist_ok=True)
+            sink.emit("log", level="info", message=f"{node.kind} is muted; passing pages through")
+        else:
+            op = ops.table[node.kind]()
+            params = op.params.model_validate(node.values)
+            _execute(node.kind, op, params, inputs, outputs, ctx)
         for port, folder in enumerate(outputs):
             folders[node_id, port] = folder
+            _snapshot(work, node_id, port, folder)
         if ctx.cancelled():
             raise PipelineCancelledError
         sink.emit("step", index=index, total=total, kind=node.kind, state="finished")
+        if node_id == until:
+            return outputs[0]
 
     sink_edges = graph.inputs(SINK)
     return folders[sink_edges[0].src, sink_edges[0].src_port]
 
 
-def _edge_dir(work: Path, node_id: str, port: int) -> Path:
-    import shutil
+def _snapshot(work: Path, node_id: str, port: int, folder: Path) -> Path:
+    """Keep a node's output so the UI can preview any step, not just the end."""
 
+    target = work / "steps" / f"{node_id}-{port}"
+    target.mkdir(parents=True, exist_ok=True)
+    for page in sorted(folder.iterdir()):
+        if not page.is_file():
+            continue
+        destination = target / page.name
+        try:
+            os.link(page, destination)
+        except OSError:
+            shutil.copy2(page, destination)
+    return target
+
+
+def _edge_dir(work: Path, node_id: str, port: int) -> Path:
     folder = work / "edges" / f"{node_id}-{port}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True, exist_ok=True)

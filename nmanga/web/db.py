@@ -316,15 +316,16 @@ class Db:
 
         self.run("DELETE FROM workspaces WHERE id = ?", ws_id)
 
-    def create_run(self, ws_id: str, actions: str) -> str:
+    def create_run(self, ws_id: str, actions: str, until: str | None = None) -> str:
         """Create a queued run and return its id."""
 
         run_id = uuid4().hex
         self.run(
-            "INSERT INTO runs (id, workspace_id, state, actions, created) VALUES (?, ?, 'queued', ?, ?)",
+            "INSERT INTO runs (id, workspace_id, state, actions, until, created) VALUES (?, ?, 'queued', ?, ?, ?)",
             run_id,
             ws_id,
             actions,
+            until,
             time.time(),
         )
         return run_id

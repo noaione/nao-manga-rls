@@ -32,6 +32,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -236,21 +237,54 @@ def _media_root(request: Request, workspace: sqlite3.Row, kind: str) -> Path:
     return web_volumes.media_root(_input_config(request, workspace), _ws_dir(request, workspace), kind)
 
 
-def _media_dir(request: Request, workspace: sqlite3.Row, kind: str, volume: str = "") -> Path:
+def _media_dir(request: Request, workspace: sqlite3.Row, kind: str, volume: str = "", step: str = "") -> Path:
     """The folder for one volume, or the root when no volume is named."""
 
     config = _input_config(request, workspace)
     try:
-        folder = web_volumes.media_dir(config, _ws_dir(request, workspace), kind, volume)
+        folder = web_volumes.media_dir(config, _ws_dir(request, workspace), kind, volume, step)
     except BadPathError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not folder.is_dir():
-        raise HTTPException(404, "volume not found")
+        raise HTTPException(404, "folder not found")
     return folder
 
 
-def _volume_names(request: Request, workspace: sqlite3.Row, kind: str) -> list[str]:
-    return web_volumes.volume_names(_input_config(request, workspace), _ws_dir(request, workspace), kind)
+def _volume_names(request: Request, workspace: sqlite3.Row, kind: str, step: str = "") -> list[str]:
+    return web_volumes.volume_names(_input_config(request, workspace), _ws_dir(request, workspace), kind, step)
+
+
+def _source(value: str) -> tuple[str, str]:
+    """Split a pages-panel source (`upload`, `output`, `step:<node>-<port>`) into kind and step."""
+
+    if value.startswith("step:"):
+        return "step", value[5:]
+    return (value if value in ("upload", "output") else "upload"), ""
+
+
+def _step_entries(request: Request, workspace: sqlite3.Row, volume: str = "") -> tuple[tuple[str, str], ...]:
+    """Every step the last run kept, labelled with the node that produced it."""
+
+    ws_dir = _ws_dir(request, workspace)
+    base = ws_dir / "steps"
+    config = _input_config(request, workspace)
+    if volume and config["mode"] == "local":
+        base = base / volume
+    if not base.is_dir():
+        return ()
+    kinds = {
+        str(node.get("id")): str(node.get("kind"))
+        for node in _db(request).get_graph(str(workspace["id"])).get("nodes", [])
+    }
+    catalog = _catalog()
+    entries: list[tuple[str, str]] = []
+    for folder in sorted(base.iterdir()):
+        if not folder.is_dir():
+            continue
+        node_id, _, port = folder.name.rpartition("-")
+        title = str(catalog.get(kinds.get(node_id, ""), {}).get("title") or node_id or folder.name)
+        entries.append((folder.name, title if port in ("", "0") else f"{title} {port}"))
+    return tuple(entries)
 
 
 def _upload_peer(request: Request, workspace: sqlite3.Row, volume: str) -> Path:
@@ -263,16 +297,19 @@ def _pages_props(
     kind: str = "upload",
     error: str | None = None,
     volume: str = "",
+    step: str = "",
 ) -> PagesProps:
-    volumes = _volume_names(request, workspace, kind)
+    volumes = _volume_names(request, workspace, kind, step)
     if volume not in volumes:
         volume = volumes[0] if volumes else ""
-    folder = _media_dir(request, workspace, kind, volume)
-    peer = _upload_peer(request, workspace, volume if kind == "output" else "")
+    folder = (
+        _media_dir(request, workspace, kind, volume, step) if kind != "step" or step else _ws_dir(request, workspace)
+    )
+    peer = _upload_peer(request, workspace, volume if kind in ("output", "step") else "")
     uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer)}
-    pages = list_pages(folder)
+    pages = list_pages(folder) if folder.is_dir() else []
     for page in pages:
-        page["before"] = uploads.get(page["name"].rsplit(".", 1)[0].lower()) if kind == "output" else None
+        page["before"] = uploads.get(page["name"].rsplit(".", 1)[0].lower()) if kind in ("output", "step") else None
     return PagesProps(
         workspace=workspace,
         kind=kind,
@@ -280,6 +317,8 @@ def _pages_props(
         error=error,
         volume=volume,
         volumes=tuple(volumes),
+        step=step,
+        steps=_step_entries(request, workspace, volume),
     )
 
 
@@ -394,6 +433,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                         color=_settings(request).color_model is not None,
                         folder=kind,
                         volume=props.volume,
+                        step=props.step,
                     )
                 ),
                 class_="workspace",
@@ -481,9 +521,11 @@ async def pages(
     user: HtmlUser,
     kind: Annotated[str, Query()] = "upload",
     volume: Annotated[str, Query()] = "",
+    step: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    return await _render(request, pages_fragment(_pages_props(request, workspace, kind, None, volume)))
+    props = _pages_props(request, workspace, kind, None, volume, step)
+    return await _render(request, pages_fragment(props))
 
 
 @router.get("/app/ws/{ws_id}/pages-panel")
@@ -493,9 +535,13 @@ async def pages_panel_view(
     user: HtmlUser,
     kind: Annotated[str, Query()] = "upload",
     volume: Annotated[str, Query()] = "",
+    step: Annotated[str, Query()] = "",
+    source: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume)))
+    if source:
+        kind, step = _source(source)
+    return await _render(request, pages_panel(_pages_props(request, workspace, kind, None, volume, step)))
 
 
 @router.post("/app/ws/{ws_id}/upload")
@@ -571,17 +617,18 @@ async def thumb(
     name: Annotated[str, Query()],
     kind: Annotated[str, Query()] = "upload",
     volume: Annotated[str, Query()] = "",
+    step: Annotated[str, Query()] = "",
     size: Annotated[int, Query(ge=32, le=2048)] = 256,
 ) -> FileResponse:
     workspace = _workspace(request, user, ws_id)
-    folder = _media_dir(request, workspace, kind, volume)
+    folder = _media_dir(request, workspace, kind, volume, step)
     try:
         source = resolve_within(folder, name)
     except BadPathError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not source.is_file():
         raise HTTPException(404, "page not found")
-    cache = _ws_dir(request, workspace) / "thumbs" / kind / volume / f"{source.name}.{size}.webp"
+    cache = _ws_dir(request, workspace) / "thumbs" / kind / volume / step / f"{source.name}.{size}.webp"
     if not cache.is_file():
         await asyncio.to_thread(make_thumb, source, cache, size)
     return FileResponse(cache, media_type="image/webp")
@@ -596,12 +643,49 @@ async def preview(
     name: Annotated[str, Query()],
     before: Annotated[str, Query()] = "",
     volume: Annotated[str, Query()] = "",
+    step: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
+    props = PreviewProps(workspace=workspace, kind=kind, name=name, before=before or None, volume=volume, step=step)
+    previous, following = _preview_neighbours(request, workspace, props)
     return await _render(
         request,
-        preview_modal(PreviewProps(workspace=workspace, kind=kind, name=name, before=before or None, volume=volume)),
+        preview_modal(
+            PreviewProps(
+                workspace=workspace,
+                kind=kind,
+                name=name,
+                before=before or None,
+                volume=volume,
+                step=step,
+                previous=previous,
+                following=following,
+            )
+        ),
     )
+
+
+def _preview_neighbours(request: Request, workspace: sqlite3.Row, props: PreviewProps) -> tuple[str, str]:
+    """The pages either side of this one, so the viewer can page through without closing."""
+
+    folder = _media_dir(request, workspace, props.kind, props.volume, props.step)
+    names = [page["name"] for page in list_pages(folder)]
+    if props.name not in names:
+        return "", ""
+    peer_folder = _upload_peer(request, workspace, props.volume if props.kind in ("output", "step") else "")
+    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer_folder)}
+    index = names.index(props.name)
+    base = {"kind": props.kind, "volume": props.volume, "step": props.step}
+    peers: list[str] = []
+    for offset in (-1, 1):
+        neighbour = names[index + offset] if 0 <= index + offset < len(names) else None
+        if neighbour is None:
+            peers.append("")
+            continue
+        before = uploads.get(neighbour.rsplit(".", 1)[0].lower(), "") if props.kind != "upload" else ""
+        query = urlencode({**base, "name": neighbour, "before": before})
+        peers.append(f"/app/ws/{workspace['id']}/preview?{query}")
+    return peers[0], peers[1]
 
 
 @router.get("/app/empty")
@@ -620,9 +704,10 @@ async def analyze(
     kind: Annotated[str, Query()],
     folder: Annotated[str, Query()] = "upload",
     volume: Annotated[str, Query()] = "",
+    step: Annotated[str, Query()] = "",
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
-    target = _media_dir(request, workspace, folder, volume)
+    target = _media_dir(request, workspace, folder, volume, step)
     error: str | None = None
     rows: list[Any] = []
     if kind == "sizes":
@@ -924,6 +1009,18 @@ async def pipeline_position(
     return HTMLResponse("")
 
 
+@router.post("/app/ws/{ws_id}/pipeline/toggle")
+async def pipeline_toggle(ws_id: str, request: Request, user: HtmlUser, node: Annotated[str, Form()]) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    graph = _graph_of(request, ws_id)
+    entry = _node(graph, node)
+    if entry is None or node in ("source", "output"):
+        return await _render(request, _graph_component(request, workspace, "that node cannot be muted"))
+    entry["disabled"] = not bool(entry.get("disabled", False))
+    _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace))
+
+
 @router.post("/app/ws/{ws_id}/pipeline/node")
 async def pipeline_node(ws_id: str, request: Request, user: HtmlUser) -> Response:
     workspace = _workspace(request, user, ws_id)
@@ -1026,14 +1123,17 @@ async def set_input(
 
 
 @router.post("/app/ws/{ws_id}/run")
-async def start_run(ws_id: str, request: Request, user: HtmlUser) -> Response:
+async def start_run(ws_id: str, request: Request, user: HtmlUser, until: Annotated[str, Form()] = "") -> Response:
     workspace = _workspace(request, user, ws_id)
     graph = _db(request).get_graph(ws_id)
+    target = until or None
     try:
-        parse_graph(graph, OPS_TABLE)
+        parsed = parse_graph(graph, OPS_TABLE)
+        if target is not None and target not in parsed.nodes:
+            raise ValueError("that node is not in the graph")
     except ValueError as exc:
         return await _render(request, run_fragment(_run_props(request, workspace, run=None, error=str(exc))))
-    run_id = _db(request).create_run(ws_id, json.dumps(graph))
+    run_id = _db(request).create_run(ws_id, json.dumps(graph), target)
     request.app.state.manager.enqueue(run_id)
     return await _render(request, run_fragment(_run_props(request, workspace, _db(request).get_run(run_id))))
 

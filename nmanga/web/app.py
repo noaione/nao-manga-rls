@@ -180,12 +180,12 @@ def _used_storage(request: Request, user_id: str) -> int:
     return sum(dir_usage(data / "workspaces" / str(row["id"])) for row in db.list_workspaces(user_id))
 
 
-def _folder(request: Request, workspace: sqlite3.Row, kind: str, volume: str = "") -> Path:
-    if kind not in {"upload", "output"}:
+def _folder(request: Request, workspace: sqlite3.Row, kind: str, volume: str = "", step: str = "") -> Path:
+    if kind not in {"upload", "output", "step"}:
         raise HTTPException(400, "unknown folder")
     config: dict[str, Any] = request.app.state.db.get_input(str(workspace["id"]))
     try:
-        folder = media_dir(config, _ws_dir(request, workspace), kind, volume)
+        folder = media_dir(config, _ws_dir(request, workspace), kind, volume, step)
     except BadPathError as exc:
         raise HTTPException(400, str(exc)) from exc
     if not folder.is_dir():
@@ -443,9 +443,10 @@ def create_app(
         user: User,
         kind: Annotated[str, Query()] = "upload",
         volume: Annotated[str, Query()] = "",
+        step: Annotated[str, Query()] = "",
     ) -> dict[str, Any]:
         workspace = _workspace(request, user, ws_id)
-        return {"files": _list_pages(_folder(request, workspace, kind, volume))}
+        return {"files": _list_pages(_folder(request, workspace, kind, volume, step))}
 
     @app.get("/api/ws/{ws_id}/analyze")
     async def analyze(
@@ -455,9 +456,10 @@ def create_app(
         kind: Annotated[str, Query()],
         folder: Annotated[str, Query()] = "upload",
         volume: Annotated[str, Query()] = "",
+        step: Annotated[str, Query()] = "",
     ) -> dict[str, Any]:
         workspace = _workspace(request, user, ws_id)
-        target = _folder(request, workspace, folder, volume)
+        target = _folder(request, workspace, folder, volume, step)
         if kind == "sizes":
             return {"kind": kind, "rows": await asyncio.to_thread(page_sizes, target)}
         if kind == "nongray":
@@ -488,10 +490,11 @@ def create_app(
         name: Annotated[str, Query()],
         kind: Annotated[str, Query()] = "upload",
         volume: Annotated[str, Query()] = "",
+        step: Annotated[str, Query()] = "",
         size: Annotated[int, Query(ge=32, le=2048)] = 256,
     ) -> FileResponse:
         workspace = _workspace(request, user, ws_id)
-        folder = _folder(request, workspace, kind, volume)
+        folder = _folder(request, workspace, kind, volume, step)
         try:
             source = resolve_within(folder, name)
         except BadPathError as exc:
@@ -514,9 +517,10 @@ def create_app(
         name: Annotated[str, Query()],
         kind: Annotated[str, Query()] = "output",
         volume: Annotated[str, Query()] = "",
+        step: Annotated[str, Query()] = "",
     ) -> FileResponse:
         workspace = _workspace(request, user, ws_id)
-        folder = _folder(request, workspace, kind, volume)
+        folder = _folder(request, workspace, kind, volume, step)
         try:
             source = resolve_within(folder, name)
         except BadPathError as exc:

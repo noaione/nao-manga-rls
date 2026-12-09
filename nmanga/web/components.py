@@ -508,11 +508,13 @@ class PagesProps:
     error: str | None = None
     volume: str = ""
     volumes: tuple[str, ...] = ()
+    step: str = ""
+    steps: tuple[tuple[str, str], ...] = ()
 
 
 def pages_fragment(props: PagesProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
-    base = {"kind": props.kind, "volume": props.volume}
+    base = {"kind": props.kind, "volume": props.volume, "step": props.step}
     query = urlencode(base)
     cards: list[ComponentType] = []
     for page in props.pages:
@@ -550,26 +552,26 @@ def pages_fragment(props: PagesProps) -> ComponentType:
 
 def pages_panel(props: PagesProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
+    # Uploads, the published output, and every step the last run kept, so any stage is previewable.
+    sources = [("upload", "Uploaded"), ("output", "Output")]
+    sources.extend((f"step:{name}", label) for name, label in props.steps)
+    current_source = f"step:{props.step}" if props.kind == "step" else props.kind
     head: list[ComponentType] = [
         html.h2("Pages"),
-        html.div(
-            html.button(
-                "Uploaded",
-                type="button",
-                class_="on" if props.kind == "upload" else "",
-                hx_get=f"/app/ws/{ws_id}/pages-panel?kind=upload&volume={props.volume}",
-                hx_target="#pages-panel",
-                hx_swap="outerHTML",
-            ),
-            html.button(
-                "Output",
-                type="button",
-                class_="on" if props.kind == "output" else "",
-                hx_get=f"/app/ws/{ws_id}/pages-panel?kind=output&volume={props.volume}",
-                hx_target="#pages-panel",
-                hx_swap="outerHTML",
-            ),
-            class_="seg",
+        html.select(
+            *[
+                html.option(
+                    label,
+                    value=value,
+                    selected=XBool.true if value == current_source else XBool.false,
+                )
+                for value, label in sources
+            ],
+            name="source",
+            class_="source-select",
+            hx_get=f"/app/ws/{ws_id}/pages-panel?volume={props.volume}",
+            hx_target="#pages-panel",
+            hx_swap="outerHTML",
         ),
     ]
     if props.volumes:
@@ -585,7 +587,7 @@ def pages_panel(props: PagesProps) -> ComponentType:
                 ],
                 name="volume",
                 class_="volume-select",
-                hx_get=f"/app/ws/{ws_id}/pages-panel?kind={props.kind}",
+                hx_get=f"/app/ws/{ws_id}/pages-panel?kind={props.kind}&step={props.step}",
                 hx_target="#pages-panel",
                 hx_swap="outerHTML",
             )
@@ -611,6 +613,7 @@ class AnalysisProps:
     folder: str = "upload"
     error: str | None = None
     volume: str = ""
+    step: str = ""
 
 
 def analysis_fragment(props: AnalysisProps) -> ComponentType:
@@ -650,7 +653,8 @@ def analysis_panel(props: AnalysisProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
 
     def url(kind: str) -> str:
-        return f"/app/ws/{ws_id}/analyze?" + urlencode({"kind": kind, "folder": props.folder, "volume": props.volume})
+        query = {"kind": kind, "folder": props.folder, "volume": props.volume, "step": props.step}
+        return f"/app/ws/{ws_id}/analyze?" + urlencode(query)
 
     buttons: list[ComponentType] = []
     for kind, label in (("sizes", "Sizes"), ("nongray", "Non-gray"), ("broken", "Broken")):
@@ -880,15 +884,41 @@ def _node_card(
         html.span("\u283f", class_="grip", title="Drag to move"),
         html.strong(title),
     ]
+    muted = bool(node.get("disabled"))
     if kind not in ("source", "output"):
         head.append(
-            html.form(
-                html.input_(type="hidden", name="node", value=node_id),
-                html.button("\u00d7", type="submit", class_="drop", title="Remove node"),
+            html.div(
+                html.form(
+                    html.input_(type="hidden", name="node", value=node_id),
+                    html.input_(type="hidden", name="until", value=node_id),
+                    html.button("\u25b6", type="submit", class_="drop", title="Run up to this node"),
+                    class_="node-action",
+                    hx_post=f"/app/ws/{ws_id}/run",
+                    hx_target="#run",
+                    hx_swap="outerHTML",
+                ),
+                html.form(
+                    html.input_(type="hidden", name="node", value=node_id),
+                    html.button(
+                        "\u23f8" if muted else "\u25cb",
+                        type="submit",
+                        class_="drop" + (" on" if muted else ""),
+                        title="Muted; run it again" if muted else "Mute this step",
+                    ),
+                    class_="node-action",
+                    hx_post=f"/app/ws/{ws_id}/pipeline/toggle",
+                    hx_target="#pipeline",
+                    hx_swap="outerHTML",
+                ),
+                html.form(
+                    html.input_(type="hidden", name="node", value=node_id),
+                    html.button("\u00d7", type="submit", class_="drop", title="Remove node"),
+                    class_="node-action",
+                    hx_post=f"/app/ws/{ws_id}/pipeline/remove",
+                    hx_target="#pipeline",
+                    hx_swap="outerHTML",
+                ),
                 class_="node-remove",
-                hx_post=f"/app/ws/{ws_id}/pipeline/remove",
-                hx_target="#pipeline",
-                hx_swap="outerHTML",
             )
         )
 
@@ -929,7 +959,7 @@ def _node_card(
 
     return html.div(
         *parts,
-        class_=f"gnode node-{kind}",
+        class_=f"gnode node-{kind}" + (" muted" if muted else ""),
         data_node=node_id,
         style=f"left:{left}px;top:{top}px",
     )
@@ -1089,6 +1119,7 @@ def run_fragment(props: RunProps) -> ComponentType:
         bar.append(html.progress(value=str(completed), max=str(total)))
 
     return html.div(
+        html.p(props.error, class_="error") if props.error else None,
         html.div(*_seq(*bar), class_="run-bar"),
         html.pre(*log_lines, class_="log"),
         id="run",
@@ -1190,6 +1221,9 @@ class PreviewProps:
     name: str
     before: str | None
     volume: str = ""
+    step: str = ""
+    previous: str = ""
+    following: str = ""
 
 
 def preview_modal(props: PreviewProps) -> ComponentType:
@@ -1241,6 +1275,22 @@ def preview_modal(props: PreviewProps) -> ComponentType:
                     title="Move the line to the middle of the view (Shift+C)",
                 ),
                 html.button(
+                    "\u2039",
+                    type="button",
+                    class_="btn tiny",
+                    id="preview-previous",
+                    title="Previous page ([)",
+                    disabled=XBool.true if not props.previous else XBool.false,
+                ),
+                html.button(
+                    "\u203a",
+                    type="button",
+                    class_="btn tiny",
+                    id="preview-next",
+                    title="Next page (])",
+                    disabled=XBool.true if not props.following else XBool.false,
+                ),
+                html.button(
                     "Close",
                     html.kbd("Esc", class_="key"),
                     type="button",
@@ -1276,4 +1326,7 @@ def preview_modal(props: PreviewProps) -> ComponentType:
         data_name=props.name,
         data_before=props.before or "",
         data_volume=props.volume,
+        data_step=props.step,
+        data_previous=props.previous,
+        data_next=props.following,
     )

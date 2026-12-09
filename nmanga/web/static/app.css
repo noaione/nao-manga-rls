@@ -1114,3 +1114,25 @@ html.preview-open body {
   z-index: 30;
   box-shadow: 0 2px 10px #0002;
 }
+
+.gnode.muted {
+  opacity: 0.55;
+
+  & .gnode-body {
+    pointer-events: none;
+  }
+}
+.node-action {
+  display: inline;
+  margin: 0;
+
+  & button.on {
+    color: var(--danger);
+  }
+  & button:disabled {
+    opacity: 0.4;
+  }
+}
+.source-select {
+  max-width: 9.5rem;
+}
