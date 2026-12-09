@@ -434,6 +434,23 @@ def input_panel(props: InputProps) -> ComponentType:
             class_="input-row",
         ),
         html.div(
+            html.span("This computer", class_="row-label"),
+            html.div(
+                html.label("Choose folder…", for_="local-folder", class_="btn tiny"),
+                html.input_(
+                    id="local-folder",
+                    type="file",
+                    multiple=XBool.true,
+                    webkitdirectory="true",
+                    hidden=XBool.true,
+                    data_ws=ws_id,
+                ),
+                html.span("copies the folder into this workspace", class_="muted hint"),
+                class_="row-control",
+            ),
+            class_="input-row",
+        ),
+        html.div(
             html.button("Save", type="submit", class_="btn primary"),
             class_="input-row input-actions",
         ),
