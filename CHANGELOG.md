@@ -4,7 +4,7 @@
 
 **New Features**
 - Web UI live run panel — each workspace page keeps one WebSocket open and step, page and log events arrive as the worker reports them, so the gauges, the per-page size table and the log move without a fragment fetched every second; the header shows `Live` or `Offline · retrying`, both ends ping every 15 s so a proxy leaves an idle connection alone, and a dropped connection reconnects and replays
-- Web UI run panel — a finished run offers `Run again` instead of only `Reset`, because a run replaces the output folder anyway
+- Web UI run panel — the per-page size rows are grouped under the step that made them, named by the op's title, because two steps touch the same pages and the sizes were indistinguishable; a finished run also offers `Run again` instead of only `Reset`, since a run replaces the output folder anyway
 - `nmanga web` — a server-rendered Web UI (FastAPI + HTMX + `htmy` with the Rust accelerator): first-run admin setup, admin settings, workspaces, uploads, a per-workspace pipeline draft, HTMX run progress, page analysis (sizes, non-gray, broken, color) and a HiDPI before/after preview
 - Web UI admin and limits — `nmanga web add-user --admin` and `set-admin`; storage, workspace, TTL and goresan color-pack settings are editable from the admin panel and persisted in `settings.json`
 - Web schema migrations — versioned migrations tracked in `PRAGMA user_version`, so an existing Web UI database upgrades in place instead of being recreated

@@ -37,6 +37,7 @@ from htmy import Component, ComponentType, Context, XBool, html
 
 from .._metadata import __version__
 from .db import Db
+from .ops.registry import OPS_TABLE
 from .settings import WebSettings
 
 __all__ = (
@@ -1102,6 +1103,11 @@ def pipeline_panel(props: GraphProps, run: ComponentType | None = None) -> Compo
             data_ws=ws_id,
         ),
         html.script(json.dumps(props.graph.get("edges", [])), type="application/json", id="graph-edges"),
+        html.script(
+            json.dumps({str(item["kind"]): str(item["title"]) for item in props.catalog}),
+            type="application/json",
+            id="op-titles",
+        ),
         *_seq(html.p(props.error, class_="error") if props.error else None, run),
         id="pipeline",
         class_="panel",
@@ -1132,7 +1138,9 @@ class RunProgress:
     page_total: int = 0
     before: int = 0
     after: int = 0
-    pages: tuple[tuple[str, int, int], ...] = ()
+    # (step, page, before, after): two steps touch the same pages, so a size only means something
+    # next to the step that produced it.
+    pages: tuple[tuple[str, str, int, int], ...] = ()
 
     @property
     def step_fraction(self) -> float:
@@ -1152,12 +1160,19 @@ def _format_bytes(size: int) -> str:
     return f"{value:.1f} GB"
 
 
+def step_title(kind: str) -> str:
+    """The name a step goes by in the UI: the op's title, or the node name for source and output."""
+
+    op = OPS_TABLE.table.get(kind)
+    return op.title if op is not None else (kind or "step")
+
+
 def _run_progress(events: list[dict[str, Any]]) -> RunProgress:
     steps_done = steps_total = 0
     step_label = ""
     page_done = page_total = 0
     before = after = 0
-    pages: list[tuple[str, int, int]] = []
+    pages: list[tuple[str, str, int, int]] = []
     for event in events:
         kind = event.get("type")
         if kind == "step":
@@ -1165,7 +1180,7 @@ def _run_progress(events: list[dict[str, Any]]) -> RunProgress:
             if total:
                 steps_total = max(steps_total, total)
                 steps_done = max(steps_done, int(event.get("index") or 0) + 1)
-            step_label = str(event.get("kind") or step_label)
+            step_label = step_title(str(event.get("kind") or step_label))
         elif kind == "progress":
             total = event.get("total")
             if isinstance(total, (int, float)) and total:
@@ -1176,7 +1191,8 @@ def _run_progress(events: list[dict[str, Any]]) -> RunProgress:
             size_after = int(event.get("after") or 0)
             before += size_before
             after += size_after
-            pages.append((str(event.get("name") or ""), size_before, size_after))
+            step = step_title(str(event.get("kind") or step_label))
+            pages.append((step, str(event.get("name") or ""), size_before, size_after))
     return RunProgress(
         steps_done=steps_done,
         steps_total=steps_total,
@@ -1226,7 +1242,8 @@ def run_fragment(props: RunProps) -> ComponentType:
         elif kind == "step":
             index = event.get("index", 0) + 1
             total = event.get("total", 0)
-            log_lines.append(html.span(f"[log] {index}/{total} {event.get('kind')} {event.get('state')}\n"))
+            step = step_title(str(event.get("kind") or ""))
+            log_lines.append(html.span(f"[log] {index}/{total} {step} {event.get('state')}\n"))
         elif kind == "error":
             log_lines.append(html.span(f"[error] {event.get('message', '')}\n", class_="err"))
 
@@ -1299,18 +1316,23 @@ def run_fragment(props: RunProps) -> ComponentType:
         )
     stats: ComponentType = None
     if progress.pages:
-        rows = [
-            html.tr(
-                html.td(name, class_="stat-name"),
-                html.td(_format_bytes(size_before), class_="muted"),
-                html.td(_format_bytes(size_after)),
-                html.td(
-                    f"{(size_after - size_before) / size_before * 100:+.1f}%" if size_before else "\u2014",
-                    class_="muted",
-                ),
+        rows: list[ComponentType] = []
+        previous = ""
+        for step, name, size_before, size_after in progress.pages:
+            if step != previous:
+                previous = step
+                rows.append(html.tr(html.td(step, colspan="4"), class_="stat-step"))
+            rows.append(
+                html.tr(
+                    html.td(name, class_="stat-name"),
+                    html.td(_format_bytes(size_before), class_="muted"),
+                    html.td(_format_bytes(size_after)),
+                    html.td(
+                        f"{(size_after - size_before) / size_before * 100:+.1f}%" if size_before else "\u2014",
+                        class_="muted",
+                    ),
+                )
             )
-            for name, size_before, size_after in progress.pages
-        ]
         stats = html.table(
             html.thead(html.tr(html.th("Page"), html.th("Before"), html.th("After"), html.th(""))),
             html.tbody(*rows),

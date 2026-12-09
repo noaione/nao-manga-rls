@@ -245,6 +245,10 @@ server-side folder browser. They are admin-only, like every other feature that t
 - A run reports two gauges — steps done, and the pages of the step in flight — plus what the pages
   weighed coming in and going out, with the percentage. Below them, the last pages handled show their
   own before/after size and change, so an encoder can be judged from the run panel.
+- Those rows are grouped under the step that made them, named by the op's title (`Posterize`,
+  `JPEGify`, or the `Input`/`Output` nodes). Two steps touch the same pages, so a size only means
+  something next to the step that produced it; the page carries the titles in `#op-titles` so the live
+  rows read the same as the rendered ones.
 - Those numbers stream. Opening a workspace opens one socket to `GET /app/ws/<id>/run/stream`; it
   stays open for as long as the page lives, and the header shows `Live` or `Offline · retrying` next
   to the workspace actions. The cookie is checked and the workspace must be yours, otherwise the
