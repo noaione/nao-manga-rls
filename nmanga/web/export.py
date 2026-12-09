@@ -22,44 +22,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Exports: an EPUB built from a folder of pages, and the wide-page PDF fix.
+# The wide-page PDF fix: spreads cropped narrower than their media box get their box back.
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from .ops.base import page_entries
-
-__all__ = ("build_epub", "expand_pdf")
-
-_EPUB_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
-
-
-def build_epub(folder: Path, target: Path, title: str) -> Path:
-    """
-    Build an EPUB from a folder of pages, named as the pages are called.
-
-    :param folder: The folder holding the pages
-    :param target: Where the .epub goes
-    :param title: The book title
-    :return: The file written
-    """
-
-    from ..exporter import exporter_factory
-
-    pages = page_entries(folder)
-    if not pages:
-        raise ValueError("that folder has no pages")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    exporter = exporter_factory(target.stem, target.parent, "epub", manga_title=title or target.stem)
-    try:
-        for page in pages:
-            if page.path.suffix.lower() not in _EPUB_EXTENSIONS:
-                continue
-            exporter.add_image(page.name, page.path)
-    finally:
-        exporter.close()
-    return exporter.target_path
+__all__ = ("expand_pdf",)
 
 
 def expand_pdf(source: Path, target: Path, *, factor: float = 2.0) -> int:
