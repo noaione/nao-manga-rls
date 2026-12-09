@@ -1284,8 +1284,8 @@ def run_fragment(props: RunProps) -> ComponentType:
             )
         )
     if progress.before:
-        saved = progress.before - progress.after
-        percent = (saved / progress.before * 100) if progress.before else 0.0
+        # Same sign as the rows below: negative is smaller than it came in.
+        percent = (progress.after - progress.before) / progress.before * 100
         gauges.append(
             html.div(
                 html.span(
