@@ -109,6 +109,9 @@ function layout() {
   const scale = state.zoom === null ? fit : state.zoom * density;
   const [deviceWidth, deviceHeight] = cap(after.width * scale, after.height * scale);
   state.density = density;
+  // The content box carries the page size, so the stage can scroll when zoomed past the viewport.
+  ui.content.style.width = `${deviceWidth / density}px`;
+  ui.content.style.height = `${deviceHeight / density}px`;
   paint("after", state.blobs.after, deviceWidth, deviceHeight);
   if (state.bitmaps.before) {
     const before = state.bitmaps.before;
@@ -171,6 +174,7 @@ function bind() {
   const ui = {
     root,
     stage: root.querySelector("#preview-stage"),
+    content: root.querySelector("#preview-content"),
     compare: root.querySelector("#preview-compare"),
     actual: root.querySelector("#preview-actual"),
     close: root.querySelector("#preview-close"),
@@ -205,6 +209,26 @@ function bind() {
   ui.divider.addEventListener("input", () => {
     ui.stage.style.setProperty("--reveal", `${ui.divider.value}%`);
   });
+
+  // Drag anywhere on the stage to pan, once the page is larger than the viewport.
+  let pan = null;
+  ui.stage.addEventListener("pointerdown", (event) => {
+    if (event.target === ui.divider || event.button !== 0) return;
+    pan = { x: event.clientX, y: event.clientY, left: ui.stage.scrollLeft, top: ui.stage.scrollTop };
+    ui.stage.setPointerCapture(event.pointerId);
+    ui.stage.classList.add("panning");
+  });
+  ui.stage.addEventListener("pointermove", (event) => {
+    if (!pan) return;
+    ui.stage.scrollLeft = pan.left - (event.clientX - pan.x);
+    ui.stage.scrollTop = pan.top - (event.clientY - pan.y);
+  });
+  const endPan = () => {
+    pan = null;
+    ui.stage.classList.remove("panning");
+  };
+  ui.stage.addEventListener("pointerup", endPan);
+  ui.stage.addEventListener("pointercancel", endPan);
 
   load(ui, state);
 }

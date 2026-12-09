@@ -82,6 +82,7 @@ def _run_pixel_op(step: Step, folder: Path, ctx: OpContext) -> None:
     op = step.op
     if not isinstance(op, PixelOp):
         return
+    op.validate(step.params)
     prepared = op.prepare(pages, step.params, ctx)
     progress = ctx.progress(type(op).title, len(pages))
     threads = min(step.params.threads, len(pages))

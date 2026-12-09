@@ -145,6 +145,10 @@ class PixelOp(abc.ABC):
     description: ClassVar[str] = ""
     params: ClassVar[type[OpParams]]
 
+    def validate(self, params: Any) -> None:
+        """Reject a configuration the op cannot run; called once before any page."""
+        return None
+
     def prepare(self, paths: list[Path], params: Any, ctx: OpContext) -> Any:
         """Study the whole folder before any page is touched; `None` when not needed."""
         return None
