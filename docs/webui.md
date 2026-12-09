@@ -44,13 +44,13 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | Panel | Commands | What the WebUI adds |
 | --- | --- | --- |
 | Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray, broken-page and color reports for the selected folder; Color uses the goresan pack from `--color-model`. |
-| Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The pipeline editor, plus one-card presets for the autolevel/posterize batch runs. |
+| Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak), posterize, rescale, grayscale, encoders and optimize. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
 | Archive Processing | `epub`, `pdf` | Archive-in/archive-out: EPUB `extract`/`merge-images`/`diff`/`render`, PDF `expand`/`wide`. |
 | Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | Naming/metadata ops; the series/volume panel supplies the `context` these need. |
 | Packing Utilities | `pack`, `packepub`, `packcomment` | Archive outputs built from pages + context (filenames, tags). |
 | Splitting Utilities | `autosplit`, `manualsplit`, `merge` | The visual chapter editor over `chapter_split`, plus chapter merge. |
-| Image Utilities | `forcegray`, `posterize`, `posterize2`, `rescale`, `rescale2`, `jpegify`, `jxlify`, `spreads`, `optimize`, `mixmatch`, `imops` | Per-page ops, one form each, also addable as pipeline cards. |
+| Image Utilities | `forcegray`, `posterize`, `posterize2`, `rescale`, `rescale2`, `jpegify`, `jxlify`, `spreads`, `optimize`, `mixmatch`, `imops` | Covered by the op chain where an equivalent exists; the rest are still CLI-only. |
 | Configuration | `config`, `install-completion`, `version` | CLI-only; the web app shows `version` in its footer and leaves config to the admin. |
 
 ## Modules
@@ -74,40 +74,59 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | `nmanga/web/worker.py` | `python -m nmanga.web.worker job.json`; calls the library and emits progress events. |
 | `nmanga/web/events.py` | Bridges the orchestrator terminal to JSON lines so runs are streamable. |
 | `nmanga/web/ops/__init__.py` | Re-exports the registry and runner. |
-| `nmanga/web/ops/registry.py` | The usable action catalog and client action validation. |
-| `nmanga/web/ops/pipeline.py` | Normalises folder fields and runs the action chain over `output/`. |
+| `nmanga/web/ops/base.py` | The op contract: `PixelOp`, `FolderOp`, params, prepass, page writing. |
+| `nmanga/web/ops/registry.py` | The op catalog and step validation. |
+| `nmanga/web/ops/pipeline.py` | Runs the steps over `output/`: prepass, then page by page. |
+| `nmanga/web/ops/leveling.py` | `autolevel`, with the book-peak prepass. |
+| `nmanga/web/ops/image.py` | `posterize`, `rescale`, `force_gray`. |
+| `nmanga/web/ops/encode.py` | `jpegify`, `jxlify`. |
+| `nmanga/web/ops/optimize.py` | `optimize`, the folder step. |
 | `nmanga/web/ops/analyze.py` | Read-only page sizes, non-gray and broken-page reports. |
 | `nmanga/web/static/` | `app.css`, `preview.js`, `preview-resize.js` (worker), and the vendored `vendor/htmx.min.js`. |
 
 The other feature adapters (`split`, `release`, `pack`, `archive`, `ml`, `analyze`) are planned
 additions to the same catalog: each will declare its inputs and call the matching library functions.
 
-## Orchestration editor (one op)
+## The op model
 
-Most ops are a single card with a form. The orchestrator is the one that gets a full editor, and it is
-a **per-folder linear chain**, because that is what the engine is: `OrchestratorConfig.actions` is an
-ordered list and `_run_volume` walks it in order.
+The Web UI does not reuse the orchestrator. A step is an **op**, and there are two kinds:
 
-- One **source** node (uploaded volume folder) and one **sink** node (output folder + Save).
-- Each action is a card; its fields are rendered from `orchestrator.jsonschema`, and ↑/↓ buttons
-  reorder the draft stored on the workspace row.
-- The draft is JSON in SQLite; running validates it with `parse_actions`, so the editor and the CLI
-  read and write the same action config.
-- **Run to here** and per-card disable are planned; today Run executes the whole draft.
+- **PixelOp** — image in, image out. `apply(source, image, params, prepared, ctx)` returns an
+  `ImageResult`: a processed page, an encoder choice, or already-encoded bytes (JPEG XL).
+- **FolderOp** — works on the folder as a whole. `optimize` is the only one today.
 
-### Two input kinds
+Both declare a pydantic `params` model. Its JSON schema is what the editor renders, so a new op needs
+no frontend work, and `parse_actions` validates a run with the same model the form uses.
 
-Not every action fits the folder wire. Nodes declare which inputs they need:
+### The optional prepass
 
-- **`pages`** — the working folder. Used by the per-page actions (denoise, upscale, level, posterize,
-  optimize, jpegify/jxlify, color detect).
-- **`context`** — series and volume metadata. Required by `rename` (needs `volume.chapters` and the
-  series title/publisher/credit), `shiftname` (title fallback), `tagging` and `pack`.
+A pixel op may implement `prepare(paths, params, ctx)`, which runs **once over the whole folder**
+before any page is touched. That is where anything needing a book-wide decision goes:
 
-The `context` input is fed by the source node's series/volume panel, not by another image node. A card
-that needs it shows a small "needs series info" badge; the same panel populates the fields the CLI
-would read from `OrchestratorConfig` and `VolumeConfig`. Structural actions (`spreads`, `pack`) also
-take `pages` but read `context` for page numbering and filenames.
+- `autolevel` reads every page's black peak, takes the peak a strict majority share, and hands each
+  page its resolved levels — so a page with no usable peak still levels like the rest of the book.
+- Everything else ignores it. A per-page decision (posterize's shade count, rescale, encoding) costs
+  nothing extra because no prepass runs.
+
+This is why the op does not need a "bulk mode": bulk is a prepass, and only the ops that genuinely
+need the whole folder pay for it.
+
+### Ops today
+
+| Op | Kind | Notes |
+| --- | --- | --- |
+| `autolevel` | pixel + prepass | book peak, peak offset, skip-white, optional grayscale |
+| `posterize` | pixel | automatic bit depth or a fixed one, PNG out |
+| `rescale` | pixel | mode + kernel, reuses `nmanga.resizer` |
+| `force_gray` | pixel | every page, or only colored ones |
+| `jpegify` | pixel | jpegli quality, optional progressive scan search |
+| `jxlify` | pixel | distance + effort, provenance stamped |
+| `optimize` | folder | lossless rewrite, optional aggressive mode |
+
+The editor keeps the step order in a `pipeline` JSON column on the workspace row, renders each step's
+fields from its schema, and runs the chain over `output/`, each step reading what the previous wrote.
+ML ops (denoise/upscale) are the next addition: they fit the same contract, with the session built in
+`prepare()`.
 
 ## Ports the UI must not fake
 

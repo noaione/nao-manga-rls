@@ -58,6 +58,7 @@ from .components import (
     pages_panel,
     pipeline_panel,
     preview_modal,
+    resolve_prop,
     run_fragment,
     settings_panel,
 )
@@ -554,7 +555,8 @@ def _type_of(prop: dict[str, Any]) -> str | None:
     return value
 
 
-def _coerce(prop: dict[str, Any], key: str, form: Any) -> Any:
+def _coerce(schema: dict[str, Any], prop: dict[str, Any], key: str, form: Any) -> Any:
+    prop = resolve_prop(schema, prop)
     shape = _concrete(prop)
     type_name = _type_of(shape)
     if type_name == "boolean":
@@ -659,7 +661,7 @@ async def pipeline_step(ws_id: str, request: Request, user: HtmlUser) -> Respons
         for key, prop in schema.get("properties", {}).items():
             if key in ("kind", "conditions"):
                 continue
-            values[key] = _coerce(prop, key, form)
+            values[key] = _coerce(schema, prop, key, form)
     except ValueError as exc:
         return await _render(request, _pipeline_component(request, workspace, f"invalid value: {exc}"))
     step["values"] = values
@@ -674,7 +676,7 @@ async def pipeline_step(ws_id: str, request: Request, user: HtmlUser) -> Respons
 async def start_run(ws_id: str, request: Request, user: HtmlUser) -> Response:
     workspace = _workspace(request, user, ws_id)
     draft = _db(request).get_pipeline(ws_id)
-    actions = [{"kind": step.get("kind"), **step.get("values", {})} for step in draft]
+    actions = [{"kind": step.get("kind"), "values": step.get("values", {})} for step in draft]
     try:
         parse_actions(actions)
     except ValueError as exc:

@@ -22,69 +22,92 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# What the Web UI may run: the action catalog and client input validation.
+# The ops the Web UI offers, and the one place they are turned into runnable steps.
 
 from __future__ import annotations
 
-from typing import Any, get_args
+from dataclasses import dataclass
+from typing import Any
 
-from pydantic import TypeAdapter
+from .base import FolderOp, OpParams, PixelOp
+from .encode import JpegifyOp, JxlifyOp
+from .image import ForceGrayOp, PosterizeOp, RescaleOp
+from .leveling import AutolevelOp
+from .optimize import OptimizeOp
 
-from ...orchestrator import Actions
-from ...orchestrator.actions import ActionKind, ActionType
+__all__ = ("OPS", "Step", "action_catalog", "parse_actions")
 
-__all__ = ("HIDDEN_KINDS", "action_catalog", "parse_actions")
+Op = PixelOp | FolderOp
 
-HIDDEN_KINDS = frozenset({
-    ActionKind.MOVE_COLOR,
-    ActionKind.COLOR_JPEGIFY,
-    ActionKind.COLOR_DETECT,
-    ActionKind.PACK,
-    ActionKind.PAUSE,
-    ActionKind.INTERRUPT,
-    ActionKind.CHANGE_CWD,
-})
-"""Actions that need more than a page folder, or have no image-out result."""
+OPS: tuple[type[Op], ...] = (
+    AutolevelOp,
+    PosterizeOp,
+    RescaleOp,
+    ForceGrayOp,
+    JpegifyOp,
+    JxlifyOp,
+    OptimizeOp,
+)
+
+_BY_KIND: dict[str, type[Op]] = {op.kind: op for op in OPS}
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One validated step: its op and its options."""
+
+    op: Op
+    params: OpParams
+
+    @property
+    def kind(self) -> str:
+        return type(self.op).kind
 
 
 def action_catalog() -> list[dict[str, Any]]:
     """
-    The actions the Web UI can chain, with the form schema of each.
+    Every op, with the JSON schema of its options.
 
-    :return: One entry per usable action
+    :return: One entry per op, in registration order
     """
 
-    catalog: list[dict[str, Any]] = []
-    for action_cls in get_args(ActionType):
-        kind = action_cls.model_fields["kind"].default
-        if not isinstance(kind, ActionKind) or kind in HIDDEN_KINDS or not action_cls.supported_in_target_run:
-            continue
-        summary = (action_cls.__doc__ or "").strip().splitlines()
-        catalog.append({
-            "kind": kind.value,
-            "title": kind.value.replace("_", " ").title(),
-            "description": summary[0] if summary else "",
-            "schema": TypeAdapter(action_cls).json_schema(),
-        })
-    return sorted(catalog, key=lambda entry: str(entry["kind"]))
+    return [
+        {
+            "kind": op.kind,
+            "title": op.title,
+            "description": op.description,
+            "schema": op.params.model_json_schema(),
+        }
+        for op in OPS
+    ]
 
 
-def parse_actions(raw: list[dict[str, Any]]) -> list[Actions]:
+def _step(raw: Any) -> Step:
+    if not isinstance(raw, dict):
+        raise ValueError("each step must be an object")
+    kind = str(raw.get("kind", ""))
+    op_cls = _BY_KIND.get(kind)
+    if op_cls is None:
+        raise ValueError(f"unknown step {kind!r}")
+    values = raw.get("values", {})
+    if not isinstance(values, dict):
+        raise ValueError(f"{kind}: values must be an object")
+    try:
+        params = op_cls.params.model_validate(values)
+    except ValueError as exc:
+        raise ValueError(f"{kind}: {exc}") from exc
+    return Step(op=op_cls(), params=params)
+
+
+def parse_actions(raw: Any) -> list[Step]:
     """
-    Validate the client's action list.
+    Validate the client's step list.
 
-    :param raw: The action objects the client sent
-    :return: The parsed actions
-    :raises ValueError: If an action is unknown or cannot run on a bare folder
+    :param raw: The steps the client sent
+    :return: The validated steps
+    :raises ValueError: If a step is unknown or its options are invalid
     """
 
-    adapter: TypeAdapter[Actions] = TypeAdapter(Actions)
-    actions: list[Actions] = []
-    for item in raw:
-        action = adapter.validate_python(item)
-        if not action.supported_in_target_run or action.kind in HIDDEN_KINDS:
-            raise ValueError(f"{action.kind.value} cannot run in the Web UI")
-        actions.append(action)
-    if not actions:
-        raise ValueError("the pipeline needs at least one action")
-    return actions
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("the pipeline needs at least one step")
+    return [_step(item) for item in raw]

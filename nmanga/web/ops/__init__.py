@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# The Web UI ops: the action catalog plus the folder-in/folder-out runner.
+# The Web UI ops: image-in/image-out steps, the folder step, and the runner.
 
 from __future__ import annotations
 
