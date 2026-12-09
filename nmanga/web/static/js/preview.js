@@ -406,6 +406,12 @@ function bind() {
       if (!chip.classList.contains("on")) pageTo(chip.dataset.url);
     });
   }
+  for (const entry of root.querySelectorAll(".strip-page")) {
+    entry.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (!entry.classList.contains("on")) pageTo(entry.dataset.url);
+    });
+  }
   ui.previous.addEventListener("click", () => pageTo(state.previous));
   ui.next.addEventListener("click", () => pageTo(state.following));
   ui.close.addEventListener("click", closePreview);

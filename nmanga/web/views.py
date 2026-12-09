@@ -677,6 +677,7 @@ async def preview(
         workspace=workspace, kind=kind, page=page, before=before or None, volume=volume, step=step, label=label
     )
     previous, following = _preview_neighbours(request, workspace, props)
+    strip = _preview_strip(request, workspace, props)
     return await _render(
         request,
         preview_modal(
@@ -691,9 +692,39 @@ async def preview(
                 following=following,
                 sources=_preview_sources(request, workspace, props),
                 label=label,
+                strip=strip,
             )
         ),
     )
+
+
+def _preview_strip(
+    request: Request, workspace: sqlite3.Row, props: PreviewProps
+) -> tuple[tuple[str, str, str, bool], ...]:
+    """The folder as a strip of thumbnails, so the viewer can jump by eye instead of paging."""
+
+    ws_id = str(workspace["id"])
+    folder = _media_dir(request, workspace, props.kind, props.volume, props.step)
+    peer_folder = _upload_peer(request, workspace, props.volume if props.kind in ("output", "step") else "")
+    uploads = {page["id"] for page in list_pages(peer_folder)}
+    entries: list[tuple[str, str, str, bool]] = []
+    for page in list_pages(folder)[:200]:
+        thumb = urlencode({
+            "kind": props.kind,
+            "volume": props.volume,
+            "step": props.step,
+            "page": page["id"],
+            "size": 128,
+        })
+        base = {"kind": props.kind, "volume": props.volume, "step": props.step, "page": page["id"]}
+        base["before"] = page["id"] if props.kind != "upload" and page["id"] in uploads else ""
+        entries.append((
+            str(page["name"]),
+            f"/app/ws/{ws_id}/thumb?{thumb}",
+            f"/app/ws/{ws_id}/preview?{urlencode(base)}",
+            page["id"] == props.page,
+        ))
+    return tuple(entries)
 
 
 def _preview_sources(

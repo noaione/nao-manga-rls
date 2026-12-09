@@ -1734,6 +1734,7 @@ class PreviewProps:
     following: str = ""
     sources: tuple[tuple[str, str, bool], ...] = ()
     label: str = ""
+    strip: tuple[tuple[str, str, str, bool], ...] = ()
 
 
 def preview_modal(props: PreviewProps) -> ComponentType:
@@ -1845,6 +1846,22 @@ def preview_modal(props: PreviewProps) -> ComponentType:
             class_="preview-stage",
         ),
         html.div(html.strong(props.label or props.page), class_="preview-title"),
+        html.div(
+            *[
+                html.a(
+                    html.img(src=thumb, alt=name, loading="lazy"),
+                    html.span(f"{index:02d}", class_="strip-index"),
+                    href=url,
+                    class_="strip-page on" if current else "strip-page",
+                    data_url=url,
+                    title=name,
+                )
+                for index, (name, thumb, url, current) in enumerate(props.strip, start=1)
+            ],
+            class_="preview-strip",
+        )
+        if props.strip
+        else None,
         id="preview",
         class_="preview",
         data_workspace=str(props.workspace["id"]),
