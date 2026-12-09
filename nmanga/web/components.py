@@ -470,6 +470,20 @@ class PipelineProps:
     error: str | None = None
 
 
+def resolve_prop(schema: dict[str, Any], prop: dict[str, Any]) -> dict[str, Any]:
+    """Follow `$ref` through the schema's `$defs`."""
+
+    seen = 0
+    while isinstance(prop, dict) and "$ref" in prop and seen < 5:
+        name = str(prop["$ref"]).rsplit("/", 1)[-1]
+        target = schema.get("$defs", {}).get(name)
+        if not isinstance(target, dict):
+            break
+        prop = target
+        seen += 1
+    return prop
+
+
 def _type_of(prop: dict[str, Any]) -> str | None:
     value = prop.get("type")
     if isinstance(value, list):
@@ -495,18 +509,16 @@ def _is_json(prop: dict[str, Any]) -> bool:
     )
 
 
-def _field(key: str, prop: dict[str, Any], value: Any) -> ComponentType:
-    shape = _concrete(prop)
-    title = str(prop.get("title") or shape.get("title") or key)
+def _field(schema: dict[str, Any], key: str, prop: dict[str, Any], value: Any) -> ComponentType:
+    resolved = resolve_prop(schema, prop)
+    shape = _concrete(resolved)
+    title = str(prop.get("title") or resolved.get("title") or shape.get("title") or key)
     type_name = _type_of(shape)
     input_component: Component
     choices = shape.get("enum") or prop.get("enum")
     if type_name == "boolean":
-        input_component = html.input_(
-            type="checkbox",
-            name=key,
-            checked=XBool.true if value else XBool.false,
-        )
+        # XBool.false still renders the attribute, so an unchecked box omits it entirely.
+        input_component = html.input_(type="checkbox", name=key, **({"checked": XBool.true} if value else {}))
     elif isinstance(choices, list) and choices:
         input_component = html.select(
             *[
@@ -527,7 +539,7 @@ def _field(key: str, prop: dict[str, Any], value: Any) -> ComponentType:
             value="" if value is None else str(value),
             **number_attrs,
         )
-    elif _is_json(prop):
+    elif _is_json(resolved):
         input_component = html.textarea(
             json.dumps(value, indent=2) if value is not None else "null",
             name=key,
@@ -547,7 +559,7 @@ def _step_card(ws_id: str, index: int, step: dict[str, Any], catalog: dict[str, 
     for key, prop in schema.get("properties", {}).items():
         if key in ("kind", "conditions"):
             continue
-        fields.append(_field(key, prop, values.get(key, prop.get("default"))))
+        fields.append(_field(schema, key, prop, values.get(key, prop.get("default"))))
     return html.li(
         html.div(
             html.span("⠿", class_="grip"),

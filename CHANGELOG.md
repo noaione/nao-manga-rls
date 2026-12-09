@@ -6,6 +6,7 @@
 - `nmanga web` — a server-rendered Web UI (FastAPI + HTMX + `htmy` with the Rust accelerator): first-run admin setup, admin settings, workspaces, uploads, a per-workspace pipeline draft, HTMX run progress, page analysis (sizes, non-gray, broken, color) and a HiDPI before/after preview
 - Web UI admin and limits — `nmanga web add-user --admin` and `set-admin`; storage, workspace, TTL and goresan color-pack settings are editable from the admin panel and persisted in `settings.json`
 - Web schema migrations — versioned migrations tracked in `PRAGMA user_version`, so an existing Web UI database upgrades in place instead of being recreated
+- Web UI op chain — steps are image-in/image-out ops rather than orchestrator actions, so a run is a plain page-by-page chain; autolevel reads every page's peak first and reuses the book's peak, which is the only op that needs a prepass
 
 **Changes**
 - Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host

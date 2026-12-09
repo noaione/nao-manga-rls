@@ -22,81 +22,92 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Folder-in/folder-out orchestration: every action runs over `work/output` in order.
+# Runs the steps over one folder of pages: prepass, then page by page.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
-from ...orchestrator import Actions, OrchestratorConfig, WorkerContext, build_target_volume
-from ..events import EventSink, JsonTerminal
-from .registry import parse_actions
-
-if TYPE_CHECKING:
-    from ...term import Console
+from ..events import EventSink
+from .base import FolderOp, OpContext, PixelOp, list_pages, load_page, write_page
+from .registry import Step, parse_actions
 
 __all__ = ("PipelineCancelledError", "run_pipeline")
 
 
 class PipelineCancelledError(Exception):
-    """The run was cancelled between two actions."""
-
-
-def _normalize(action: Actions) -> Actions:
-    """Point an action's folder fields at the one working folder."""
-
-    changes: dict[str, Any] = {}
-    if getattr(action, "base_path", None) is not None:
-        changes["base_path"] = "output"
-    if hasattr(action, "source_path"):
-        changes["source_path"] = "output"
-    return action.model_copy(update=changes) if changes else action
+    """The run was cancelled between pages or steps."""
 
 
 def run_pipeline(
     work: Path,
-    raw: list[dict[str, Any]],
+    raw: Any,
     sink: EventSink,
     *,
     cancel_file: Path | None = None,
 ) -> None:
     """
-    Run the action chain over `work/output`.
+    Run the steps over `work/output`, each step reading what the previous one wrote.
 
     :param work: The run folder; `work/output` holds the pages
-    :param raw: The client's action list
+    :param raw: The client's step list
     :param sink: Where progress and log events go
-    :param cancel_file: A file whose existence cancels the run between actions
+    :param cancel_file: A file whose existence cancels the run
     :raises PipelineCancelledError: If the cancel file appeared
     """
 
-    actions = parse_actions(raw)
-    output = work / "output"
-    output.mkdir(parents=True, exist_ok=True)
-    volume = build_target_volume(".", number=None)
-    config = OrchestratorConfig(
-        title="nmanga web",
-        publisher="nmanga",
-        credit="nmanga",
-        email="nmanga@localhost",
-        base_path=".",
-        volumes=[volume],
-        actions=actions,
-    )
-    terminal = JsonTerminal(sink)
-    context = WorkerContext(
-        root_dir=work,
-        current_dir=output,
-        terminal=cast("Console", terminal),
-        toolsets={},
-    )
+    steps = parse_actions(raw)
+    folder = work / "output"
+    folder.mkdir(parents=True, exist_ok=True)
+    ctx = OpContext(sink=sink, cancel_file=cancel_file)
 
-    for index, action in enumerate(actions):
-        if cancel_file is not None and cancel_file.exists():
+    for index, step in enumerate(steps):
+        if ctx.cancelled():
             raise PipelineCancelledError
-        normalized = _normalize(action)
-        sink.emit("step", index=index, total=len(actions), kind=normalized.kind.value, state="started")
-        normalized.run(context, volume, config)
-        context.update_cwd(output)
-        sink.emit("step", index=index, total=len(actions), kind=normalized.kind.value, state="finished")
+        sink.emit("step", index=index, total=len(steps), kind=step.kind, state="started")
+        if isinstance(step.op, FolderOp):
+            step.op.run(folder, step.params, ctx)
+        elif isinstance(step.op, PixelOp):
+            _run_pixel_op(step, folder, ctx)
+        sink.emit("step", index=index, total=len(steps), kind=step.kind, state="finished")
+
+
+def _run_pixel_op(step: Step, folder: Path, ctx: OpContext) -> None:
+    pages = list_pages(folder)
+    if not pages:
+        ctx.log("No pages left to process.", "warning")
+        return
+    op = step.op
+    if not isinstance(op, PixelOp):
+        return
+    prepared = op.prepare(pages, step.params, ctx)
+    progress = ctx.progress(type(op).title, len(pages))
+    threads = min(step.params.threads, len(pages))
+
+    def process(page: Path) -> str | None:
+        if ctx.cancelled():
+            return "cancelled"
+        try:
+            image = load_page(page)
+            result = op.apply(page, image, step.params, prepared, ctx)
+            write_page(page, result, folder)
+        except Exception as exc:  # one bad page must not lose the rest
+            ctx.log(f"{page.name}: {exc}", "warning")
+            return page.name
+        finally:
+            progress.advance()
+        return None
+
+    failures: list[str] = []
+    if threads <= 1:
+        failures = [name for name in (process(page) for page in pages) if name and name != "cancelled"]
+    else:
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            failures = [name for name in pool.map(process, pages) if name and name != "cancelled"]
+
+    if ctx.cancelled():
+        raise PipelineCancelledError
+    if failures:
+        ctx.log(f"{len(failures)} page(s) failed in this step.", "warning")
