@@ -617,6 +617,23 @@ def _drop_edges(graph: dict[str, Any], *, node_id: str | None = None, edge: dict
     graph["edges"] = [candidate for candidate in graph.get("edges", []) if keep(candidate)]
 
 
+def _free_spot(graph: dict[str, Any], positions: dict[str, tuple[int, int]]) -> tuple[float, float]:
+    """A place below the graph for a node that has no position yet."""
+
+    points: list[tuple[float, float]] = []
+    for node in graph.get("nodes", []):
+        x = node.get("x")
+        y = node.get("y")
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            points.append((float(x), float(y)))
+            continue
+        column, row = positions.get(str(node.get("id")), (0, 0))
+        points.append((column * 320.0 + 16, row * 250.0 + 16))
+    if not points:
+        return 16.0, 16.0
+    return min(point[0] for point in points), max(point[1] for point in points) + 260
+
+
 def _graph_component(request: Request, workspace: sqlite3.Row, error: str | None = None) -> ComponentType:
     graph = _graph_of(request, str(workspace["id"]))
     try:
@@ -651,10 +668,14 @@ async def pipeline_add(ws_id: str, request: Request, user: HtmlUser, kind: Annot
     node_id = f"n{max(len(graph.get('nodes', [])), 1)}"
     while _node(graph, node_id) is not None:
         node_id = f"{node_id}x"
+    positions = layout(parse_graph(graph, OPS_TABLE, strict=False), OPS_TABLE) if graph.get("nodes") else {}
+    x, y = _free_spot(graph, positions)
     graph.setdefault("nodes", []).append({
         "id": node_id,
         "kind": kind,
         "values": _defaults(catalog[kind].get("schema", {})),
+        "x": x,
+        "y": y,
     })
     _save(request, ws_id, graph)
     return await _render(request, _graph_component(request, workspace))

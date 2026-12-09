@@ -1,7 +1,10 @@
-// Shell behaviour that has no server equivalent: drop-to-upload and drag reordering.
+// Shell behaviour: drop-to-upload, and the node canvas (pan, zoom, drag, wires).
 
 const toast = document.getElementById("toast");
-let dragging = null;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2.5;
+
 let toastTimer;
 
 function notify(message) {
@@ -12,6 +15,8 @@ function notify(message) {
     toast.hidden = true;
   }, 4000);
 }
+
+// ---- pages: drop files onto the grid ----------------------------------------
 
 function refreshPages() {
   const pages = document.getElementById("pages");
@@ -40,242 +45,326 @@ async function uploadFiles(url, files) {
   }
 }
 
-function reorder(workspace, from, to) {
-  if (from === to) return;
-  htmx.ajax("POST", `/app/ws/${workspace}/pipeline/reorder`, {
-    values: { from: from, to: to },
-    target: "#pipeline",
-    swap: "outerHTML",
-  });
-}
-
-function stepIndex(event) {
-  const step = event.target.closest?.(".step");
-  return step ? Number(step.dataset.index) : null;
-}
-
-document.addEventListener("dragstart", (event) => {
-  const index = stepIndex(event);
-  if (index === null || !event.dataTransfer) return;
-  dragging = index;
-  event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/plain", String(index));
-  event.target.closest(".step")?.classList.add("dragging");
-});
-
-document.addEventListener("dragend", () => {
-  dragging = null;
-  for (const step of document.querySelectorAll(".step.dragging")) step.classList.remove("dragging");
-});
-
 document.addEventListener("dragover", (event) => {
-  const acceptsFiles = event.dataTransfer?.types?.includes("Files");
-  const overList = event.target.closest?.("#pipeline .pipeline-list");
-  if (acceptsFiles && event.target.closest?.("#pages-panel")) event.preventDefault();
-  if (!acceptsFiles && overList && dragging !== null) event.preventDefault();
+  if (event.dataTransfer?.types?.includes("Files") && event.target.closest?.("#pages-panel")) {
+    event.preventDefault();
+  }
 });
 
 document.addEventListener("drop", (event) => {
   const files = event.dataTransfer?.files ?? [];
-  const pagesPanel = event.target.closest?.("#pages-panel");
-  if (files.length && pagesPanel) {
-    event.preventDefault();
-    const url = pagesPanel.dataset.upload;
-    if (url) uploadFiles(url, [...files]);
-    return;
-  }
-  const pipeline = event.target.closest?.("#pipeline");
-  if (pipeline && dragging !== null) {
-    event.preventDefault();
-    const step = event.target.closest?.(".step");
-    const to = step ? Number(step.dataset.index) : document.querySelectorAll(".step").length - 1;
-    reorder(pipeline.dataset.ws, dragging, to);
-    dragging = null;
-  }
+  const panel = event.target.closest?.("#pages-panel");
+  if (!files.length || !panel) return;
+  event.preventDefault();
+  const url = panel.dataset.upload;
+  if (url) uploadFiles(url, [...files]);
 });
 
-// ---- graph canvas: wires and node dragging ---------------------------------
+// ---- canvas: view state -----------------------------------------------------
 
-function graphParts() {
-  const canvas = document.getElementById("graph-canvas");
+const view = { x: 0, y: 0, z: 1 };
+let viewKey = null;
+let fitted = false;
+
+function parts() {
+  const viewport = document.getElementById("graph-viewport");
+  const world = document.getElementById("graph-world");
   const svg = document.getElementById("graph-wires");
   const data = document.getElementById("graph-edges");
-  const pipeline = document.getElementById("pipeline");
-  if (!canvas || !svg || !data || !pipeline) return null;
-  return { canvas, svg, data, workspace: pipeline.dataset.ws };
+  if (!viewport || !world || !svg) return null;
+  return { viewport, world, svg, data, workspace: viewport.dataset.ws };
 }
 
-function drawWires() {
-  const parts = graphParts();
-  if (!parts) return;
-  const { canvas, svg, data } = parts;
-  let edges = [];
-  try {
-    edges = JSON.parse(data.textContent || "[]");
-  } catch {
-    edges = [];
-  }
-  const nodes = new Map([...canvas.querySelectorAll("[data-node]")].map((el) => [el.dataset.node, el]));
+function applyView() {
+  const p = parts();
+  if (!p) return;
+  p.world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+  p.viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  p.viewport.style.backgroundSize = `${20 * view.z}px ${20 * view.z}px`;
+  const label = document.getElementById("graph-zoom-label");
+  if (label) label.textContent = `${Math.round(view.z * 100)}%`;
+  if (viewKey) localStorage.setItem(viewKey, JSON.stringify(view));
+}
 
-  let bottom = 0;
-  let width = 0;
-  for (const node of nodes.values()) {
+function clampZoom(value) {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+}
+
+function saveView() {
+  if (viewKey) localStorage.setItem(viewKey, JSON.stringify(view));
+}
+
+function zoomAt(clientX, clientY, factor) {
+  const p = parts();
+  if (!p) return;
+  const rect = p.viewport.getBoundingClientRect();
+  const worldX = (clientX - rect.left - view.x) / view.z;
+  const worldY = (clientY - rect.top - view.y) / view.z;
+  view.z = clampZoom(view.z * factor);
+  view.x = clientX - rect.left - worldX * view.z;
+  view.y = clientY - rect.top - worldY * view.z;
+  applyView();
+  saveView();
+}
+
+function zoomCentre(factor) {
+  const p = parts();
+  if (!p) return;
+  const rect = p.viewport.getBoundingClientRect();
+  zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+}
+
+function fit() {
+  const p = parts();
+  if (!p) return;
+  const nodes = [...p.world.querySelectorAll(".gnode")];
+  if (!nodes.length) return;
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const node of nodes) {
+    left = Math.min(left, node.offsetLeft);
+    top = Math.min(top, node.offsetTop);
+    right = Math.max(right, node.offsetLeft + node.offsetWidth);
     bottom = Math.max(bottom, node.offsetTop + node.offsetHeight);
-    width = Math.max(width, node.offsetLeft + node.offsetWidth);
   }
-  const height = Math.max(bottom + 40, 22 * 16);
-  canvas.style.minHeight = `${height}px`;
-  svg.setAttribute("viewBox", `0 0 ${Math.max(width + 40, 400)} ${height}`);
-  svg.setAttribute("width", `${Math.max(width + 40, 400)}`);
-  svg.setAttribute("height", `${height}`);
+  const pad = 40;
+  const rect = p.viewport.getBoundingClientRect();
+  const scale = Math.min(
+    MAX_ZOOM,
+    Math.max(MIN_ZOOM, Math.min((rect.width - pad * 2) / (right - left), (rect.height - pad * 2) / (bottom - top), 1)),
+  );
+  view.z = scale;
+  view.x = (rect.width - (right - left) * scale) / 2 - left * scale;
+  view.y = (rect.height - (bottom - top) * scale) / 2 - top * scale;
+  applyView();
+  saveView();
+}
 
-  const paths = [];
-  for (const edge of edges) {
-    const source = nodes.get(edge.src);
-    const target = nodes.get(edge.dst);
-    if (!source || !target) continue;
-    const x1 = source.offsetLeft + source.offsetWidth;
-    const y1 = source.offsetTop + 28 + Number(edge.src_port || 0) * 18;
-    const x2 = target.offsetLeft;
-    const y2 = target.offsetTop + 28 + Number(edge.dst_port || 0) * 18;
-    const bend = Math.max(40, Math.abs(x2 - x1) / 2);
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`);
-    paths.push(path);
+// ---- canvas: wires ----------------------------------------------------------
+
+function edgeList() {
+  const p = parts();
+  if (!p?.data) return [];
+  try {
+    return JSON.parse(p.data.textContent || "[]");
+  } catch {
+    return [];
   }
-  svg.replaceChildren(...paths);
 }
 
-function endDrag(event, node, parts) {
-  if (!node) return;
-  node.releasePointerCapture?.(event.pointerId);
-  const x = Number.parseFloat(node.style.left || "0");
-  const y = Number.parseFloat(node.style.top || "0");
-  htmx.ajax("POST", `/app/ws/${parts.workspace}/pipeline/position`, {
-    values: { node: node.dataset.node, x: x, y: y },
-    target: "body",
-    swap: "none",
-  });
-}
-
-let graphDrag = null;
-
-document.addEventListener("pointerdown", (event) => {
-  const head = event.target.closest?.(".gnode-head");
-  if (!head || event.button !== 0) return;
-  if (event.target.closest(".node-remove")) return;
-  const node = head.closest(".gnode");
-  const parts = graphParts();
-  if (!node || !parts) return;
-  event.preventDefault();
-  graphDrag = {
-    node,
-    parts,
-    x: event.clientX,
-    y: event.clientY,
-    left: node.offsetLeft,
-    top: node.offsetTop,
-  };
-  head.setPointerCapture(event.pointerId);
-});
-
-document.addEventListener("pointermove", (event) => {
-  if (!graphDrag) return;
-  const { node, x, y, left, top } = graphDrag;
-  node.style.left = `${Math.max(0, left + event.clientX - x)}px`;
-  node.style.top = `${Math.max(0, top + event.clientY - y)}px`;
-  drawWires();
-});
-
-document.addEventListener("pointerup", (event) => {
-  if (!graphDrag) return;
-  const { node, parts } = graphDrag;
-  graphDrag = null;
-  endDrag(event, node, parts);
-});
-
-document.addEventListener("pointercancel", () => {
-  graphDrag = null;
-});
-
-document.addEventListener("htmx:afterSwap", () => requestAnimationFrame(drawWires));
-document.addEventListener("htmx:load", () => requestAnimationFrame(drawWires));
-window.addEventListener("resize", () => requestAnimationFrame(drawWires));
-requestAnimationFrame(drawWires);
-
-// ---- wiring: drag from an output port onto an input drop ---------------------
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function canvasPoint(parts, event) {
-  const box = parts.canvas.getBoundingClientRect();
-  return {
-    x: event.clientX - box.left + parts.canvas.scrollLeft,
-    y: event.clientY - box.top + parts.canvas.scrollTop,
-  };
-}
-
-function outputAnchor(node, port) {
+function outAnchor(node, port) {
   return {
     x: node.offsetLeft + node.offsetWidth,
     y: node.offsetTop + 28 + Number(port || 0) * 18,
   };
 }
 
-function hotDrop(event) {
-  return document.elementFromPoint(event.clientX, event.clientY)?.closest?.(".port-drop") ?? null;
+function inAnchor(node, port) {
+  return {
+    x: node.offsetLeft,
+    y: node.offsetTop + 28 + Number(port || 0) * 18,
+  };
 }
+
+function curve(from, to) {
+  const bend = Math.max(30, Math.abs(to.x - from.x) / 2);
+  return `M${from.x},${from.y} C${from.x + bend},${from.y} ${to.x - bend},${to.y} ${to.x},${to.y}`;
+}
+
+function drawWires() {
+  const p = parts();
+  if (!p) return;
+  const nodes = new Map([...p.world.querySelectorAll("[data-node]")].map((el) => [el.dataset.node, el]));
+  const paths = [];
+  for (const edge of edgeList()) {
+    const source = nodes.get(edge.src);
+    const target = nodes.get(edge.dst);
+    if (!source || !target) continue;
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", curve(outAnchor(source, edge.src_port), inAnchor(target, edge.dst_port)));
+    paths.push(path);
+  }
+  p.svg.replaceChildren(...paths);
+}
+
+function clientToWorld(event) {
+  const p = parts();
+  if (!p) return { x: 0, y: 0 };
+  const rect = p.viewport.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left - view.x) / view.z,
+    y: (event.clientY - rect.top - view.y) / view.z,
+  };
+}
+
+// ---- canvas: panning --------------------------------------------------------
+
+let pan = null;
+
+document.addEventListener("pointerdown", (event) => {
+  const p = parts();
+  if (!p || event.button !== 0) return;
+  if (!p.viewport.contains(event.target)) return;
+  if (event.target.closest(".gnode")) return;
+  event.preventDefault();
+  pan = { x: event.clientX, y: event.clientY, vx: view.x, vy: view.y };
+  p.viewport.classList.add("panning");
+});
+
+// ---- canvas: dragging a node ------------------------------------------------
+
+let dragging = null;
+
+document.addEventListener("pointerdown", (event) => {
+  const head = event.target.closest?.(".gnode-head");
+  if (!head || event.button !== 0 || event.target.closest(".node-remove")) return;
+  const node = head.closest(".gnode");
+  if (!node) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dragging = { node, x: event.clientX, y: event.clientY, left: node.offsetLeft, top: node.offsetTop };
+  head.setPointerCapture?.(event.pointerId);
+});
+
+// ---- canvas: dragging a wire ------------------------------------------------
 
 let wiring = null;
 
 document.addEventListener("pointerdown", (event) => {
   const chip = event.target.closest?.(".port-chip");
   if (!chip || event.button !== 0) return;
-  const parts = graphParts();
+  const p = parts();
   const node = chip.closest(".gnode");
-  if (!parts || !node) return;
+  if (!p || !node) return;
   event.preventDefault();
   event.stopPropagation();
   const temp = document.createElementNS(SVG_NS, "path");
   temp.setAttribute("class", "wire-temp");
-  parts.svg.append(temp);
-  const port = chip.dataset.port || "0";
+  p.svg.append(temp);
   wiring = {
-    parts,
     temp,
-    src: `${node.dataset.node}:${port}`,
-    from: outputAnchor(node, port),
+    src: `${node.dataset.node}:${chip.dataset.port || "0"}`,
+    from: outAnchor(node, chip.dataset.port),
   };
 });
 
-document.addEventListener("pointermove", (event) => {
-  if (!wiring) return;
-  const { parts, temp, from } = wiring;
-  const to = canvasPoint(parts, event);
-  const bend = Math.max(30, Math.abs(to.x - from.x) / 2);
-  temp.setAttribute("d", `M${from.x},${from.y} C${from.x + bend},${from.y} ${to.x - bend},${to.y} ${to.x},${to.y}`);
-  for (const drop of document.querySelectorAll(".port-drop.hot")) drop.classList.remove("hot");
-  hotDrop(event)?.classList.add("hot");
-});
-
-function finishWiring(event, cancelled) {
-  if (!wiring) return;
-  const { parts, temp, src } = wiring;
-  wiring = null;
-  temp.remove();
-  for (const drop of document.querySelectorAll(".port-drop.hot")) drop.classList.remove("hot");
-  if (cancelled) return;
-  const drop = hotDrop(event);
-  if (!drop) return;
-  htmx.ajax("POST", `/app/ws/${parts.workspace}/pipeline/connect`, {
-    values: { src: src, dst: drop.dataset.dst, dst_port: drop.dataset.port },
-    target: "#pipeline",
-    swap: "outerHTML",
-  });
+function hotDrop(event) {
+  return document.elementFromPoint(event.clientX, event.clientY)?.closest?.(".port-drop") ?? null;
 }
 
-document.addEventListener("pointerup", (event) => finishWiring(event, false));
-document.addEventListener("pointercancel", (event) => finishWiring(event, true));
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") finishWiring(event, true);
+document.addEventListener("pointermove", (event) => {
+  const p = parts();
+  if (!p) return;
+  if (pan) {
+    view.x = pan.vx + (event.clientX - pan.x);
+    view.y = pan.vy + (event.clientY - pan.y);
+    applyView();
+    return;
+  }
+  if (dragging) {
+    dragging.node.style.left = `${dragging.left + (event.clientX - dragging.x) / view.z}px`;
+    dragging.node.style.top = `${dragging.top + (event.clientY - dragging.y) / view.z}px`;
+    drawWires();
+    return;
+  }
+  if (wiring) {
+    wiring.temp.setAttribute("d", curve(wiring.from, clientToWorld(event)));
+    for (const drop of document.querySelectorAll(".port-drop.hot")) drop.classList.remove("hot");
+    hotDrop(event)?.classList.add("hot");
+  }
 });
+
+function broadcast(event, cancelled) {
+  const p = parts();
+  if (!p) return;
+  if (pan) {
+    pan = null;
+    p.viewport.classList.remove("panning");
+    saveView();
+  }
+  if (dragging) {
+    const { node } = dragging;
+    dragging = null;
+    htmx.ajax("POST", `/app/ws/${p.workspace}/pipeline/position`, {
+      values: { node: node.dataset.node, x: node.offsetLeft, y: node.offsetTop },
+      target: "body",
+      swap: "none",
+    });
+  }
+  if (wiring) {
+    const { temp, src } = wiring;
+    wiring = null;
+    temp.remove();
+    for (const drop of document.querySelectorAll(".port-drop.hot")) drop.classList.remove("hot");
+    if (cancelled) return;
+    const drop = hotDrop(event);
+    if (!drop) return;
+    htmx.ajax("POST", `/app/ws/${p.workspace}/pipeline/connect`, {
+      values: { src: src, dst: drop.dataset.dst, dst_port: drop.dataset.port },
+      target: "#pipeline",
+      swap: "outerHTML",
+    });
+  }
+}
+
+document.addEventListener("pointerup", (event) => broadcast(event, false));
+document.addEventListener("pointercancel", (event) => broadcast(event, true));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") broadcast(event, true);
+});
+
+// ---- canvas: wheel zoom and the toolbar -------------------------------------
+
+document.addEventListener(
+  "wheel",
+  (event) => {
+    const p = parts();
+    if (!p || !p.viewport.contains(event.target)) return;
+    event.preventDefault();
+    zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.1 : 1 / 1.1);
+  },
+  { passive: false },
+);
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest("#graph-zoom-in")) zoomCentre(1.2);
+  else if (event.target.closest("#graph-zoom-out")) zoomCentre(1 / 1.2);
+  else if (event.target.closest("#graph-fit")) fit();
+});
+
+// ---- lifecycle --------------------------------------------------------------
+
+function refreshCanvas() {
+  const p = parts();
+  if (!p) return;
+  const key = `nmanga:view:${p.workspace}`;
+  if (viewKey !== key) {
+    viewKey = key;
+    fitted = false;
+    try {
+      const stored = JSON.parse(localStorage.getItem(key) || "null");
+      if (stored && typeof stored.x === "number") {
+        Object.assign(view, stored);
+        fitted = true;
+      }
+    } catch {
+      fitted = false;
+    }
+  }
+  if (!fitted) {
+    fit();
+    fitted = true;
+  } else {
+    applyView();
+  }
+  drawWires();
+}
+
+document.addEventListener("htmx:afterSwap", () => requestAnimationFrame(refreshCanvas));
+document.addEventListener("htmx:load", () => requestAnimationFrame(refreshCanvas));
+window.addEventListener("resize", () => requestAnimationFrame(() => {
+  drawWires();
+}));
+requestAnimationFrame(refreshCanvas);

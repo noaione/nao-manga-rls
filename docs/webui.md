@@ -116,10 +116,14 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 
 - Nodes are laid out in columns by their distance from the input, and wires are drawn from the edge
   list.
+- The canvas is a pannable, zoomable world: drag empty space (or the grid) to pan, use the wheel or the
+  `-`/`+` buttons to zoom around the cursor, and **Fit** to frame the graph. Coordinates can go
+  negative, so nodes can be placed anywhere. The view is remembered per workspace.
 - Drag a node by its header to move it; the position is saved with the graph.
 - Drag a wire from an output chip onto an input's drop target to connect it. An input accepts one wire,
   so dropping replaces what was there.
-- A new node is added **detached**; wire it in yourself.
+- A new node is added **detached**, below the graph, so repeated adds do not pile up; wire it in
+  yourself.
 - The graph is validated leniently while editing (cycles and unknown kinds are refused) and strictly on
   run, where every port must be connected.
 
