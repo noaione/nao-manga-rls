@@ -187,11 +187,11 @@ pre,
   & .panel-head {
     margin-bottom: 0.15rem;
   }
-  & .field input[type="number"] {
-    max-width: 9rem;
-  }
-  & .field input[type="checkbox"] {
+  & .field:has(> input[type="number"]) {
     justify-self: start;
+  }
+  & .field input[type="number"] {
+    width: 9rem;
   }
 }
 
@@ -468,6 +468,14 @@ pre,
     width: auto;
     min-height: auto;
     justify-self: start;
+  }
+
+  /* A boolean field is name + box on one line, sized to its content. */
+  &:has(> input[type="checkbox"]) {
+    justify-self: start;
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 0.5rem;
   }
   & .invalid {
     border-color: var(--danger);
