@@ -197,6 +197,18 @@ page at the right number of **device** pixels and letting the user compare versi
   Keyboard: `+`/`-` zoom, `0` fit, `1` actual pixels, `c` compare on/off, `Shift+C` centre the wipe,
   `s` swap pages, `Esc` close. Each button carries its key (`Fit 0`, `Compare C`, …) so the
   shortcuts are visible without a legend.
+### Steps and paging
+
+- Every node's output is kept (`steps/<node>-<port>/`, hardlinked where the filesystem allows), so
+  the pages panel can show **Uploaded**, **Output** or any step of the last run by name. Previewing a
+  step compares it against the matching upload page, so you can see what each op actually changed.
+- A node's `▶` runs the graph up to that node only, which is how you check one step without waiting
+  for the rest; the run row shows which node it stopped at.
+- A node's `○` mutes it: the muted step passes its pages straight through instead of running, so you
+  can compare with and without it without rewiring.
+- In the preview, `[`/`]` (or the `‹`/`›` buttons, or the arrow keys) page through the current folder
+  without closing, carrying the zoom, pan and wipe position over.
+
 - The server supplies the pair: the output page and the matching upload page, carried on the modal's
   data attributes and loaded by `preview.js`. Opening the modal locks page scrolling; closing it
   restores the scroll position.

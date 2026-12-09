@@ -224,3 +224,47 @@ def test_output_pages_compare_against_their_own_volume(client: TestClient, tmp_p
     )
 
     assert "before=p01.png" in response.text.replace("before%3D", "before=")
+
+
+def test_a_node_can_be_muted_and_unmuted(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+
+    muted = client.post(f"/app/ws/{ws_id}/pipeline/toggle", data={"node": "n2"}, headers=headers)
+    again = client.post(f"/app/ws/{ws_id}/pipeline/toggle", data={"node": "n2"}, headers=headers)
+
+    assert muted.status_code == 200
+    assert "muted" in muted.text
+    assert "gnode node-posterize muted" not in again.text
+
+
+def test_the_input_node_cannot_be_muted(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+
+    response = client.post(f"/app/ws/{ws_id}/pipeline/toggle", data={"node": "source"}, headers=headers)
+
+    assert "cannot be muted" in response.text
+
+
+def test_running_to_a_node_is_queued_with_that_target(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+    client.post(
+        f"/app/ws/{ws_id}/pipeline/connect",
+        data={"src": "source:0", "dst": "n2", "dst_port": 0},
+        headers=headers,
+    )
+    client.post(
+        f"/app/ws/{ws_id}/pipeline/connect",
+        data={"src": "n2:0", "dst": "output", "dst_port": 0},
+        headers=headers,
+    )
+
+    response = client.post(f"/app/ws/{ws_id}/run", data={"until": "n2"}, headers=headers)
+    unknown = client.post(f"/app/ws/{ws_id}/run", data={"until": "nope"}, headers=headers)
+
+    assert response.status_code == 200
+    assert "not in the graph" in unknown.text

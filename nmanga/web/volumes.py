@@ -127,23 +127,28 @@ def media_root(config: dict[str, Any], ws_dir: Path, kind: str) -> Path:
     return ws_dir / ("output" if kind == "output" else "upload")
 
 
-def media_dir(config: dict[str, Any], ws_dir: Path, kind: str, volume: str = "") -> Path:
+def media_dir(config: dict[str, Any], ws_dir: Path, kind: str, volume: str = "", step: str = "") -> Path:
     """
     The folder holding one volume's pages.
 
     :param config: The workspace input config
     :param ws_dir: The workspace folder
-    :param kind: `upload` or `output`
+    :param kind: `upload`, `output` or `step`
     :param volume: The volume name, or "" for the root
+    :param step: For `step`, the `<node>-<port>` folder a run kept
     :return: The folder, which may not exist
-    :raises BadPathError: If the volume name escapes the root
+    :raises BadPathError: If a name escapes the root
     """
 
+    if kind == "step":
+        base = ws_dir / "steps"
+        root = resolve_within(base, volume) if volume else base
+        return resolve_within(root, step) if step else root
     root = media_root(config, ws_dir, kind)
     return resolve_within(root, volume) if volume else root
 
 
-def volume_names(config: dict[str, Any], ws_dir: Path, kind: str) -> list[str]:
+def volume_names(config: dict[str, Any], ws_dir: Path, kind: str, step: str = "") -> list[str]:
     """
     The local subfolders under a root that hold pages.
 
@@ -155,6 +160,11 @@ def volume_names(config: dict[str, Any], ws_dir: Path, kind: str) -> list[str]:
 
     if config["mode"] != "local":
         return []
+    if kind == "step":
+        root = ws_dir / "steps"
+        if not root.is_dir():
+            return []
+        return sorted(entry.name for entry in root.iterdir() if entry.is_dir() and (entry / step).is_dir() if step)
     root = media_root(config, ws_dir, kind)
     if not root.is_dir():
         return []

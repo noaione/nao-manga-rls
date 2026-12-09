@@ -131,6 +131,8 @@ class RunManager:
             "out": str(out_dir),
             "cancel_file": str(run_dir / "cancel"),
             "graph": json.loads(str(row["actions"])),
+            "steps": str(workspace_dir / "steps"),
+            "until": row["until"] if "until" in row.keys() else None,
             "volumes": [
                 {"name": name, "path": str(folder)}
                 for name, folder in resolve_volumes(self.db, workspace, self.data_dir)
