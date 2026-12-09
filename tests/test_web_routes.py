@@ -450,3 +450,27 @@ def test_the_export_page_builds_an_epub(client: TestClient):
     assert page.status_code == 200
     assert "Built A Book.epub." in built.text
     assert (root / "exports" / "A Book.epub").is_file()
+
+
+def test_run_history_lists_a_run_and_reuses_its_graph(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/connect", data={"src": "source:0", "dst": "n2"}, headers=headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/connect", data={"src": "n2:0", "dst": "output"}, headers=headers)
+    client.post(f"/app/ws/{ws_id}/run", headers=headers)
+    runs = client.app.state.db.list_runs(ws_id, 1)
+    run_id = str(runs[0]["id"])
+
+    # A later edit, then reuse puts the older graph back.
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "force_gray"}, headers=headers)
+    page = client.get(f"/app/ws/{ws_id}/history", headers=headers)
+    reused = client.post(f"/app/ws/{ws_id}/history/reuse", data={"run": run_id}, headers=headers)
+    graph = client.app.state.db.get_graph(ws_id)
+
+    assert page.status_code == 200
+    assert run_id in page.text
+    assert "The graph from that run is now the pipeline." in reused.text
+    kinds = {str(node.get("kind")) for node in graph["nodes"]}
+    assert "posterize" in kinds
+    assert "force_gray" not in kinds

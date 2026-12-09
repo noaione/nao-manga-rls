@@ -1293,3 +1293,28 @@ html.preview-open body {
     padding: 0.15rem 0;
   }
 }
+
+.history-panel table {
+  width: 100%;
+  border-collapse: collapse;
+
+  & th,
+  & td {
+    padding: 0.3rem 0.5rem;
+    border-top: 1px solid var(--line);
+    text-align: left;
+    font-size: 0.8rem;
+  }
+  & td .row {
+    gap: 0.3rem;
+  }
+}
+
+.history-panel pre.log {
+  max-height: 22rem;
+  margin: 0;
+  padding: 0.75rem;
+  border-top: 1px solid var(--line);
+  overflow: auto;
+  white-space: pre-wrap;
+}
