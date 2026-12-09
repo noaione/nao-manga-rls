@@ -364,15 +364,13 @@ def encode_webp_bytes(
     :return: The encoded WebP
     """
 
-    return lukisan.encode(
-        _encodable(image, "webp"),
-        "webp",
-        quality=quality,
-        lossless=lossless,
-        method=method,
-        preset=preset,
-        alpha_quality=alpha_quality,
-    )
+    options: dict[str, Any] = {"method": method}
+    if lossless:
+        # libwebp refuses the lossy-only knobs (quality, preset, alpha quality) on a lossless page.
+        options["lossless"] = True
+    else:
+        options.update(quality=quality, preset=preset, alpha_quality=alpha_quality)
+    return lukisan.encode(_encodable(image, "webp"), "webp", **options)
 
 
 def encode_png_bytes(
