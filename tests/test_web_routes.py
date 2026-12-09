@@ -376,3 +376,58 @@ def test_the_chapters_page_marks_and_splits(client: TestClient):
     assert "Starts here" in marked.text
     assert "Wrote 2 chapter folder(s)" in split.text
     assert (root / "output" / "chapters" / "02").is_dir()
+
+
+def test_an_edit_can_be_undone_and_redone(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+
+    undone = client.post(f"/app/ws/{ws_id}/pipeline/undo", headers=headers)
+    redone = client.post(f"/app/ws/{ws_id}/pipeline/redo", headers=headers)
+
+    assert "node-posterize" not in undone.text
+    assert "node-posterize" in redone.text
+
+
+def test_undo_with_nothing_to_undo_says_so(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+
+    response = client.post(f"/app/ws/{ws_id}/pipeline/undo", headers=headers)
+
+    assert "nothing to undo" in response.text
+
+
+def test_a_node_can_be_duplicated(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+
+    response = client.post(f"/app/ws/{ws_id}/pipeline/duplicate", data={"node": "n2"}, headers=headers)
+
+    assert response.text.count("node-posterize") == 2
+
+
+def test_a_graph_can_be_saved_and_loaded(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "posterize"}, headers=headers)
+
+    exported = client.get(f"/app/ws/{ws_id}/pipeline/export", headers=headers)
+    loaded = client.post(
+        f"/app/ws/{ws_id}/pipeline/import",
+        files={"file": ("graph.json", exported.content, "application/json")},
+        headers=headers,
+    )
+    broken = client.post(
+        f"/app/ws/{ws_id}/pipeline/import",
+        files={"file": ("bad.json", b"{not json", "application/json")},
+        headers=headers,
+    )
+
+    assert exported.status_code == 200
+    assert "attachment" in exported.headers["content-disposition"]
+    assert loaded.status_code == 200
+    assert "node-posterize" in loaded.text
+    assert "not a graph" in broken.text

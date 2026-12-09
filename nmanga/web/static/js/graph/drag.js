@@ -135,6 +135,17 @@ export function initDrag() {
     { passive: false },
   );
 
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+    const p = parts();
+    if (!p) return;
+    event.preventDefault();
+    htmx.ajax("POST", `/app/ws/${p.workspace}/pipeline/${event.shiftKey ? "redo" : "undo"}`, {
+      target: "#pipeline",
+      swap: "outerHTML",
+    });
+  });
+
   document.addEventListener("click", (event) => {
     if (event.target.closest("#graph-zoom-in")) zoomCentre(1.2);
     else if (event.target.closest("#graph-zoom-out")) zoomCentre(1 / 1.2);

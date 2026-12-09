@@ -94,6 +94,9 @@ from .storage import (
 )
 from .volumes import resolve_volumes, validate_local_folder
 
+MAX_GRAPH_BYTES = 512 * 1024
+"""A graph file larger than this is not a graph anyone means to import."""
+
 router = APIRouter()
 
 
@@ -862,6 +865,23 @@ def _defaults(schema: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
+def _history(request: Request) -> dict[str, dict[str, list[str]]]:
+    stack = getattr(request.app.state, "graph_history", None)
+    if stack is None:
+        stack = {}
+        request.app.state.graph_history = stack
+    return stack
+
+
+def _remember(request: Request, ws_id: str, graph: dict[str, Any]) -> None:
+    """Keep the graph as it was, so an edit can be undone."""
+
+    entry = _history(request).setdefault(ws_id, {"undo": [], "redo": []})
+    entry["undo"].append(json.dumps(graph))
+    del entry["undo"][:-30]
+    entry["redo"].clear()
+
+
 def _graph_of(request: Request, ws_id: str) -> dict[str, Any]:
     return _db(request).get_graph(ws_id)
 
@@ -948,6 +968,7 @@ async def pipeline_add(
     if kind not in catalog:
         return await _render(request, _graph_component(request, workspace, "unknown step"))
     graph = _graph_of(request, ws_id)
+    _remember(request, ws_id, graph)
     node_id = f"n{max(len(graph.get('nodes', [])), 1)}"
     while _node(graph, node_id) is not None:
         node_id = f"{node_id}x"
@@ -969,6 +990,7 @@ async def pipeline_add(
 async def pipeline_remove(ws_id: str, request: Request, user: HtmlUser, node: Annotated[str, Form()]) -> Response:
     workspace = _workspace(request, user, ws_id)
     graph = _graph_of(request, ws_id)
+    _remember(request, ws_id, graph)
     entry = _node(graph, node)
     catalog = _catalog()
     error: str | None = None
@@ -1008,6 +1030,7 @@ async def pipeline_connect(
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
     graph = _graph_of(request, ws_id)
+    _remember(request, ws_id, graph)
     src_node, _, src_port_text = src.partition(":")
     src_port = int(src_port_text or 0)
     src = src_node
@@ -1040,6 +1063,7 @@ async def pipeline_disconnect(
 ) -> Response:
     workspace = _workspace(request, user, ws_id)
     graph = _graph_of(request, ws_id)
+    _remember(request, ws_id, graph)
     existing = _edge_into(graph, dst, dst_port)
     if existing is not None:
         _drop_edges(graph, edge=existing)
@@ -1058,6 +1082,7 @@ async def pipeline_position(
 ) -> Response:
     _workspace(request, user, ws_id)
     graph = _graph_of(request, ws_id)
+    _remember(request, ws_id, graph)
     entry = _node(graph, node)
     if entry is not None:
         entry["x"] = round(x, 1)
@@ -1070,10 +1095,89 @@ async def pipeline_position(
 async def pipeline_toggle(ws_id: str, request: Request, user: HtmlUser, node: Annotated[str, Form()]) -> Response:
     workspace = _workspace(request, user, ws_id)
     graph = _graph_of(request, ws_id)
+    _remember(request, ws_id, graph)
     entry = _node(graph, node)
     if entry is None or node in ("source", "output"):
         return await _render(request, _graph_component(request, workspace, "that node cannot be muted"))
     entry["disabled"] = not bool(entry.get("disabled", False))
+    _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/undo")
+async def pipeline_undo(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    entry = _history(request).setdefault(ws_id, {"undo": [], "redo": []})
+    if not entry["undo"]:
+        return await _render(request, _graph_component(request, workspace, "nothing to undo"))
+    entry["redo"].append(json.dumps(_graph_of(request, ws_id)))
+    _db(request).set_graph(ws_id, json.loads(entry["undo"].pop()))
+    return await _render(request, _graph_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/redo")
+async def pipeline_redo(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    entry = _history(request).setdefault(ws_id, {"undo": [], "redo": []})
+    if not entry["redo"]:
+        return await _render(request, _graph_component(request, workspace, "nothing to redo"))
+    entry["undo"].append(json.dumps(_graph_of(request, ws_id)))
+    _db(request).set_graph(ws_id, json.loads(entry["redo"].pop()))
+    return await _render(request, _graph_component(request, workspace))
+
+
+@router.post("/app/ws/{ws_id}/pipeline/duplicate")
+async def pipeline_duplicate(ws_id: str, request: Request, user: HtmlUser, node: Annotated[str, Form()]) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    graph = _graph_of(request, ws_id)
+    entry = _node(graph, node)
+    if entry is None or node in ("source", "output"):
+        return await _render(request, _graph_component(request, workspace, "that node cannot be duplicated"))
+    _remember(request, ws_id, graph)
+    numbers = [int(part[1:]) for part in _all_node_ids(graph) if part[1:].isdigit()]
+    copy = dict(entry)
+    copy["id"] = f"n{max(numbers, default=1) + 1}"
+    copy["x"] = float(entry.get("x", 0) or 0) + 40
+    copy["y"] = float(entry.get("y", 0) or 0) + 40
+    graph.setdefault("nodes", []).append(copy)
+    _save(request, ws_id, graph)
+    return await _render(request, _graph_component(request, workspace))
+
+
+def _all_node_ids(graph: dict[str, Any]) -> list[str]:
+    return [str(node.get("id", "")) for node in graph.get("nodes", [])]
+
+
+@router.get("/app/ws/{ws_id}/pipeline/export")
+async def pipeline_export(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    graph = _graph_of(request, ws_id)
+    name = str(workspace["name"]).strip().replace("/", "-") or "pipeline"
+    payload = json.dumps(graph, indent=2)
+    return Response(
+        payload,
+        media_type="application/json",
+        headers={"content-disposition": f'attachment; filename="{name}.nmanga-graph.json"'},
+    )
+
+
+@router.post("/app/ws/{ws_id}/pipeline/import")
+async def pipeline_import(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    file: Annotated[UploadFile, File(alias="file")],
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    raw = await file.read(MAX_GRAPH_BYTES + 1)
+    if len(raw) > MAX_GRAPH_BYTES:
+        return await _render(request, _graph_component(request, workspace, "that graph file is too large"))
+    try:
+        graph = json.loads(raw.decode("utf-8"))
+        parse_graph(graph, OPS_TABLE)
+    except (UnicodeDecodeError, ValueError) as exc:
+        return await _render(request, _graph_component(request, workspace, f"that is not a graph: {exc}"))
+    _remember(request, ws_id, _graph_of(request, ws_id))
     _save(request, ws_id, graph)
     return await _render(request, _graph_component(request, workspace))
 
