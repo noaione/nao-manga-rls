@@ -124,8 +124,7 @@ def base_page(title: str, body: ComponentType) -> Component:
                 body,
                 html.div(id="toast", class_="toast", hidden=XBool.true),
                 html.script(src=_asset("vendor/htmx.min.js")),
-                html.script(type="module", src=_asset("preview.js")),
-                html.script(type="module", src=_asset("app.js")),
+                html.script(type="module", src=_asset("js/app.js")),
                 hx_headers=_hx_headers(),
             ),
             lang="en",
@@ -1198,8 +1197,15 @@ def preview_modal(props: PreviewProps) -> ComponentType:
         html.div(
             html.strong(props.name),
             html.div(
+                html.button("\u2212", type="button", class_="btn tiny", id="preview-zoom-out", title="Zoom out"),
+                html.span("100%", id="preview-zoom", class_="preview-zoom"),
+                html.button("+", type="button", class_="btn tiny", id="preview-zoom-in", title="Zoom in"),
+                html.button(
+                    "Fit", type="button", class_="btn tiny", id="preview-fit", title="Fit the page and reset pan"
+                ),
+                html.button("1:1", type="button", class_="btn tiny", id="preview-actual", title="Show actual pixels"),
                 html.button("Compare", type="button", class_="btn tiny", id="preview-compare"),
-                html.button("1:1", type="button", class_="btn tiny", id="preview-actual"),
+                html.button("Centre", type="button", class_="btn tiny", id="preview-centre", title="Middle the line"),
                 html.button("Close", type="button", class_="btn tiny", id="preview-close"),
                 class_="preview-tools",
             ),
@@ -1209,17 +1215,15 @@ def preview_modal(props: PreviewProps) -> ComponentType:
             html.div(
                 html.div(html.canvas(), id="pane-after", class_="preview-pane"),
                 html.div(html.canvas(), id="pane-before", class_="preview-pane before"),
+                html.div(
+                    html.div(class_="preview-wiper-grip"),
+                    id="preview-wiper",
+                    class_="preview-wiper",
+                    hidden=XBool.true,
+                    title="Drag to move the comparison line",
+                ),
                 id="preview-content",
                 class_="preview-content",
-            ),
-            html.input_(
-                type="range",
-                min="0",
-                max="100",
-                value="50",
-                id="preview-divider",
-                class_="preview-divider",
-                hidden=XBool.true,
             ),
             id="preview-stage",
             class_="preview-stage",

@@ -955,9 +955,17 @@ pre,
   gap: 1rem;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid #2a2c30;
+
+  & strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
 .preview-tools {
   display: flex;
+  flex: 0 0 auto;
+  align-items: center;
   gap: 0.35rem;
 
   & .btn {
@@ -968,23 +976,38 @@ pre,
   & .btn:hover {
     border-color: #6aa7e8;
   }
+  & .btn[disabled] {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+.preview-zoom {
+  min-width: 3.4rem;
+  text-align: center;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: #b9bcc2;
 }
 .preview-stage {
   position: relative;
-  display: flex;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   cursor: grab;
+  touch-action: none;
+  overscroll-behavior: contain;
 
   &.panning {
     cursor: grabbing;
   }
-  --reveal: 50%;
 }
 .preview-content {
-  position: relative;
-  flex: 0 0 auto;
-  margin: auto;
+  --reveal: 50%;
+
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
 }
 .preview-pane {
   position: absolute;
@@ -1001,33 +1024,65 @@ pre,
   &.before {
     clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
   }
-  &.hidden {
-    display: none;
-  }
 }
-.preview-divider {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: ew-resize;
-  z-index: 2;
-}
-.preview-content::after {
-  content: "";
+.preview-wiper {
   position: absolute;
   top: 0;
   bottom: 0;
   left: var(--reveal);
-  width: 1px;
-  background: #ffffffcc;
-  pointer-events: none;
+  z-index: 2;
+  width: 24px;
+  margin-left: -12px;
+  cursor: ew-resize;
+  touch-action: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    margin-left: -1px;
+    background: #f0f0ec;
+    box-shadow: 0 0 0 1px #00000066;
+  }
 }
-.preview:not(.comparing) .preview-content::after,
+.preview-wiper-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 999px;
+  background: #f0f0ec;
+  box-shadow: 0 1px 6px #000000aa;
+
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    margin-top: -5px;
+    border-block: 5px solid transparent;
+  }
+  &::before {
+    left: 5px;
+    border-right: 5px solid #26282c;
+  }
+  &::after {
+    right: 5px;
+    border-left: 5px solid #26282c;
+  }
+}
+.preview:not(.comparing) .preview-wiper,
 .preview:not(.comparing) .preview-pane.before {
   display: none;
+}
+html.preview-open,
+html.preview-open body {
+  overflow: hidden;
 }
 
 /* Toast */
