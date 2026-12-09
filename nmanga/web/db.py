@@ -288,6 +288,17 @@ class Db:
 
         self.run("UPDATE workspaces SET release = ?, updated = ? WHERE id = ?", payload, time.time(), ws_id)
 
+    def get_chapters(self, ws_id: str) -> str:
+        """The chapter start marks saved for a workspace, as JSON."""
+
+        row = self.one("SELECT chapters FROM workspaces WHERE id = ?", ws_id)
+        return str(row["chapters"]) if row is not None else ""
+
+    def set_chapters(self, ws_id: str, payload: str) -> None:
+        """Save a workspace's chapter start marks."""
+
+        self.run("UPDATE workspaces SET chapters = ?, updated = ? WHERE id = ?", payload, time.time(), ws_id)
+
     def set_graph(self, ws_id: str, graph: dict[str, Any]) -> None:
         """Replace a workspace's node graph."""
 

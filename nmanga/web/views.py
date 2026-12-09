@@ -41,11 +41,14 @@ from htmy import Component, ComponentType, Context, XBool, html
 
 from . import volumes as web_volumes
 from .auth import COOKIE
+from .chapters import chapters_of, split, toggle
 from .components import (
     AnalysisProps,
     AppProps,
     AuthProps,
     BrowseProps,
+    ChapterRow,
+    ChaptersProps,
     GraphProps,
     InputProps,
     PagesProps,
@@ -60,6 +63,7 @@ from .components import (
     app_page,
     auth_card,
     auth_page,
+    chapters_panel,
     folder_browser,
     input_panel,
     pages_fragment,
@@ -419,6 +423,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 hx_swap="outerHTML",
                 hx_trigger="change",
             ),
+            html.a("Chapters", href=f"/app/ws/{ws_id}/chapters", class_="btn"),
             html.a("Release", href=f"/app/ws/{ws_id}/release", class_="btn"),
             html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
         ]
@@ -1169,6 +1174,75 @@ async def set_input(
         return _redirect(f"/app/ws/{ws_id}")
     props = _input_props(request, workspace, user, error)
     return await _render(request, input_panel(props))
+
+
+# MARK: Chapters
+
+
+def _chapters_props(
+    request: Request,
+    workspace: sqlite3.Row,
+    form: dict[str, Any] | None = None,
+    *,
+    action: str = "",
+    message: str = "",
+) -> ChaptersProps:
+    ws_id = str(workspace["id"])
+    saved = json.loads(str(workspace["chapters"] or "[]")) if "chapters" in workspace.keys() else []
+    if not isinstance(saved, list):
+        saved = []
+    starts = [int(value) for value in saved if isinstance(value, (int, float))]
+    folder = str((form or {}).get("folder") or "output")
+    if folder not in ("upload", "output"):
+        folder = "output"
+    target = _media_dir(request, workspace, folder)
+    pages = list_pages(target)
+
+    if action.startswith("toggle:"):
+        starts = toggle(starts, int(action.split(":", 1)[1]), len(pages))
+        _db(request).set_chapters(ws_id, json.dumps(starts))
+    elif action == "clear":
+        starts = []
+        _db(request).set_chapters(ws_id, "[]")
+    elif action == "split":
+        try:
+            written = split(target, starts)
+            message = f"Wrote {len(written)} chapter folder(s) under {target / 'chapters'}."
+        except OSError as exc:
+            message = f"Could not split: {exc}"
+
+    chapters = chapters_of(len(pages), starts)
+    rows = tuple(
+        ChapterRow(
+            index=index,
+            page_id=page["id"],
+            name=page["name"],
+            starts=any(chapter.first == index for chapter in chapters),
+        )
+        for index, page in enumerate(pages, start=1)
+    )
+    return ChaptersProps(
+        workspace=workspace,
+        folder=folder,
+        rows=rows,
+        chapters=tuple((chapter.number, chapter.first, chapter.last) for chapter in chapters),
+        message=message,
+    )
+
+
+@router.get("/app/ws/{ws_id}/chapters")
+async def chapters_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    body = chapters_panel(_chapters_props(request, workspace))
+    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
+
+
+@router.post("/app/ws/{ws_id}/chapters")
+async def chapters_action(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    form = dict(await request.form())
+    props = _chapters_props(request, workspace, form, action=str(form.get("action", "")))
+    return await _render(request, chapters_panel(props))
 
 
 # MARK: Release
