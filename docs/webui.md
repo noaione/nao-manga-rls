@@ -226,14 +226,34 @@ server-side folder browser. They are admin-only, like every other feature that t
 - **Release** — series, title, volume, chapter, tags, email and a name template, previewed per page
   before anything is written, then applied to the page names, published as real files into a target
   folder, tagged, or stripped.
-- **Chapters** — load a folder and the pages appear as a strip with the boundary *between* two
+- **Chapters** — *Suggest starts* guesses the boundaries from the page numbers (a chapter restarts
+  its folio, so a page numbered at or below the one before it starts a new chapter; unnumbered covers
+  are skipped). Load a folder and the pages appear as a strip with the boundary *between* two
   pages as the control: click a dashed gap to start a chapter there, and the pages that open one get
   an accent edge and a `Chapter NN` badge. The ranges update as you mark, and splitting writes one
   folder per chapter; the source folder is only read.
 - **EPUB** — render a book's spine into pages (image-only pages are copied, the rest are screenshotted
-  with Playwright), and diff two EPUBs with the changed pages and entries listed.
+  with Playwright), extract a book into a folder to inspect or edit, and diff two EPUBs with the
+  changed pages and entries listed.
 - **PDF** — widen the pages whose crop box is much narrower than their media box, which is what a
   spread cropped to a single page looks like.
+
+### Progress and page stats
+
+- A run reports two gauges — steps done, and the pages of the step in flight — plus what the pages
+  weighed coming in and going out, with the percentage. Below them, the last pages handled show their
+  own before/after size and change, so an encoder can be judged from the run panel.
+
+### Filmstrip
+
+- The preview carries the folder as a strip of thumbnails along the bottom; the current page is
+  outlined and clicking any other swaps it in place, keeping the zoom and the wipe.
+
+### Editing pages
+
+- Each page card shows its tools on hover: move earlier or later (which swaps the two pages' names, so
+  the order on disk is the order you see), rename through the browser prompt, or delete. Renaming
+  writes the page name map, so ids and previews keep working.
 
 ### Run history
 
