@@ -1419,3 +1419,67 @@ html.preview-open body {
   margin-left: auto;
   font-size: 0.78rem;
 }
+
+/* Run progress: steps and pages as gauges, then what the pages actually weigh. */
+.run-gauges {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.gauge-row {
+  display: grid;
+  grid-template-columns: 12rem 1fr;
+  align-items: center;
+  gap: 0.5rem;
+
+  &.totals {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gauge-label {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge {
+  height: 0.4rem;
+  border-radius: 999px;
+  background: var(--line-strong);
+  overflow: hidden;
+
+  & span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 160ms ease;
+  }
+}
+
+.stat-table {
+  width: 100%;
+  border-collapse: collapse;
+
+  & th,
+  & td {
+    padding: 0.15rem 0.75rem;
+    border-top: 1px solid var(--line);
+    text-align: left;
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+  }
+  & th:first-child,
+  & td:first-child {
+    padding-left: 0.75rem;
+  }
+}
+
+.stat-name {
+  max-width: 24rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

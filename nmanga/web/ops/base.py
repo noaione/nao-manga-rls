@@ -146,6 +146,11 @@ class OpContext:
     def log(self, message: str, level: str = "info") -> None:
         self.sink.emit("log", level=level, message=message)
 
+    def page(self, kind: str, name: str, before: int, after: int) -> None:
+        """Report one page's size before and after the step."""
+
+        self.sink.emit("page", kind=kind, name=name, before=before, after=after)
+
     def progress(self, description: str, total: int) -> ProgressHandle:
         self._tasks += 1
         handle = ProgressHandle(self.sink, description, total, task=self._tasks)
