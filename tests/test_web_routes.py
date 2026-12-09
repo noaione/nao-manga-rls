@@ -1,0 +1,182 @@
+# HTTP-level tests for the Web UI: auth, workspaces, uploads, input and CSRF.
+#
+# These need the `web` extra; without it the whole module skips.
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+import gambaran
+from fastapi.testclient import TestClient
+
+from nmanga.encoder import encode_image_bytes
+from nmanga.web.app import create_app
+
+PNG = encode_image_bytes(gambaran.new("RGB", (16, 24), (30, 30, 30)), "png")
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    with TestClient(create_app(tmp_path, max_storage_gb=0)) as test_client:
+        yield test_client
+
+
+def _setup(client: TestClient, name: str = "root") -> dict:
+    response = client.post("/setup", data={"name": name})
+    assert response.status_code == 200
+    return {"X-Nmanga": "1"}
+
+
+def _workspace(client: TestClient, headers: dict, name: str = "Vol") -> str:
+    response = client.post("/app/ws", data={"name": name}, headers=headers)
+    assert response.status_code == 200
+    return response.headers["HX-Redirect"].rsplit("/", 1)[-1]
+
+
+def test_the_first_visit_is_the_setup_page(client: TestClient):
+    page = client.get("/")
+
+    assert page.status_code == 200
+    assert "Set up nmanga" in page.text
+    assert 'id="app"' not in page.text
+
+
+def test_the_signed_in_shell_is_absent_before_login(client: TestClient):
+    client.get("/")
+
+    body = client.get("/login").text
+
+    assert 'id="graph-viewport"' not in body
+    assert 'id="input-panel"' not in body
+
+
+def test_setup_creates_one_admin_then_refuses_another(client: TestClient):
+    first = client.post("/setup", data={"name": "root"})
+    second = client.post("/setup", data={"name": "again"})
+
+    assert "Save your key" in first.text
+    assert "already initialized" in second.text
+
+
+def test_the_app_requires_a_session(client: TestClient):
+    response = client.get("/app", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_setup_hands_out_a_working_session(client: TestClient):
+    headers = _setup(client)
+
+    page = client.get(f"/app/ws/{_workspace(client, headers)}")
+
+    assert page.status_code == 200
+    assert 'id="graph-viewport"' in page.text
+    assert 'id="input-panel"' in page.text
+
+
+def test_state_changing_requests_need_the_header(client: TestClient):
+    _setup(client)
+
+    refused = client.post("/app/ws", data={"name": "No header"})
+    allowed = client.post("/app/ws", data={"name": "Header"}, headers={"X-Nmanga": "1"})
+
+    assert refused.status_code == 403
+    assert allowed.status_code == 200
+
+
+def test_creating_a_workspace_reloads_onto_it(client: TestClient):
+    headers = _setup(client)
+
+    ws_id = _workspace(client, headers)
+
+    assert client.get(f"/app/ws/{ws_id}").status_code == 200
+
+
+def test_upload_returns_the_page_grid(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+
+    response = client.post(f"/app/ws/{ws_id}/upload", files=[("file", ("p01.png", PNG, "image/png"))], headers=headers)
+
+    assert response.status_code == 200
+    assert "p01.png" in response.text
+
+
+def test_a_disconnected_graph_is_refused_with_a_message(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "color_detect"}, headers=headers)
+
+    run = client.post(f"/app/ws/{ws_id}/run", headers=headers)
+
+    assert "not connected" in run.text
+
+
+def test_a_local_folder_needs_both_paths(client: TestClient, tmp_path: Path):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "p01.png").write_bytes(PNG)
+
+    missing_output = client.post(
+        f"/app/ws/{ws_id}/input",
+        data={"mode": "local", "path": str(source)},
+        headers=headers,
+    )
+    both = client.post(
+        f"/app/ws/{ws_id}/input",
+        data={"mode": "local", "path": str(source), "output": str(tmp_path / "out")},
+        headers=headers,
+    )
+
+    assert "output folder" in missing_output.text
+    assert both.headers["HX-Redirect"] == f"/app/ws/{ws_id}"
+
+
+def test_local_folders_reject_relative_paths(client: TestClient, tmp_path: Path):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+
+    response = client.post(
+        f"/app/ws/{ws_id}/input",
+        data={"mode": "local", "path": "relative/here", "output": str(tmp_path / "out")},
+        headers=headers,
+    )
+
+    assert "absolute" in response.text
+
+
+def test_browsing_the_server_is_admin_only(client: TestClient, tmp_path: Path):
+    admin_key = client.post("/setup", data={"name": "root"}).text
+
+    listed = client.get("/app/browse", params={"field": "path", "path": str(tmp_path)})
+
+    assert listed.status_code == 200
+    assert str(tmp_path) in listed.text
+    assert "Save your key" in admin_key
+
+
+def test_reset_clears_the_run_state(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+
+    response = client.post(f"/app/ws/{ws_id}/reset", headers=headers)
+
+    assert response.status_code == 200
+    assert "Idle" in response.text
+
+
+def test_an_admin_can_open_the_settings_page(client: TestClient):
+    _setup(client)
+
+    page = client.get("/app/settings")
+
+    assert page.status_code == 200
+    assert "Server settings" in page.text

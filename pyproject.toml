@@ -58,7 +58,8 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.17.8",
     "pyrefly==1.5.3",
-    "types-defusedxml==0.7.0.20260504"
+    "types-defusedxml==0.7.0.20260504",
+    "httpx>=0.28",
 ]
 gui = ["PySide6>=6.7"]
 denoiser = [

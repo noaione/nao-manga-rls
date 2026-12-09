@@ -30,6 +30,7 @@ jobs:
           uv sync --locked --extra dev
           --extra denoiser --extra denoiser-ort
           --extra gui --extra vapoursynth --extra epub-render
+          --extra web
 
       - name: Install Qt runtime libraries
         run: |
