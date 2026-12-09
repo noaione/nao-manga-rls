@@ -729,6 +729,21 @@ async def cancel_run(run_id: str, request: Request, user: HtmlUser) -> Response:
     return await _render(request, run_fragment(_run_props(request, workspace, _db(request).get_run(str(run["id"])))))
 
 
+@router.post("/app/ws/{ws_id}/reset")
+async def reset_workspace(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    folder = _ws_dir(request, workspace)
+    _db(request).delete_runs(ws_id)
+    for child in ("runs", "output"):
+        shutil.rmtree(folder / child, ignore_errors=True)
+        (folder / child).mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(folder / "thumbs" / "output", ignore_errors=True)
+    body = await _render_component(request, run_fragment(_run_props(request, workspace)))
+    response = HTMLResponse(body)
+    response.headers["HX-Trigger"] = "pages-changed"
+    return response
+
+
 # MARK: Settings
 
 

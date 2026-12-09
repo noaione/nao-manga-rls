@@ -278,6 +278,13 @@ class Db:
 
         return self.one("SELECT * FROM runs WHERE id = ?", run_id)
 
+    def delete_runs(self, ws_id: str) -> int:
+        """Forget a workspace's runs; returns how many rows were removed."""
+
+        with self.connect() as conn:
+            cursor = conn.execute("DELETE FROM runs WHERE workspace_id = ?", (ws_id,))
+            return cursor.rowcount
+
     def list_runs(self, ws_id: str, limit: int = 20) -> list[sqlite3.Row]:
         """A workspace's recent runs, newest first."""
 

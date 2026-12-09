@@ -724,6 +724,16 @@ def run_fragment(props: RunProps) -> ComponentType:
         )
         if props.active
         else None,
+        html.button(
+            "Reset",
+            type="button",
+            class_="btn",
+            title="Clear the run log and the output folder",
+            hx_post=f"/app/ws/{ws_id}/reset",
+            hx_target="#run",
+            hx_swap="outerHTML",
+            hx_confirm="Clear the run result and the output folder?",
+        ),
     ]
     if progress is not None:
         completed, total = progress
