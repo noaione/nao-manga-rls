@@ -1253,6 +1253,81 @@ def settings_panel(props: SettingsProps) -> ComponentType:
     )
 
 
+# MARK: Export
+
+
+@dataclass(frozen=True, slots=True)
+class ExportProps:
+    workspace: sqlite3.Row
+    folder: str = ""
+    files: tuple[str, ...] = ()
+    message: str = ""
+    error: str = ""
+
+
+def export_panel(props: ExportProps) -> ComponentType:
+    ws_id = str(props.workspace["id"])
+    links = [html.li(html.a(name, href=f"/app/ws/{ws_id}/export/{name}")) for name in props.files]
+    return html.div(
+        html.div(html.h2("Export"), html.span("EPUB and PDF", class_="muted"), class_="panel-head"),
+        html.form(
+            html.div(
+                html.label("Title", for_="export-title"),
+                html.input_(type="text", name="title", value=props.folder, id="export-title", class_="control"),
+                class_="input-row",
+            ),
+            html.div(
+                html.label("From", for_="export-folder"),
+                html.select(
+                    html.option("Output", value="output", selected=XBool.true),
+                    html.option("Input", value="upload"),
+                    name="folder",
+                    id="export-folder",
+                    class_="control",
+                ),
+                class_="input-row",
+            ),
+            html.div(
+                html.button("Build EPUB", type="submit", name="action", value="epub", class_="btn primary"),
+                class_="row",
+            ),
+            class_="export-form",
+            hx_post=f"/app/ws/{ws_id}/export",
+            hx_target="#export",
+            hx_swap="outerHTML",
+            hx_encoding="multipart/form-data",
+        ),
+        html.form(
+            html.div(
+                html.label("PDF", for_="export-pdf"),
+                html.input_(type="file", name="pdf", id="export-pdf", accept="application/pdf,.pdf", class_="control"),
+                class_="input-row",
+            ),
+            html.div(
+                html.label("Wide factor", for_="export-factor"),
+                html.input_(
+                    type="number", name="factor", value="2", step="0.1", min="1", id="export-factor", class_="control"
+                ),
+                class_="input-row",
+            ),
+            html.div(
+                html.button("Widen cropped spreads", type="submit", name="action", value="pdf", class_="btn"),
+                class_="row",
+            ),
+            class_="export-form",
+            hx_post=f"/app/ws/{ws_id}/export",
+            hx_target="#export",
+            hx_swap="outerHTML",
+            hx_encoding="multipart/form-data",
+        ),
+        html.p(props.message, class_="ok") if props.message else None,
+        html.p(props.error, class_="error") if props.error else None,
+        html.ul(*links, class_="export-files") if links else html.p("Nothing exported yet.", class_="muted"),
+        id="export",
+        class_="panel export-panel",
+    )
+
+
 # MARK: Chapters
 
 

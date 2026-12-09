@@ -431,3 +431,22 @@ def test_a_graph_can_be_saved_and_loaded(client: TestClient):
     assert loaded.status_code == 200
     assert "node-posterize" in loaded.text
     assert "not a graph" in broken.text
+
+
+def test_the_export_page_builds_an_epub(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    root = Path(client.app.state.data) / "workspaces" / ws_id
+    (root / "output").mkdir(parents=True, exist_ok=True)
+    (root / "output" / "p01.png").write_bytes(PNG)
+
+    page = client.get(f"/app/ws/{ws_id}/export", headers=headers)
+    built = client.post(
+        f"/app/ws/{ws_id}/export",
+        data={"action": "epub", "title": "A Book", "folder": "output"},
+        headers=headers,
+    )
+
+    assert page.status_code == 200
+    assert "Built A Book.epub." in built.text
+    assert (root / "exports" / "A Book.epub").is_file()

@@ -33,6 +33,7 @@ import sqlite3
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -49,6 +50,7 @@ from .components import (
     BrowseProps,
     ChapterRow,
     ChaptersProps,
+    ExportProps,
     GraphProps,
     InputProps,
     PagesProps,
@@ -64,6 +66,7 @@ from .components import (
     auth_card,
     auth_page,
     chapters_panel,
+    export_panel,
     folder_browser,
     input_panel,
     pages_fragment,
@@ -75,13 +78,14 @@ from .components import (
     run_fragment,
     settings_panel,
 )
+from .export import build_epub, expand_pdf
 from .maintenance import dir_usage
 from .ops import action_catalog
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
 from .ops.base import resolve_page
 from .ops.graph import layout, parse_graph
 from .ops.registry import OPS_TABLE
-from .paths import BadPathError, check_name, is_image_name
+from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .release import ReleaseContext, apply_names, plan_rename, publish_named, strip_folder, tag_folder
 from .settings import WebSettings, save_settings
 from .storage import (
@@ -427,6 +431,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 hx_trigger="change",
             ),
             html.a("Chapters", href=f"/app/ws/{ws_id}/chapters", class_="btn"),
+            html.a("Export", href=f"/app/ws/{ws_id}/export", class_="btn"),
             html.a("Release", href=f"/app/ws/{ws_id}/release", class_="btn"),
             html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
         ]
@@ -1347,6 +1352,84 @@ async def chapters_action(ws_id: str, request: Request, user: HtmlUser) -> Respo
     form = dict(await request.form())
     props = _chapters_props(request, workspace, form, action=str(form.get("action", "")))
     return await _render(request, chapters_panel(props))
+
+
+# MARK: Export
+
+
+def _export_props(request: Request, workspace: sqlite3.Row, *, message: str = "", error: str = "") -> ExportProps:
+    exports = _ws_dir(request, workspace) / "exports"
+    files = sorted(entry.name for entry in exports.glob("*")) if exports.is_dir() else []
+    saved = json.loads(str(workspace["release"] or "{}")) if "release" in workspace.keys() else {}
+    context = ReleaseContext.from_dict(saved)
+    return ExportProps(
+        workspace=workspace,
+        folder=context.title or context.series or str(workspace["name"]),
+        files=tuple(files),
+        message=message,
+        error=error,
+    )
+
+
+def _do_export(request: Request, workspace: sqlite3.Row, form: dict[str, Any]) -> tuple[str, str]:
+    action = str(form.get("action", ""))
+    exports = _ws_dir(request, workspace) / "exports"
+    saved = json.loads(str(workspace["release"] or "{}")) if "release" in workspace.keys() else {}
+    context = ReleaseContext.from_dict(saved)
+    title = str(form.get("title") or context.title or context.series or str(workspace["name"]))
+    try:
+        if action == "epub":
+            folder = _media_dir(request, workspace, str(form.get("folder") or "output"))
+            target = exports / f"{_safe_file(title)}.epub"
+            build_epub(folder, target, title)
+            return f"Built {target.name}.", ""
+        if action == "pdf":
+            upload = form.get("pdf")
+            if not isinstance(upload, UploadFile) or not upload.filename:
+                return "", "Pick a PDF first."
+            source = exports / f"source-{uuid4().hex[:8]}.pdf"
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(upload.file.read())
+            target = exports / f"{source.stem}.fixed.pdf"
+            widened = expand_pdf(source, target, factor=float(form.get("factor") or 2.0))
+            source.unlink(missing_ok=True)
+            return f"Widened {widened} page(s); {target.name} is ready.", ""
+    except (OSError, ValueError) as exc:
+        return "", str(exc)
+    return "", "unknown export"
+
+
+def _safe_file(name: str) -> str:
+    cleaned = "".join(char for char in name if char.isalnum() or char in " ._-").strip()
+    return cleaned or "export"
+
+
+@router.get("/app/ws/{ws_id}/export")
+async def export_view(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    body = export_panel(_export_props(request, workspace))
+    return await _render(request, app_page(_app_props(request, user, workspace, body=body)))
+
+
+@router.post("/app/ws/{ws_id}/export")
+async def export_action(ws_id: str, request: Request, user: HtmlUser) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    form = dict(await request.form())
+    message, error = _do_export(request, workspace, form)
+    return await _render(request, export_panel(_export_props(request, workspace, message=message, error=error)))
+
+
+@router.get("/app/ws/{ws_id}/export/{name}")
+async def export_download(ws_id: str, name: str, request: Request, user: HtmlUser) -> FileResponse:
+    workspace = _workspace(request, user, ws_id)
+    exports = _ws_dir(request, workspace) / "exports"
+    try:
+        target = resolve_within(exports, check_name(name))
+    except BadPathError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not target.is_file():
+        raise HTTPException(404, "no such export")
+    return FileResponse(target, media_type="application/octet-stream", filename=target.name)
 
 
 # MARK: Release
