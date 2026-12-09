@@ -1286,30 +1286,33 @@ def _tool_head(section: str) -> ComponentType:
     return html.div(html.h2(section), html.a("\u2190 Tools", href="/tools", class_="btn tiny"), class_="panel-head")
 
 
-def _tool_input(label: str, name: str, value: str, placeholder: str = "") -> ComponentType:
-    return html.div(
-        html.label(label, for_=f"tool-{name}"),
-        html.div(
-            html.input_(
-                type="text",
-                name=name,
-                value=value,
-                placeholder=placeholder,
-                id=f"tool-{name}",
-                class_="control",
-            ),
-            html.button(
-                "Browse",
-                type="button",
-                class_="btn tiny",
-                hx_get=f"/app/browse?field={name}&path={value}",
-                hx_target="#folder-picker",
-                hx_swap="innerHTML",
-            ),
-            class_="tool-pick",
-        ),
-        class_="input-row",
+def _tool_input(label: str, name: str, value: str, placeholder: str = "", *, browse: bool = False) -> ComponentType:
+    field = html.input_(
+        type="text",
+        name=name,
+        value=value,
+        placeholder=placeholder,
+        id=f"tool-{name}",
+        class_="control",
     )
+    if browse:
+        return html.div(
+            html.label(label, for_=f"tool-{name}"),
+            html.div(
+                field,
+                html.button(
+                    "Browse",
+                    type="button",
+                    class_="btn tiny",
+                    hx_get=f"/app/browse?field={name}&path={value}",
+                    hx_target="#folder-picker",
+                    hx_swap="innerHTML",
+                ),
+                class_="tool-pick",
+            ),
+            class_="input-row",
+        )
+    return html.div(html.label(label, for_=f"tool-{name}"), field, class_="input-row")
 
 
 def _tool_table(rows: tuple[ToolRow, ...]) -> ComponentType:
@@ -1334,8 +1337,8 @@ def release_tool_panel(
     return html.div(
         _tool_head("Release"),
         html.form(
-            _tool_input("Folder", "folder", values.get("folder", ""), "/path/to/pages"),
-            _tool_input("Publish into", "target", values.get("target", ""), "/path/to/output"),
+            _tool_input("Folder", "folder", values.get("folder", ""), browse=True, placeholder="/path/to/pages"),
+            _tool_input("Publish into", "target", values.get("target", ""), browse=True, placeholder="/path/to/output"),
             _tool_input("Series", "series", values.get("series", ""), "Manga Title"),
             _tool_input("Title", "title", values.get("title", ""), "Optional subtitle"),
             _tool_input("Volume", "volume", values.get("volume", ""), "1"),
@@ -1355,13 +1358,14 @@ def release_tool_panel(
             ),
             class_="tool-form",
             hx_post="/tools/release",
-            hx_target="body",
-            hx_swap="none",
+            hx_target="#tool",
+            hx_swap="outerHTML",
         ),
         html.p(message, class_="ok") if message else None,
         html.p(error, class_="error") if error else None,
         preview,
         html.div(id="folder-picker"),
+        id="tool",
         class_="panel tools-panel",
     )
 
@@ -1396,10 +1400,11 @@ def chapters_tool_panel(
     return html.div(
         _tool_head("Chapters"),
         html.form(
-            _tool_input("Folder", "folder", values.get("folder", ""), "/path/to/pages"),
-            _tool_input("Split into", "target", values.get("target", ""), "/path/to/chapters"),
+            _tool_input("Folder", "folder", values.get("folder", ""), browse=True, placeholder="/path/to/pages"),
+            _tool_input("Split into", "target", values.get("target", ""), "/path/to/chapters", browse=True),
             html.input_(type="hidden", name="marks", value=",".join(str(mark) for mark in marks)),
             html.div(
+                html.button("Load pages", type="submit", name="action", value="load", class_="btn"),
                 html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
                 html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
                 class_="row chapter-actions",
@@ -1409,10 +1414,11 @@ def chapters_tool_panel(
             html.div(*items, class_="chapter-list"),
             class_="tool-form",
             hx_post="/tools/chapters",
-            hx_target="body",
-            hx_swap="none",
+            hx_target="#tool",
+            hx_swap="outerHTML",
         ),
         html.div(id="folder-picker"),
+        id="tool",
         class_="panel tools-panel",
     )
 
@@ -1434,20 +1440,20 @@ def epub_tool_panel(
     return html.div(
         _tool_head("EPUB"),
         html.form(
-            _tool_input("EPUB", "epub", values.get("epub", ""), "/path/to/book.epub"),
-            _tool_input("Render into", "target", values.get("target", ""), "/path/to/pages"),
+            _tool_input("EPUB", "epub", values.get("epub", ""), browse=True, placeholder="/path/to/book.epub"),
+            _tool_input("Render into", "target", values.get("target", ""), "/path/to/pages", browse=True),
             html.div(
                 html.button("Render pages", type="submit", name="action", value="render", class_="btn primary"),
                 class_="row",
             ),
             class_="tool-form",
             hx_post="/tools/epub",
-            hx_target="body",
-            hx_swap="none",
+            hx_target="#tool",
+            hx_swap="outerHTML",
         ),
         html.form(
-            _tool_input("Old EPUB", "old", values.get("old", ""), "/path/to/old.epub"),
-            _tool_input("New EPUB", "new", values.get("new", ""), "/path/to/new.epub"),
+            _tool_input("Old EPUB", "old", values.get("old", ""), browse=True, placeholder="/path/to/old.epub"),
+            _tool_input("New EPUB", "new", values.get("new", ""), browse=True, placeholder="/path/to/new.epub"),
             html.div(
                 html.button("Diff", type="submit", name="action", value="diff", class_="btn"),
                 html.label(html.input_(type="checkbox", name="strict"), " count metadata"),
@@ -1455,25 +1461,28 @@ def epub_tool_panel(
             ),
             class_="tool-form",
             hx_post="/tools/epub",
-            hx_target="body",
-            hx_swap="none",
+            hx_target="#tool",
+            hx_swap="outerHTML",
         ),
         html.form(
-            _tool_input("PDF", "pdf", values.get("pdf", ""), "/path/to/book.pdf"),
-            _tool_input("Fixed copy", "pdf_target", values.get("pdf_target", ""), "/path/to/fixed.pdf"),
+            _tool_input("PDF", "pdf", values.get("pdf", ""), browse=True, placeholder="/path/to/book.pdf"),
+            _tool_input(
+                "Fixed copy", "pdf_target", values.get("pdf_target", ""), browse=True, placeholder="/path/to/fixed.pdf"
+            ),
             html.div(
                 html.button("Widen cropped spreads", type="submit", name="action", value="pdf", class_="btn"),
                 class_="row",
             ),
             class_="tool-form",
             hx_post="/tools/epub",
-            hx_target="body",
-            hx_swap="none",
+            hx_target="#tool",
+            hx_swap="outerHTML",
         ),
         html.p(message, class_="ok") if message else None,
         html.p(error, class_="error") if error else None,
         detail,
         html.div(id="folder-picker"),
+        id="tool",
         class_="panel tools-panel",
     )
 

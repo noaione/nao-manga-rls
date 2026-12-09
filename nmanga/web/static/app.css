@@ -1228,49 +1228,6 @@ html.preview-open body {
   }
 }
 
-.chapters-panel .chapter-actions {
-  display: flex;
-  gap: 0.35rem;
-  padding: 0.5rem 0.75rem;
-}
-
-.chapter-list {
-  display: grid;
-  gap: 0.25rem;
-  padding: 0.5rem 0.75rem;
-}
-
-.chapter-row {
-  display: grid;
-  grid-template-columns: 2rem 3rem 1fr auto;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.2rem 0.3rem;
-  border-radius: var(--radius);
-
-  &.marked {
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-  }
-  & img {
-    width: 3rem;
-    height: auto;
-    border-radius: 3px;
-  }
-}
-
-.chapter-index {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-
-.chapter-name {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 0.8rem;
-}
-
 .graph-import {
   width: 4.6rem;
   font-size: 0.68rem;
