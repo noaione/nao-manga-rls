@@ -194,7 +194,7 @@ def auth_card(props: AuthProps) -> ComponentType:
 
 
 def auth_page(props: AuthProps) -> Component:
-    return base_page("nmanga web", html.div(auth_card(props), id="view"))
+    return base_page("nmanga web", html.div(auth_card(props), id="view", class_="auth"))
 
 
 # MARK: Shell
