@@ -311,6 +311,98 @@ def encode_jxl_bytes(
     return _stamp_jxl_provenance(data, distance=resolved, effort=effort)
 
 
+def encode_avif_bytes(
+    image: gambaran.Image,
+    *,
+    encoder: str = "libaom",
+    quality: int = 60,
+    speed: int = 6,
+    maroontree_speed: str = "medium",
+    chroma: str = "420",
+    threads: int = 1,
+) -> bytes:
+    """
+    Encode an image into AVIF with one of the two AV1 encoders.
+
+    :param image: The image to encode
+    :param encoder: `libaom` or `maroontree`
+    :param quality: Quality, 1 to 100
+    :param speed: libaom speed, 0 (slowest) to 10 (fastest)
+    :param maroontree_speed: maroontree's own speed name
+    :param chroma: Chroma subsampling, `420`, `422` or `444`
+    :param threads: How many encoder threads one page may use
+    :return: The encoded AVIF
+    """
+
+    name = "maroontree" if encoder == "maroontree" else "libaom"
+    options: dict[str, Any] = {"quality": quality, "chroma": chroma, "threads": max(0, threads)}
+    if name == "maroontree":
+        options["speed"] = maroontree_speed
+    else:
+        options["speed"] = speed
+    return lukisan.encode(_encodable(image, name), name, **options)
+
+
+def encode_webp_bytes(
+    image: gambaran.Image,
+    *,
+    quality: int = 80,
+    lossless: bool = False,
+    method: int = 4,
+    preset: str = "default",
+    alpha_quality: int = 100,
+) -> bytes:
+    """
+    Encode an image into WebP with libwebp.
+
+    :param image: The image to encode
+    :param quality: Quality, 0 to 100
+    :param lossless: Encode losslessly instead
+    :param method: Compression method, 0 (fastest) to 6 (slowest, smallest)
+    :param preset: libwebp preset name
+    :param alpha_quality: Quality kept in the alpha plane, 0 to 100
+    :return: The encoded WebP
+    """
+
+    return lukisan.encode(
+        _encodable(image, "webp"),
+        "webp",
+        quality=quality,
+        lossless=lossless,
+        method=method,
+        preset=preset,
+        alpha_quality=alpha_quality,
+    )
+
+
+def encode_png_bytes(
+    image: gambaran.Image,
+    *,
+    compression: int = 9,
+    filter: str = "adaptive",
+    ultra_fast: bool = False,
+) -> bytes:
+    """
+    Encode an image into PNG.
+
+    :param image: The image to encode
+    :param compression: Deflate level, 0 to 9
+    :param filter: The row filter strategy
+    :param ultra_fast: Trade size for speed
+    :return: The encoded PNG
+    """
+
+    if image.mode == "P":
+        return _indexed_png(image, compression=compression)
+    return lukisan.encode(
+        _encodable(image, "png"),
+        "png",
+        compression=compression,
+        filter=filter,
+        ultra_fast=ultra_fast,
+    )
+
+
 def save_image(
     image: gambaran.Image,
     destination: Path,

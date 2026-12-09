@@ -91,6 +91,9 @@ def test_catalog_carries_arity_and_schema():
         "force_gray",
         "jpegify",
         "jxlify",
+        "avifify",
+        "webpify",
+        "pngify",
         "optimize",
         "color_detect",
         "merge",
@@ -392,3 +395,35 @@ def test_a_plain_folder_keeps_its_page_id_through_a_step(tmp_path: Path):
     assert [entry.name for entry in after] == ["p01.jpg", "p02.jpg"]
     for entry in after:
         assert resolve_page(folder, entry.id) == entry.path
+
+
+@pytest.mark.parametrize(
+    ("kind", "extension"),
+    [
+        ("avifify", ".avif"),
+        ("webpify", ".webp"),
+        ("pngify", ".png"),
+    ],
+)
+def test_the_new_encoders_write_their_format(tmp_path: Path, kind: str, extension: str):
+    folder, _ = _run(tmp_path, [{"kind": kind, "values": {}}])
+
+    entries = page_entries(folder)
+    assert [entry.name.rsplit(".", 1)[-1] for entry in entries] == [extension.lstrip(".")] * 3
+    assert open_image(entries[0].path).width == 120
+
+
+def test_avif_can_use_either_encoder(tmp_path: Path):
+    for encoder in ("libaom", "maroontree"):
+        folder, _ = _run(tmp_path / encoder, [{"kind": "avifify", "values": {"encoder": encoder}}])
+        assert open_image(page_entries(folder)[0].path).width == 120
+
+
+def test_the_encode_titles_match_the_cli_names():
+    catalog = {entry["kind"]: entry for entry in action_catalog()}
+
+    assert catalog["jpegify"]["title"] == "JPEGify"
+    assert catalog["jxlify"]["title"] == "JXLify"
+    assert catalog["avifify"]["title"] == "AVIFify"
+    assert catalog["webpify"]["title"] == "WEBPify"
+    assert catalog["pngify"]["title"] == "PNGify"

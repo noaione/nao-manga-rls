@@ -27,6 +27,7 @@
 - Web UI export — an EPUB built from a folder, and the wide-page PDF fix for spreads cropped narrower than their media box
 - Web UI run history — the last thirty runs with their state, step count, target node and log, and a way to put an old run's graph back; the pages and snapshots are gone, and the page says so
 - Web UI graph editing — undo and redo (buttons or `ctrl+z` / `ctrl+shift+z`), duplicating a node, and saving/loading the graph as JSON so a layout can be reused
+- Web UI encoders — `Encode JPEG`/`Encode JPEG XL` are now JPEGify/JXLify, joined by AVIFify (libaom or maroontree), WEBPify (libwebp) and PNGify, so a run can deliver AVIF, WebP or PNG without leaving the graph
 - Web UI preview page box — the frame follows the page on screen, so flipping to a portrait input inside a wide output no longer squeezes it into the output's aspect
 - Web UI preview scroll lock — opening a page locks the page behind it and closing it restores the scroll position, so the full-screen viewer no longer scrolls the workspace underneath
 - Web UI modules — the shell scripts are split into ES modules under `static/js/` (canvas, pages, input, preview), so one part can change without reading the whole file
