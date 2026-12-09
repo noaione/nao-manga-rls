@@ -96,10 +96,23 @@ def _graph_column(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE workspaces ADD COLUMN graph TEXT NOT NULL DEFAULT ''")
 
 
+def _local_input(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}
+    if "input_mode" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN input_mode TEXT NOT NULL DEFAULT 'upload'")
+    if "input_path" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN input_path TEXT NOT NULL DEFAULT ''")
+    if "input_recursive" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN input_recursive INTEGER NOT NULL DEFAULT 0")
+    if "output_path" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN output_path TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial schema", _initial),
     Migration(2, "pipeline draft", _pipeline_draft),
     Migration(3, "graph", _graph_column),
+    Migration(4, "local input", _local_input),
 )
 
 

@@ -8,6 +8,8 @@
 - Web schema migrations — versioned migrations tracked in `PRAGMA user_version`, so an existing Web UI database upgrades in place instead of being recreated
 - Web UI op chain — steps are image-in/image-out ops rather than orchestrator actions, so a run is a plain page-by-page chain; autolevel reads every page's peak first and reuses the book's peak, which is the only op that needs a prepass
 - Web UI node graph — the chain became a graph with per-edge folders, so `color_detect` can split pages into gray and color branches that run different ops and merge back; nodes are dragged into place and wired by dragging from an output onto an input
+- Web UI local folders — a workspace can read a folder on the server instead of uploads, writing to an output folder you name; with recursion each subfolder is its own volume, so a series tree is processed in one run
+- Web UI canvas — pan, wheel/button zoom with fit, draggable nodes with saved positions, and palette ops dropped straight onto the canvas
 
 **Changes**
 - Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host

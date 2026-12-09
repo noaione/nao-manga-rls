@@ -44,6 +44,7 @@ from .components import (
     AppProps,
     AuthProps,
     GraphProps,
+    InputProps,
     PagesProps,
     PreviewProps,
     RunProps,
@@ -54,6 +55,7 @@ from .components import (
     app_page,
     auth_card,
     auth_page,
+    input_panel,
     pages_fragment,
     pages_panel,
     pipeline_panel,
@@ -70,6 +72,7 @@ from .ops.registry import OPS_TABLE
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .settings import WebSettings, save_settings
 from .storage import extract_archive, list_pages, make_thumb, receive_upload, validate_folder
+from .volumes import resolve_volumes, validate_local_folder
 
 router = APIRouter()
 
@@ -256,11 +259,41 @@ def _run_props(
     return RunProps(workspace=workspace, run=run, events=events, active=active, error=error)
 
 
+def _volume_list(request: Request, workspace: sqlite3.Row) -> list[tuple[str, int, int]]:
+    config = _db(request).get_input(str(workspace["id"]))
+    volumes = resolve_volumes(_db(request), workspace, _data(request))
+    out_root = Path(str(config["output"])) if config["output"] else None
+    rows: list[tuple[str, int, int]] = []
+    for name, folder in volumes:
+        target = (out_root / name) if out_root is not None and name else out_root
+        produced = len(list_pages(target)) if target is not None else 0
+        rows.append((name, len(list_pages(folder)), produced))
+    return rows
+
+
+def _input_props(request: Request, workspace: sqlite3.Row, user: sqlite3.Row, error: str | None = None) -> InputProps:
+    config = _db(request).get_input(str(workspace["id"]))
+    volumes = _volume_list(request, workspace) if config["mode"] == "local" else []
+    return InputProps(
+        workspace=workspace,
+        config=config,
+        volumes=volumes,
+        is_admin=bool(user["is_admin"]),
+        error=error,
+    )
+
+
 def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
     ws_id = str(workspace["id"])
-    topbar = html.header(
-        html.h1(str(workspace["name"])),
-        html.div(
+    user = _optional_user(request)
+    if user is None:
+        raise HTTPException(401, "not logged in")
+    config = _db(request).get_input(ws_id)
+    local = config["mode"] == "local"
+
+    actions: list[ComponentType] = []
+    if not local:
+        actions = [
             html.label("Upload", for_="file-input", class_="btn"),
             html.input_(
                 id="file-input",
@@ -275,10 +308,22 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
                 hx_trigger="change",
             ),
             html.a("Download", href=f"/api/ws/{ws_id}/download", class_="btn"),
-            class_="top-actions",
-        ),
+        ]
+    topbar = html.header(
+        html.h1(str(workspace["name"])),
+        html.div(*actions, class_="top-actions"),
         class_="topbar",
     )
+
+    if local:
+        # Local folders are read and written on this machine, so there is nothing to upload,
+        # download or preview here; the input panel lists each volume and its output count.
+        return html.div(
+            topbar,
+            input_panel(_input_props(request, workspace, user)),
+            html.div(_graph_component(request, workspace), class_="workspace"),
+        )
+
     analysis = analysis_panel(
         AnalysisProps(
             workspace=workspace,
@@ -289,6 +334,7 @@ def _workspace_body(request: Request, workspace: sqlite3.Row) -> ComponentType:
     )
     return html.div(
         topbar,
+        input_panel(_input_props(request, workspace, user)),
         html.div(
             _graph_component(request, workspace),
             pages_panel(_pages_props(request, workspace)),
@@ -659,7 +705,14 @@ async def pipeline_view(ws_id: str, request: Request, user: HtmlUser) -> Respons
 
 
 @router.post("/app/ws/{ws_id}/pipeline/add")
-async def pipeline_add(ws_id: str, request: Request, user: HtmlUser, kind: Annotated[str, Form()]) -> Response:
+async def pipeline_add(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    kind: Annotated[str, Form()],
+    x: Annotated[float | None, Form()] = None,
+    y: Annotated[float | None, Form()] = None,
+) -> Response:
     workspace = _workspace(request, user, ws_id)
     catalog = _catalog()
     if kind not in catalog:
@@ -668,8 +721,9 @@ async def pipeline_add(ws_id: str, request: Request, user: HtmlUser, kind: Annot
     node_id = f"n{max(len(graph.get('nodes', [])), 1)}"
     while _node(graph, node_id) is not None:
         node_id = f"{node_id}x"
-    positions = layout(parse_graph(graph, OPS_TABLE, strict=False), OPS_TABLE) if graph.get("nodes") else {}
-    x, y = _free_spot(graph, positions)
+    if x is None or y is None:
+        positions = layout(parse_graph(graph, OPS_TABLE, strict=False), OPS_TABLE) if graph.get("nodes") else {}
+        x, y = _free_spot(graph, positions)
     graph.setdefault("nodes", []).append({
         "id": node_id,
         "kind": kind,
@@ -786,6 +840,54 @@ async def pipeline_node(ws_id: str, request: Request, user: HtmlUser) -> Respons
     entry["values"] = values
     _save(request, ws_id, graph)
     return await _render(request, _graph_component(request, workspace))
+
+
+def _validate_output_folder(raw: str, source: Path) -> Path:
+    """Resolve the output folder, which may not exist yet but must not be the input."""
+
+    if not raw.strip():
+        raise ValueError("set an output folder; local runs write there")
+    target = Path(raw.strip()).expanduser()
+    if not target.is_absolute():
+        raise ValueError("use an absolute output path")
+    if target.exists() and not target.is_dir():
+        raise ValueError(f"{target} is not a folder")
+    resolved = target.resolve()
+    if resolved == source:
+        raise ValueError("the output folder must differ from the input folder")
+    return resolved
+
+
+@router.post("/app/ws/{ws_id}/input")
+async def set_input(
+    ws_id: str,
+    request: Request,
+    user: HtmlUser,
+    mode: Annotated[str, Form()] = "upload",
+    path: Annotated[str, Form()] = "",
+    output: Annotated[str, Form()] = "",
+    recursive: Annotated[bool, Form()] = False,
+) -> Response:
+    workspace = _workspace(request, user, ws_id)
+    error: str | None = None
+    if mode == "local":
+        if not bool(user["is_admin"]):
+            error = "only an admin can use local folders"
+        else:
+            try:
+                folder = await asyncio.to_thread(validate_local_folder, path)
+                target = await asyncio.to_thread(_validate_output_folder, output, folder)
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                _db(request).set_input(ws_id, "local", str(folder), recursive, str(target))
+                # The shell differs per mode (upload controls, pages, analyze), so reload it.
+                return _redirect(f"/app/ws/{ws_id}")
+    else:
+        _db(request).set_input(ws_id, "upload", "", False, "")
+        return _redirect(f"/app/ws/{ws_id}")
+    props = _input_props(request, workspace, user, error)
+    return await _render(request, input_panel(props))
 
 
 # MARK: Runs

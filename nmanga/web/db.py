@@ -231,6 +231,36 @@ class Db:
 
         return self.one("SELECT * FROM workspaces WHERE id = ?", ws_id)
 
+    def get_input(self, ws_id: str) -> dict[str, Any]:
+        """Where the workspace reads its pages from."""
+
+        row = self.one(
+            "SELECT input_mode, input_path, input_recursive, output_path FROM workspaces WHERE id = ?",
+            ws_id,
+        )
+        if row is None:
+            return {"mode": "upload", "path": "", "recursive": False, "output": ""}
+        return {
+            "mode": str(row["input_mode"]),
+            "path": str(row["input_path"]),
+            "recursive": bool(row["input_recursive"]),
+            "output": str(row["output_path"]),
+        }
+
+    def set_input(self, ws_id: str, mode: str, path: str, recursive: bool, output: str = "") -> None:
+        """Point the workspace at local folders, or back at its uploads."""
+
+        self.run(
+            "UPDATE workspaces SET input_mode = ?, input_path = ?, input_recursive = ?, output_path = ?, "
+            "updated = ? WHERE id = ?",
+            mode,
+            path,
+            int(recursive),
+            output,
+            time.time(),
+            ws_id,
+        )
+
     def get_graph(self, ws_id: str) -> dict[str, Any]:
         """The workspace's node graph, built from a legacy step list when it has none."""
 
