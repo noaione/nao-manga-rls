@@ -660,9 +660,45 @@ async def preview(
                 step=step,
                 previous=previous,
                 following=following,
+                sources=_preview_sources(request, workspace, props),
             )
         ),
     )
+
+
+def _preview_sources(
+    request: Request, workspace: sqlite3.Row, props: PreviewProps
+) -> tuple[tuple[str, str, bool], ...]:
+    """Every folder holding this page, so the viewer can jump from the upload to any step."""
+
+    ws_id = str(workspace["id"])
+    peer_folder = _upload_peer(request, workspace, props.volume)
+    uploads = {page["name"].rsplit(".", 1)[0].lower(): page["name"] for page in list_pages(peer_folder)}
+    candidates: list[tuple[str, str, str, str]] = [("upload", "Input", "", "")]
+    for name, label in _step_entries(request, workspace, props.volume):
+        candidates.append(("step", label, name, name))
+    output_folder = _ws_dir(request, workspace) / "output"
+    candidates.append(("output", "Output", "", ""))
+    lower = props.name.rsplit(".", 1)[0].lower()
+    sources: list[tuple[str, str, bool]] = []
+    for kind, label, step, _ in candidates:
+        if kind == "upload":
+            present = lower in uploads
+            page_name = uploads.get(lower, props.name)
+        elif kind == "output":
+            present = (output_folder / props.name).is_file()
+            page_name = props.name
+        else:
+            present = (_ws_dir(request, workspace) / "steps" / step / props.name).is_file()
+            page_name = props.name
+        if not present:
+            continue
+        base = {"kind": kind, "volume": props.volume, "step": step, "name": page_name}
+        base["before"] = uploads.get(lower, "") if kind != "upload" else ""
+        url = f"/app/ws/{ws_id}/preview?{urlencode(base)}"
+        active = kind == props.kind and step == props.step
+        sources.append((label, url, active))
+    return tuple(sources)
 
 
 def _preview_neighbours(request: Request, workspace: sqlite3.Row, props: PreviewProps) -> tuple[str, str]:

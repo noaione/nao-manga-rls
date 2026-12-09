@@ -122,6 +122,9 @@ function clampPan(ui, state, zoom) {
 function applyView(ui, state) {
   const primary = shown(state);
   if (!primary) return;
+  const box = stageBox(ui);
+  // A swap can render the new modal before the stage has a size; a bogus transform sticks.
+  if (!box.width || !box.height) return;
   const zoom = zoomOf(ui, state);
   clampPan(ui, state, zoom);
   const width = primary.width * zoom;
@@ -233,7 +236,6 @@ function pageTo(url) {
   carry = current
     ? {
         zoom: current.state.zoom,
-        pan: { ...current.state.pan },
         reveal: current.state.reveal,
         side: current.state.side,
         mode: current.state.mode,
@@ -377,6 +379,13 @@ function bind() {
     if (!model.bitmaps.before) return;
     setSide(view, model, model.side === "after" ? "before" : "after");
   });
+  ui.sources = [...root.querySelectorAll(".preview-source")];
+  for (const chip of ui.sources) {
+    chip.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (!chip.classList.contains("on")) pageTo(chip.dataset.url);
+    });
+  }
   ui.previous.addEventListener("click", () => pageTo(state.previous));
   ui.next.addEventListener("click", () => pageTo(state.following));
   ui.close.addEventListener("click", closePreview);
@@ -460,7 +469,7 @@ async function load(ui, state) {
   if (!current) return;
   if (carry) {
     state.zoom = carry.zoom;
-    state.pan = { ...carry.pan };
+    state.pan = { x: 0, y: 0 };
     state.reveal = carry.reveal;
     state.side = carry.side;
     setComparing(ui, state, carry.mode === "slider" && Boolean(state.bitmaps.before));
@@ -471,6 +480,7 @@ async function load(ui, state) {
   ui.observer.observe(ui.stage);
   state.pan = { x: 0, y: 0 };
   render(ui, state);
+  requestAnimationFrame(() => render(ui, state));
   watchDensity();
 }
 
@@ -503,6 +513,12 @@ export function initPreview() {
     } else if (event.key === "s" && state.bitmaps.before) {
       setComparing(ui, state, false);
       setSide(ui, state, state.side === "after" ? "before" : "after");
+    } else if (event.key === "{" || event.key === "}") {
+      const chips = [...document.querySelectorAll(".preview-source")];
+      const index = chips.findIndex((chip) => chip.classList.contains("on"));
+      const step = event.key === "{" ? -1 : 1;
+      const target = chips[index + step];
+      if (target) pageTo(target.dataset.url);
     } else if (event.key === "[" || event.key === "ArrowLeft") {
       pageTo(state.previous);
     } else if (event.key === "]" || event.key === "ArrowRight") {

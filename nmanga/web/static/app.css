@@ -1133,6 +1133,49 @@ html.preview-open body {
     opacity: 0.4;
   }
 }
-.source-select {
-  max-width: 9.5rem;
+/* One look for the two pickers in the pages panel, instead of the platform dropdown. */
+.source-select,
+.volume-select {
+  appearance: none;
+  max-width: 10rem;
+  padding: 0.22rem 1.5rem 0.22rem 0.55rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background-color: var(--bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9a93' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 0.65rem;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--accent);
+  }
+}
+
+.preview-sources {
+  display: flex;
+  gap: 0.25rem;
+  margin-right: 0.25rem;
+
+  & a {
+    padding: 0.05rem 0.45rem;
+    border: 1px solid #3a3d42;
+    border-radius: 999px;
+    color: #b9bcc2;
+    font-size: 0.72rem;
+    text-decoration: none;
+  }
+  & a:hover {
+    border-color: #6aa7e8;
+    color: #f0f0ec;
+  }
+  & a.on {
+    border-color: #6aa7e8;
+    background: #1b2a3a;
+    color: #f0f0ec;
+  }
 }
