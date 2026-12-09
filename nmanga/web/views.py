@@ -72,6 +72,7 @@ from .components import (
     input_panel,
     pages_fragment,
     pages_panel,
+    pdf_tool_panel,
     pipeline_panel,
     preview_modal,
     release_tool_panel,
@@ -1461,11 +1462,6 @@ async def epub_tool_run(request: Request, user: HtmlUser) -> Response:
             target = clean_output(_tool_folder(str(form.get("target", "")), must_exist=False))
             written = epub_render(source, target)
             message = f"Rendered {written} page(s) into {target}."
-        elif action == "pdf":
-            source = _tool_folder(str(form.get("pdf", "")))
-            target = _tool_folder(str(form.get("pdf_target", "")), must_exist=False)
-            widened = expand_pdf(source, target)
-            message = f"Widened {widened} page(s) into {target}."
         elif action == "diff":
             old = _tool_folder(str(form.get("old", "")))
             new = _tool_folder(str(form.get("new", "")))
@@ -1481,6 +1477,28 @@ async def epub_tool_run(request: Request, user: HtmlUser) -> Response:
     except (HTTPException, ToolError, ValueError, OSError) as exc:
         error = _tool_reason(exc)
     return await _render(request, epub_tool_panel(_tool_values(form), rows, message=message, error=error))
+
+
+@router.get("/tools/pdf")
+async def pdf_tool(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    body = pdf_tool_panel({})
+    return await _render(request, app_page(_tools_app(request, user, body)))
+
+
+@router.post("/tools/pdf")
+async def pdf_tool_run(request: Request, user: HtmlUser) -> Response:
+    _admin(user)
+    form = dict(await request.form())
+    message = error = ""
+    try:
+        source = _tool_folder(str(form.get("pdf", "")))
+        target = _tool_folder(str(form.get("pdf_target", "")), must_exist=False)
+        widened = expand_pdf(source, target)
+        message = f"Widened {widened} page(s) into {target}."
+    except (HTTPException, ToolError, ValueError, OSError) as exc:
+        error = _tool_reason(exc)
+    return await _render(request, pdf_tool_panel(_tool_values(form), message=message, error=error))
 
 
 # MARK: History

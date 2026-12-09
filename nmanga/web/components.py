@@ -1272,6 +1272,7 @@ def tools_index() -> ComponentType:
             ("/tools/release", "Release", "Name a folder's pages, publish them under those names, tag or strip."),
             ("/tools/chapters", "Chapters", "Mark where chapters start and split the folder into one per chapter."),
             ("/tools/epub", "EPUB", "Render an EPUB into pages, or diff two EPUBs."),
+            ("/tools/pdf", "PDF", "Widen the spreads a PDF was cropped down to."),
         )
     ]
     return html.div(
@@ -1378,40 +1379,51 @@ def chapters_tool_panel(
     message: str = "",
     error: str = "",
 ) -> ComponentType:
+    numbers = {mark: number for number, mark in enumerate(marks, start=1)}
     items: list[ComponentType] = []
-    for row in rows:
-        thumb = urlencode({"path": values.get("folder", ""), "page": row.page_id, "size": 96})
+    for position, row in enumerate(rows, start=1):
+        thumb = urlencode({"path": values.get("folder", ""), "page": row.page_id, "size": 128})
+        if position > 1:
+            # The gap between two pages is where a chapter boundary lives, so it is a control.
+            items.append(
+                html.button(
+                    html.span("\u2502", class_="break-mark"),
+                    type="submit",
+                    name="action",
+                    value=f"toggle:{position}",
+                    class_="chapter-break" + (" on" if row.starts else ""),
+                    title="End the chapter before this page" if row.starts else "Start a chapter at this page",
+                )
+            )
         items.append(
             html.div(
                 html.span(f"{row.index:02d}", class_="chapter-index"),
-                html.img(src=f"/tools/thumb?{thumb}", alt=row.name),
+                html.img(src=f"/tools/thumb?{thumb}", alt=row.name, loading="lazy"),
                 html.span(row.name, class_="chapter-name"),
-                html.button(
-                    "Starts here" if row.starts else "Mark start",
-                    type="submit",
-                    name="action",
-                    value=f"toggle:{row.index}",
-                    class_="btn tiny on" if row.starts else "btn tiny",
-                    disabled=XBool.true if row.index == 1 else XBool.false,
-                ),
-                class_="chapter-row" + (" marked" if row.starts else ""),
+                html.span(f"Chapter {numbers[row.index]:02d}", class_="chapter-badge")
+                if row.starts and row.index in numbers
+                else None,
+                class_="chapter-card" + (" starts" if row.starts else ""),
+                title=row.name,
             )
         )
+    summary = ", ".join(f"{number}: {first}\u2013{last}" for number, first, last in _ranges(marks, len(rows)))
     return html.div(
         _tool_head("Chapters"),
         html.form(
-            _tool_input("Folder", "folder", values.get("folder", ""), browse=True, placeholder="/path/to/pages"),
+            _tool_input("Folder", "folder", values.get("folder", ""), "/path/to/pages", browse=True),
             _tool_input("Split into", "target", values.get("target", ""), "/path/to/chapters", browse=True),
             html.input_(type="hidden", name="marks", value=",".join(str(mark) for mark in marks)),
             html.div(
                 html.button("Load pages", type="submit", name="action", value="load", class_="btn"),
                 html.button("Split into folders", type="submit", name="action", value="split", class_="btn primary"),
                 html.button("Clear marks", type="submit", name="action", value="clear", class_="btn"),
+                html.span(summary or "click between two pages to start a chapter", class_="muted chapter-summary"),
                 class_="row chapter-actions",
             ),
             html.p(message, class_="ok") if message else None,
             html.p(error, class_="error") if error else None,
-            html.div(*items, class_="chapter-list"),
+            html.div(*items, class_="chapter-strip"),
             class_="tool-form",
             hx_post="/tools/chapters",
             hx_target="#tool",
@@ -1421,6 +1433,15 @@ def chapters_tool_panel(
         id="tool",
         class_="panel tools-panel",
     )
+
+
+def _ranges(marks: tuple[int, ...], total: int) -> list[tuple[int, int, int]]:
+    starts = sorted({mark for mark in marks if 1 <= mark <= max(total, 1)} | {1}) if total else []
+    ranges: list[tuple[int, int, int]] = []
+    for number, first in enumerate(starts, start=1):
+        last = starts[number] - 1 if number < len(starts) else total
+        ranges.append((number, first, last))
+    return ranges
 
 
 def epub_tool_panel(
@@ -1464,23 +1485,34 @@ def epub_tool_panel(
             hx_target="#tool",
             hx_swap="outerHTML",
         ),
+        html.p(message, class_="ok") if message else None,
+        html.p(error, class_="error") if error else None,
+        detail,
+        html.div(id="folder-picker"),
+        id="tool",
+        class_="panel tools-panel",
+    )
+
+
+def pdf_tool_panel(values: dict[str, str], *, message: str = "", error: str = "") -> ComponentType:
+    return html.div(
+        _tool_head("PDF"),
         html.form(
             _tool_input("PDF", "pdf", values.get("pdf", ""), browse=True, placeholder="/path/to/book.pdf"),
             _tool_input(
                 "Fixed copy", "pdf_target", values.get("pdf_target", ""), browse=True, placeholder="/path/to/fixed.pdf"
             ),
             html.div(
-                html.button("Widen cropped spreads", type="submit", name="action", value="pdf", class_="btn"),
+                html.button("Widen cropped spreads", type="submit", name="action", value="pdf", class_="btn primary"),
                 class_="row",
             ),
             class_="tool-form",
-            hx_post="/tools/epub",
+            hx_post="/tools/pdf",
             hx_target="#tool",
             hx_swap="outerHTML",
         ),
         html.p(message, class_="ok") if message else None,
         html.p(error, class_="error") if error else None,
-        detail,
         html.div(id="folder-picker"),
         id="tool",
         class_="panel tools-panel",

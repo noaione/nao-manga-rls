@@ -467,6 +467,8 @@ def test_the_chapters_tool_marks_and_splits(client: TestClient, tmp_path: Path):
         headers=headers,
     )
 
-    assert "Starts here" in marked.text
+    # The boundary is the control between two cards; a chapter start carries a badge.
+    assert "chapter-break on" in marked.text
+    assert "Chapter 02" in marked.text
     assert "Wrote 2 chapter folder(s)" in split.text
     assert (target / "02").is_dir()
