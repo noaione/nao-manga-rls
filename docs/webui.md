@@ -49,7 +49,7 @@ context, so the UI can render it as a card, a form, or a pipeline node.
 | Panel | Commands | What the WebUI adds |
 | --- | --- | --- |
 | Analyze | `analyze-peaks`, `analyze-shades`, `lookup`, `calc` | Page sizes, non-gray, broken-page and color reports for the selected folder; Color uses the goresan pack from `--color-model`. |
-| Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak), posterize, deblur, rescale, grayscale, encoders and optimize. |
+| Auto Processing | `orchestra`, `autolevel2`, `autolevel3`, `autoposterize` | The op chain editor: autolevel (with the book peak) or a manual level, posterize, deblur, rescale, grayscale, encoders and optimize. |
 | ML Processing | `ort`, `torch`, `umzi` | Model conversion (`to-fp16`, `to-onnx`, `to-ummodel`), `backends`, ad-hoc `infer`/`peek`; admin-gated and long-running. |
 | Archive Processing | `epub`, `pdf` | The EPUB tool renders a spine into pages and diffs two books; the PDF tool widens cropped spreads; `extract`/`merge-images` stay CLI-only. |
 | Release Management | `releases`, `releasesch`, `tag`, `rawtag`, `strip`, `shiftname`, `timewizard` | The Release page holds the fields and does the renaming, tagging and stripping; `releases`/`timewizard` stay CLI-only. |
@@ -139,6 +139,7 @@ other op skips it, so nothing pays for a bulk pass it does not need.
 | Op | Arity | Notes |
 | --- | --- | --- |
 | `autolevel` | 1 → 1 (+ prepass) | book peak, peak offset, skip-white, optional grayscale |
+| `manual_level` | 1 → 1 | fixed black and white points plus gamma, the same on every page |
 | `posterize` | 1 → 1 | automatic bit depth or a fixed one, PNG out |
 | `deblur` | 1 → 1 | goresan `deblur`: deconvolution or edge-masked sharpening, radius, strength, iterations, threshold, overshoot |
 | `rescale` | 1 → 1 | mode + kernel, reuses `nmanga.resizer` |
@@ -407,6 +408,10 @@ Known gaps, none of them blocking work today:
   `/app/ws/<id>/history`.
 - **Nothing warns before the TTL sweep deletes a workspace.** `cleanup_expired` drops a workspace left
   idle for longer than the setting; the workspace header could say when that lands.
+- **No ML op in the graph.** Denoise and upscale have an admin-only panel (`ort`, `torch`, `umzi`), but
+  they are not ops, so a run cannot denoise a page: they fit the same contract with the session built
+  in `prepare()`, and until then the whole ML path is unverified here, since there is no model file or
+  GPU to test one with.
 
 ## Out of scope for v1
 

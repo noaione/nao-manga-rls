@@ -86,6 +86,7 @@ def test_catalog_carries_arity_and_schema():
 
     assert set(catalog) == {
         "autolevel",
+        "manual_level",
         "posterize",
         "deblur",
         "rescale",
@@ -120,6 +121,29 @@ def test_autolevel_levels_every_page(tmp_path: Path):
     assert open_image(_page(folder, "p01.png")).tobytes() != original
     warnings = [event for event in events if event.get("level") == "warning"]
     assert not warnings, warnings
+
+
+def test_manual_level_stretches_to_the_given_endpoints(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    # Ink and paper that stopped short of either end: 40 to 200 instead of 0 to 255.
+    pixels = np.full((80, 60, 3), 200, dtype=np.uint8)
+    pixels[:40] = 40
+    save_image(gambaran.from_array(pixels), work / "input" / "p01.png", "png")
+
+    folder = run_graph(
+        work,
+        _chain([{"kind": "manual_level", "values": {"black": 40, "white": 200}}]),
+        OPS_TABLE,
+        _Sink(),
+    )
+
+    assert open_image(_page(folder, "p01.png")).convert("L").extrema() == (0, 255)
+
+
+def test_a_manual_level_needs_white_above_black(tmp_path: Path):
+    with pytest.raises(ValueError, match="white point"):
+        _run(tmp_path, [{"kind": "manual_level", "values": {"black": 120, "white": 90}}])
 
 
 def test_posterize_keeps_png_names(tmp_path: Path):

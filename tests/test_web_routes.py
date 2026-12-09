@@ -237,6 +237,24 @@ def test_output_pages_compare_against_their_own_volume(client: TestClient, tmp_p
     assert matched and matched.group(1).startswith("p")
 
 
+def test_a_node_that_cannot_work_with_its_settings_is_refused_on_save(client: TestClient):
+    headers = _setup(client)
+    ws_id = _workspace(client, headers)
+    client.post(f"/app/ws/{ws_id}/pipeline/add", data={"kind": "manual_level"}, headers=headers)
+
+    response = client.post(
+        f"/app/ws/{ws_id}/pipeline/node",
+        data={"node": "n2", "black": "200", "white": "100", "gamma": "1"},
+        headers=headers,
+    )
+    stored = client.app.state.db.get_graph(ws_id)
+
+    assert "white point" in response.text
+    # Refused, so the node keeps the defaults it was created with.
+    values = next(node["values"] for node in stored["nodes"] if node["id"] == "n2")
+    assert (values["black"], values["white"]) == (0.0, 255.0)
+
+
 def test_a_node_can_be_muted_and_unmuted(client: TestClient):
     headers = _setup(client)
     ws_id = _workspace(client, headers)

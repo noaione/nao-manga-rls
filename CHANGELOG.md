@@ -6,7 +6,7 @@
 - `nmanga web` — a server-rendered Web UI (FastAPI + HTMX + `htmy`) for the whole release pipeline, behind the key login the CLI already uses
   - Workspaces fed by uploads or by a folder on the server; a page keeps one stable id from Input to Output, so an op that changes the extension or the name cannot break a preview or a before/after pairing, and pages are moved, renamed or deleted in place
   - A node graph of image-in/image-out ops with a folder on every edge, so colour pages can split off down their own branch and merge back; nodes are dragged, wired, muted, run up to (`▶`) or run whole, and the graph saves and loads as JSON
-  - Ops: autolevel (with the book's own peak), posterize, deblur, rescale, grayscale, optimize, colour detection, merge, spread split/join, and JPEGify, JXLify, AVIFify (libaom or maroontree), WEBPify and PNGify with their encoder settings exposed
+  - Ops: autolevel (with the book's own peak) or a manual level with fixed endpoints and gamma, posterize, deblur, rescale, grayscale, optimize, colour detection, merge, spread split/join, and JPEGify, JXLify, AVIFify (libaom or maroontree), WEBPify and PNGify with their encoder settings exposed
   - A HiDPI preview with pointer zoom, pan, a draggable wipe, `Input`/`Output` flipping, a filmstrip, paging that keeps the zoom, and every step's output to compare against the upload
   - Runs stream page by page over a WebSocket — step and page gauges, a per-page size table grouped under the step that made it, and the log as it happens — with `Run again`, and a history of the last thirty runs that can put an old graph back
   - Reports for the selected folder: sizes, non-gray pages, broken pages, and colour through the goresan pack from Settings
