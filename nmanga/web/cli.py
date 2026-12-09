@@ -26,6 +26,7 @@ SOFTWARE.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -107,6 +108,7 @@ def web_group() -> None:
     type=click.IntRange(min=1),
     help="Pages to classify at once",
 )
+@click.option("--reload", is_flag=True, help="Restart when the nmanga source changes (development)")
 def serve(
     host: str,
     port: int,
@@ -119,6 +121,7 @@ def serve(
     color_model: Path | None,
     color_fast: bool,
     color_threads: int,
+    reload: bool,
 ) -> None:
     """Run the Web UI with uvicorn."""
 
@@ -139,18 +142,32 @@ def serve(
     console.info(f"Serving nmanga web from {data}")
     if color_model is not None:
         console.info(f"Color detection: {color_model.name}")
+    options = dict(
+        secure_cookies=secure_cookies,
+        trust_proxy=trust_proxy,
+        max_storage_gb=max_storage_gb,
+        max_workspaces=max_workspaces,
+        ttl_hours=ttl_hours,
+        color_model=color_model,
+        color_fast=color_fast,
+        color_threads=color_threads,
+    )
+    if not reload:
+        uvicorn.run(create_app(data, **options), host=host, port=port, log_level="info")
+        return
+
+    from .asgi import RUNTIME_ENV, runtime_payload
+
+    runtime = data / "runtime.json"
+    runtime.write_text(json.dumps(runtime_payload(data, **options)), encoding="utf-8")
+    os.environ[RUNTIME_ENV] = str(runtime)
+    console.info("Reloading on changes under nmanga/")
     uvicorn.run(
-        create_app(
-            data,
-            secure_cookies=secure_cookies,
-            trust_proxy=trust_proxy,
-            max_storage_gb=max_storage_gb,
-            max_workspaces=max_workspaces,
-            ttl_hours=ttl_hours,
-            color_model=color_model,
-            color_fast=color_fast,
-            color_threads=color_threads,
-        ),
+        "nmanga.web.asgi:create",
+        factory=True,
+        reload=True,
+        reload_dirs=[str(Path(__file__).resolve().parent.parent)],
+        reload_includes=["*.py", "*.css", "*.js"],
         host=host,
         port=port,
         log_level="info",

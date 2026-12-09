@@ -116,6 +116,7 @@ web = [
     "htmy[rs]>=0.13.6",
     "python-multipart>=0.0.9",
     "uvicorn>=0.56",
+    "watchfiles>=0.24",
 ]
 
 [tool.setuptools.dynamic]
