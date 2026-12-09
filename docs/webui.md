@@ -207,7 +207,10 @@ page at the right number of **device** pixels and letting the user compare versi
 - A node's `○` mutes it: the muted step passes its pages straight through instead of running, so you
   can compare with and without it without rewiring.
 - In the preview, `[`/`]` (or the `‹`/`›` buttons, or the arrow keys) page through the current folder
-  without closing, carrying the zoom, pan and wipe position over.
+  without closing, carrying the zoom and wipe mode over and centring the new page.
+- The bar also lists every folder that holds the current page — **Input**, each step, **Output** last —
+  so you can jump from the upload to any step of the same page (click, or `{`/`}`) without going back
+  to the pages panel.
 
 - The server supplies the pair: the output page and the matching upload page, carried on the modal's
   data attributes and loaded by `preview.js`. Opening the modal locks page scrolling; closing it

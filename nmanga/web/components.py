@@ -552,9 +552,10 @@ def pages_fragment(props: PagesProps) -> ComponentType:
 
 def pages_panel(props: PagesProps) -> ComponentType:
     ws_id = str(props.workspace["id"])
-    # Uploads, the published output, and every step the last run kept, so any stage is previewable.
-    sources = [("upload", "Uploaded"), ("output", "Output")]
+    # Input first, each step the last run kept in run order, and the output last.
+    sources = [("upload", "Input")]
     sources.extend((f"step:{name}", label) for name, label in props.steps)
+    sources.append(("output", "Output"))
     current_source = f"step:{props.step}" if props.kind == "step" else props.kind
     head: list[ComponentType] = [
         html.h2("Pages"),
@@ -1224,6 +1225,7 @@ class PreviewProps:
     step: str = ""
     previous: str = ""
     following: str = ""
+    sources: tuple[tuple[str, str, bool], ...] = ()
 
 
 def preview_modal(props: PreviewProps) -> ComponentType:
@@ -1274,6 +1276,22 @@ def preview_modal(props: PreviewProps) -> ComponentType:
                     id="preview-centre",
                     title="Move the line to the middle of the view (Shift+C)",
                 ),
+                html.div(
+                    *[
+                        html.a(
+                            label,
+                            href=url,
+                            class_="preview-source on" if active else "preview-source",
+                            data_url=url,
+                            title=f"Jump to {label}",
+                        )
+                        for label, url, active in props.sources
+                    ],
+                    id="preview-sources",
+                    class_="preview-sources",
+                )
+                if props.sources
+                else None,
                 html.button(
                     "\u2039",
                     type="button",

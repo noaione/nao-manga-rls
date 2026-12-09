@@ -19,7 +19,8 @@
 - Web UI step previews — every node's output is kept and the pages panel can show any step of the last run, so a change can be traced to the op that made it instead of only comparing upload with the final page
 - Web UI run to here — a node's `▶` runs the graph only up to that node, so one step can be checked without waiting for the rest
 - Web UI mute a step — a node's `○` passes its pages through untouched, for comparing a run with and without that op without rewiring
-- Web UI preview paging — `[`/`]` and the `‹`/`›` buttons move through the folder without closing the viewer, keeping the zoom, pan and wipe position
+- Web UI preview paging — `[`/`]` and the `‹`/`›` buttons move through the folder without closing the viewer, keeping the zoom and the wipe while the new page is centred (the previous page's pan used to follow it and strand it off-screen)
+- Web UI preview sources — the viewer lists every folder that holds the page (Input, each step, Output last) so you can jump straight from the upload to a step, and the pages picker is a styled control rather than the platform dropdown
 - Web UI preview page box — the frame follows the page on screen, so flipping to a portrait input inside a wide output no longer squeezes it into the output's aspect
 - Web UI preview scroll lock — opening a page locks the page behind it and closing it restores the scroll position, so the full-screen viewer no longer scrolls the workspace underneath
 - Web UI modules — the shell scripts are split into ES modules under `static/js/` (canvas, pages, input, preview), so one part can change without reading the whole file
