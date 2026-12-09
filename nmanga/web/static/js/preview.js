@@ -133,7 +133,7 @@ function applyView(ui, state) {
   sizePane(ui.after, state.bitmaps.after, primary, width, height);
   sizePane(ui.before, state.bitmaps.before, primary, width, height);
   ui.zoom.textContent = `${Math.round(zoom * 100)}%`;
-  ui.actual.textContent = Math.abs(zoom - 1) < 0.001 ? "Fit" : "1:1";
+  ui.actualLabel.textContent = Math.abs(zoom - 1) < 0.001 ? "Fit" : "1:1";
 }
 
 function sizePane(canvas, bitmap, primary, width, height) {
@@ -254,8 +254,8 @@ function setComparing(ui, state, on) {
 function setSide(ui, state, side) {
   state.side = side;
   ui.root.classList.toggle("flipped", side === "before");
-  ui.swap.textContent = side === "after" ? "Input" : "Output";
-  ui.swap.title = side === "after" ? "Show the input page" : "Show the output page";
+  ui.swapLabel.textContent = side === "after" ? "Input" : "Output";
+  ui.swap.title = side === "after" ? "Show the input page (S)" : "Show the output page (S)";
   if (state.bitmaps.after || state.bitmaps.before) render(ui, state);
 }
 
@@ -307,6 +307,9 @@ function bind() {
     compare: root.querySelector("#preview-compare"),
     swap: root.querySelector("#preview-swap"),
     actual: root.querySelector("#preview-actual"),
+    actualLabel: root.querySelector("#preview-actual .preview-label"),
+    compareLabel: root.querySelector("#preview-compare .preview-label"),
+    swapLabel: root.querySelector("#preview-swap .preview-label"),
     centre: root.querySelector("#preview-centre"),
     close: root.querySelector("#preview-close"),
     after: root.querySelector("#pane-after canvas"),
@@ -316,7 +319,7 @@ function bind() {
   current = { ui, state, observer: null };
   document.documentElement.classList.add("preview-open");
 
-  ui.compare.textContent = state.before ? "Compare" : "No upload";
+  ui.compareLabel.textContent = state.before ? "Compare" : "No upload";
   ui.compare.disabled = !state.before;
   ui.swap.disabled = !state.before;
   setSide(ui, state, "after");
@@ -425,7 +428,7 @@ async function load(ui, state) {
     } catch {
       setComparing(ui, state, false);
       ui.compare.disabled = true;
-      ui.compare.textContent = "No upload";
+      ui.compareLabel.textContent = "No upload";
     }
   }
   if (!current) return;
@@ -448,7 +451,7 @@ export function initPreview() {
       document.documentElement.classList.remove("preview-open");
       return;
     }
-    if (!current) return;
+    if (!current || event.ctrlKey || event.metaKey || event.altKey) return;
     const { ui, state } = current;
     if (event.key === "+" || event.key === "=") {
       zoomCentre(ui, state, ZOOM_STEP);
@@ -459,7 +462,9 @@ export function initPreview() {
     } else if (event.key === "1") {
       const box = stageBox(ui);
       zoomAbout(ui, state, { x: box.width / 2, y: box.height / 2 }, 1 / zoomOf(ui, state));
-    } else if (event.key === "c" && state.mode === "slider") {
+    } else if (event.key === "c" && state.bitmaps.before) {
+      setComparing(ui, state, state.mode !== "slider");
+    } else if (event.key === "C" && state.mode === "slider") {
       centreWiper(ui, state);
     } else if (event.key === "s" && state.bitmaps.before) {
       setComparing(ui, state, false);
