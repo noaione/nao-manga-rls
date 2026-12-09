@@ -485,6 +485,132 @@ pre,
   }
 }
 
+/* Input panel */
+.input-form {
+  display: grid;
+  gap: 0.5rem 0.9rem;
+  max-width: 44rem;
+}
+.input-row {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+}
+.row-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.input-form .control {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.row-control {
+  display: flex;
+  gap: 0.35rem;
+
+  & input {
+    flex: 1;
+    min-width: 0;
+  }
+  & .btn {
+    flex: 0 0 auto;
+  }
+}
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.input-actions {
+  grid-template-columns: 1fr;
+  justify-items: end;
+}
+.folder-picker {
+  &:empty {
+    display: none;
+  }
+}
+.browser {
+  margin-top: 0.35rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.browser-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.55rem;
+  border-bottom: 1px solid var(--line);
+}
+.browser-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.browser-list {
+  max-height: 15rem;
+  overflow: auto;
+}
+.browser-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.1rem 0.55rem;
+}
+.browser-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--accent);
+  }
+}
+.volumes {
+  margin-top: 0.85rem;
+  width: min(44rem, 100%);
+  border-collapse: collapse;
+  font-size: 0.8rem;
+
+  & th,
+  & td {
+    text-align: left;
+    padding: 0.3rem 0.55rem;
+    border-bottom: 1px solid var(--line);
+  }
+  & th {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  & td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 /* Graph canvas */
 #pipeline {
   grid-column: 1 / -1;

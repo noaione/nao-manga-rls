@@ -400,3 +400,15 @@ window.addEventListener("resize", () => requestAnimationFrame(() => {
   drawWires();
 }));
 requestAnimationFrame(refreshCanvas);
+
+// ---- folder picker: fill the field with the chosen directory ----------------
+
+document.addEventListener("click", (event) => {
+  const use = event.target.closest?.(".folder-use");
+  if (!use) return;
+  const form = use.closest(".input-form");
+  const input = form?.querySelector(`input[name="${use.dataset.field}"]`);
+  if (input) input.value = use.dataset.path;
+  const picker = document.getElementById("folder-picker");
+  if (picker) picker.replaceChildren();
+});

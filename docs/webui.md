@@ -240,6 +240,9 @@ admin-only, because it reaches the host filesystem:
 
 - **Both folders are required.** Point at an input folder and an output folder; the run writes into the
   output folder, not into the workspace. There is no upload, download or preview in this mode.
+- **Browsing the server.** A browser never reveals an absolute path, so `webkitdirectory` can only
+  upload files, not name a folder the server should read. Paths are therefore typed, or picked with
+  **Browse**, which lists the server's directories (admin-only, home folder to start).
 - **Recursive volumes.** With *each subfolder is its own volume* on, every folder under the input root
   that holds pages is one volume, processed by the same graph and written to the matching subfolder of
   the output root. The input folder itself is included when it holds pages.
