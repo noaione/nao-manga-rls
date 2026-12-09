@@ -1483,3 +1483,59 @@ html.preview-open body {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* The filmstrip: the whole folder under the page, thumbnails as the control. */
+.preview-strip {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  gap: 0.25rem;
+  max-width: calc(100vw - 1.5rem);
+  padding: 0.3rem 0.4rem;
+  border: 1px solid #2f3237;
+  border-radius: 0.8rem;
+  background: rgb(18 19 21 / 0.85);
+  transform: translateX(-50%);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  backdrop-filter: blur(8px);
+
+  & .strip-page {
+    position: relative;
+    flex: 0 0 auto;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    line-height: 0;
+
+    & img {
+      height: 3.2rem;
+      width: auto;
+      border-radius: 3px;
+      opacity: 0.72;
+    }
+    &:hover img {
+      opacity: 1;
+    }
+    &.on {
+      border-color: var(--accent);
+
+      & img {
+        opacity: 1;
+      }
+    }
+  }
+}
+
+.strip-index {
+  position: absolute;
+  right: 0.15rem;
+  bottom: 0.1rem;
+  padding: 0 0.2rem;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.6);
+  color: #e6e6e0;
+  font-size: 0.6rem;
+  line-height: 1.2;
+}
