@@ -7,6 +7,7 @@
 - Web UI admin and limits — `nmanga web add-user --admin` and `set-admin`; storage, workspace, TTL and goresan color-pack settings are editable from the admin panel and persisted in `settings.json`
 - Web schema migrations — versioned migrations tracked in `PRAGMA user_version`, so an existing Web UI database upgrades in place instead of being recreated
 - Web UI op chain — steps are image-in/image-out ops rather than orchestrator actions, so a run is a plain page-by-page chain; autolevel reads every page's peak first and reuses the book's peak, which is the only op that needs a prepass
+- Web UI node graph — the chain became a graph with per-edge folders, so `color_detect` can split pages into gray and color branches that run different ops and merge back; nodes are dragged into place and wired by dragging from an output onto an input
 
 **Changes**
 - Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host

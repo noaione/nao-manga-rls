@@ -231,6 +231,32 @@ class Db:
 
         return self.one("SELECT * FROM workspaces WHERE id = ?", ws_id)
 
+    def get_graph(self, ws_id: str) -> dict[str, Any]:
+        """The workspace's node graph, built from a legacy step list when it has none."""
+
+        row = self.one("SELECT graph FROM workspaces WHERE id = ?", ws_id)
+        if row is not None and str(row["graph"]):
+            try:
+                data = json.loads(str(row["graph"]))
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                return data
+        from .ops.graph import linear_graph
+        from .ops.registry import OPS_TABLE
+
+        return linear_graph(self.get_pipeline(ws_id), OPS_TABLE)
+
+    def set_graph(self, ws_id: str, graph: dict[str, Any]) -> None:
+        """Replace a workspace's node graph."""
+
+        self.run(
+            "UPDATE workspaces SET graph = ?, updated = ? WHERE id = ?",
+            json.dumps(graph),
+            time.time(),
+            ws_id,
+        )
+
     def get_pipeline(self, ws_id: str) -> list[dict[str, Any]]:
         """The saved pipeline draft for a workspace."""
 

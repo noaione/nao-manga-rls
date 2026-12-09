@@ -90,9 +90,16 @@ def _pipeline_draft(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE workspaces ADD COLUMN pipeline TEXT NOT NULL DEFAULT '[]'")
 
 
+def _graph_column(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}
+    if "graph" not in columns:
+        connection.execute("ALTER TABLE workspaces ADD COLUMN graph TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial schema", _initial),
     Migration(2, "pipeline draft", _pipeline_draft),
+    Migration(3, "graph", _graph_column),
 )
 
 

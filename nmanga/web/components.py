@@ -43,8 +43,8 @@ __all__ = (
     "AnalysisProps",
     "AppProps",
     "AuthProps",
+    "GraphProps",
     "PagesProps",
-    "PipelineProps",
     "PreviewProps",
     "RunProps",
     "SettingsProps",
@@ -464,14 +464,6 @@ def analysis_panel(props: AnalysisProps) -> ComponentType:
 # MARK: Pipeline
 
 
-@dataclass(frozen=True, slots=True)
-class PipelineProps:
-    workspace: sqlite3.Row
-    catalog: list[dict[str, Any]]
-    draft: list[dict[str, Any]]
-    error: str | None = None
-
-
 def resolve_prop(schema: dict[str, Any], prop: dict[str, Any]) -> dict[str, Any]:
     """Follow `$ref` through the schema's `$defs`."""
 
@@ -552,67 +544,168 @@ def _field(schema: dict[str, Any], key: str, prop: dict[str, Any], value: Any) -
     return html.label(html.span(title, class_="field-name"), input_component, class_="field")
 
 
-def _step_card(ws_id: str, index: int, step: dict[str, Any], catalog: dict[str, dict[str, Any]]) -> ComponentType:
-    kind = str(step.get("kind", ""))
-    op = catalog.get(kind, {})
-    schema = op.get("schema", {})
-    values = step.get("values", {})
-    fields: list[ComponentType] = [html.input_(type="hidden", name="index", value=str(index))]
-    for key, prop in schema.get("properties", {}).items():
-        if key in ("kind", "conditions"):
+@dataclass(frozen=True, slots=True)
+class GraphProps:
+    workspace: sqlite3.Row
+    catalog: list[dict[str, Any]]
+    graph: dict[str, Any]
+    positions: dict[str, tuple[int, int]]
+    error: str | None = None
+
+
+NODE_W = 260
+NODE_H = 210
+COL_W = NODE_W + 60
+ROW_H = NODE_H + 40
+
+
+def _port_label(op: dict[str, Any], port: int) -> str:
+    ports = op.get("ports") or []
+    if isinstance(ports, list) and port < len(ports):
+        return str(ports[port])
+    return f"out {port + 1}"
+
+
+def _outputs(graph: dict[str, Any], catalog: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """Every output port in the graph, as `(id:port, label)`."""
+
+    options: list[tuple[str, str]] = [("source:0", "Input")]
+    for node in graph.get("nodes", []):
+        node_id = str(node.get("id"))
+        kind = str(node.get("kind"))
+        if kind in ("source", "output"):
             continue
-        fields.append(_field(schema, key, prop, values.get(key, prop.get("default"))))
-    return html.li(
-        html.div(
-            html.span("\u283f", class_="grip", title="Drag to reorder"),
-            html.strong(str(op.get("title") or kind)),
-            html.button(
-                "↑",
-                type="button",
-                class_="drop",
-                hx_post=f"/app/ws/{ws_id}/pipeline/move",
-                hx_vals=json.dumps({"index": index, "delta": -1}),
-                hx_target="#pipeline",
-                hx_swap="outerHTML",
-            ),
-            html.button(
-                "↓",
-                type="button",
-                class_="drop",
-                hx_post=f"/app/ws/{ws_id}/pipeline/move",
-                hx_vals=json.dumps({"index": index, "delta": 1}),
-                hx_target="#pipeline",
-                hx_swap="outerHTML",
-            ),
-            html.button(
-                "\u00d7",
-                type="button",
-                class_="drop",
-                title="Remove step",
+        op = catalog.get(kind, {})
+        for port in range(int(op.get("outputs", 1))):
+            label = _port_label(op, port) if int(op.get("outputs", 1)) > 1 else "out"
+            options.append((f"{node_id}:{port}", f"{op.get('title', kind)} · {label}"))
+    return options
+
+
+def _wired(graph: dict[str, Any], node_id: str, port: int) -> str:
+    for edge in graph.get("edges", []):
+        if edge.get("dst") == node_id and int(edge.get("dst_port", 0)) == port:
+            return f"{edge.get('src')}:{int(edge.get('src_port', 0))}"
+    return ""
+
+
+def _label_for(options: list[tuple[str, str]], value: str) -> str:
+    for option_value, label in options:
+        if option_value == value:
+            return label
+    return ""
+
+
+def _input_rows(
+    node: dict[str, Any],
+    catalog: dict[str, dict[str, Any]],
+    graph: dict[str, Any],
+    count: int,
+) -> ComponentType:
+    """One drop target per input port; a wire is dragged onto it."""
+
+    node_id = str(node["id"])
+    options = _outputs(graph, catalog)
+    rows: list[ComponentType] = []
+    for port in range(count):
+        current = _wired(graph, node_id, port)
+        label = _label_for(options, current) if current else "drop a wire"
+        rows.append(
+            html.div(
+                label,
+                class_="port-drop wired" if current else "port-drop",
+                data_dst=node_id,
+                data_port=str(port),
+            )
+        )
+    return html.div(*rows, class_="gnode-in")
+
+
+def _node_card(
+    ws_id: str,
+    node: dict[str, Any],
+    catalog: dict[str, dict[str, Any]],
+    graph: dict[str, Any],
+    position: tuple[int, int],
+) -> ComponentType:
+    node_id = str(node.get("id"))
+    kind = str(node.get("kind"))
+    op = catalog.get(kind, {})
+    x = node.get("x")
+    y = node.get("y")
+    left = int(x) if isinstance(x, (int, float)) else position[0] * COL_W + 16
+    top = int(y) if isinstance(y, (int, float)) else position[1] * ROW_H + 16
+    title = {"source": "Input", "output": "Output"}.get(kind, str(op.get("title") or kind))
+    inputs = 0 if kind == "source" else (2 if int(op.get("inputs", 1)) == 2 else 1)
+    outputs = 0 if kind == "output" else int(op.get("outputs", 1))
+
+    head: list[ComponentType] = [
+        html.span("\u283f", class_="grip", title="Drag to move"),
+        html.strong(title),
+    ]
+    if kind not in ("source", "output"):
+        head.append(
+            html.form(
+                html.input_(type="hidden", name="node", value=node_id),
+                html.button("\u00d7", type="submit", class_="drop", title="Remove node"),
+                class_="node-remove",
                 hx_post=f"/app/ws/{ws_id}/pipeline/remove",
-                hx_vals=json.dumps({"index": index}),
                 hx_target="#pipeline",
                 hx_swap="outerHTML",
-            ),
-            class_="step-head",
-        ),
-        html.form(
-            *fields,
-            html.button("Save", type="submit", class_="btn tiny"),
-            class_="fields",
-            hx_post=f"/app/ws/{ws_id}/pipeline/step",
-            hx_target="#pipeline",
-            hx_swap="outerHTML",
-        ),
-        class_="step",
-        draggable="true",
-        data_index=str(index),
+            )
+        )
+
+    parts: list[ComponentType] = [html.div(*head, class_="gnode-head")]
+    if inputs:
+        parts.append(_input_rows(node, catalog, graph, inputs))
+
+    if kind not in ("source", "output"):
+        schema = op.get("schema", {})
+        values = node.get("values", {})
+        fields: list[ComponentType] = [html.input_(type="hidden", name="node", value=node_id)]
+        for key, prop in schema.get("properties", {}).items():
+            if key in ("kind", "conditions"):
+                continue
+            fields.append(_field(schema, key, prop, values.get(key, prop.get("default"))))
+        parts.append(
+            html.form(
+                *fields,
+                html.button("Save", type="submit", class_="btn tiny"),
+                class_="gnode-body",
+                hx_post=f"/app/ws/{ws_id}/pipeline/node",
+                hx_target="#pipeline",
+                hx_swap="outerHTML",
+            )
+        )
+
+    if outputs:
+        chips = [
+            html.span(
+                _port_label(op, port) if outputs > 1 else "out",
+                class_="port-chip",
+                data_port=str(port),
+                title="Drag a wire from here",
+            )
+            for port in range(outputs)
+        ]
+        parts.append(html.div(*chips, class_="gnode-out"))
+
+    return html.div(
+        *parts,
+        class_=f"gnode node-{kind}",
+        data_node=node_id,
+        style=f"left:{left}px;top:{top}px",
     )
 
 
-def pipeline_panel(props: PipelineProps, run: ComponentType | None = None) -> ComponentType:
+def pipeline_panel(props: GraphProps, run: ComponentType | None = None) -> ComponentType:
     ws_id = str(props.workspace["id"])
     catalog = {str(item["kind"]): item for item in props.catalog}
+    nodes = props.graph.get("nodes", [])
+    cards = [
+        _node_card(ws_id, node, catalog, props.graph, props.positions.get(str(node.get("id")), (0, 0)))
+        for node in nodes
+    ]
     palette = [
         html.button(
             str(item["title"]),
@@ -626,15 +719,20 @@ def pipeline_panel(props: PipelineProps, run: ComponentType | None = None) -> Co
         )
         for item in props.catalog
     ]
-    steps = [_step_card(ws_id, index, step, catalog) for index, step in enumerate(props.draft)]
     return html.section(
         html.div(
             html.h2("Pipeline"),
-            html.span("Click a step to add · ↑↓ to reorder", class_="muted"),
+            html.span("Add a step · drag nodes to move · drag a wire from an output onto an input", class_="muted"),
             class_="panel-head",
         ),
         html.div(*palette, class_="palette"),
-        html.ol(*steps, class_="pipeline-list"),
+        html.div(
+            html.svg(class_="graph-wires", id="graph-wires"),
+            *cards,
+            id="graph-canvas",
+            class_="graph-canvas",
+        ),
+        html.script(json.dumps(props.graph.get("edges", [])), type="application/json", id="graph-edges"),
         *_seq(html.p(props.error, class_="error") if props.error else None, run),
         id="pipeline",
         class_="panel",

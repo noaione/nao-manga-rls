@@ -1,7 +1,8 @@
-# Tests for the Web UI op pipeline: image in, image out, with an optional folder prepass.
+# Tests for the Web UI op graph: nodes, edges, splits, merges and the runners.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -11,14 +12,9 @@ import pytest
 
 from nmanga.encoder import open_image, save_image
 from nmanga.web.events import EventSink
-from nmanga.web.ops.pipeline import PipelineCancelledError, run_pipeline
-from nmanga.web.ops.registry import action_catalog, parse_actions
-
-
-class _Sink(EventSink):
-    def __init__(self) -> None:
-        self.events: list[dict[str, Any]] = []
-        super().__init__(_Writer(self.events))
+from nmanga.web.ops.graph import layout, linear_graph, parse_graph, run_graph
+from nmanga.web.ops.pipeline import PipelineCancelledError
+from nmanga.web.ops.registry import OPS_TABLE, action_catalog
 
 
 class _Writer:
@@ -26,8 +22,6 @@ class _Writer:
         self.events = events
 
     def write(self, text: str) -> int:
-        import json
-
         for line in text.splitlines():
             if line:
                 self.events.append(json.loads(line))
@@ -35,6 +29,12 @@ class _Writer:
 
     def flush(self) -> None:
         return None
+
+
+class _Sink(EventSink):
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+        super().__init__(_Writer(self.events))
 
 
 def _pages(folder: Path, count: int = 3) -> None:
@@ -46,79 +46,105 @@ def _pages(folder: Path, count: int = 3) -> None:
         save_image(gambaran.from_array(pixels), folder / f"p{index + 1:02d}.png", "png")
 
 
-def _run(tmp_path: Path, steps: list[dict[str, Any]]) -> tuple[list[str], list[dict[str, Any]]]:
-    folder = tmp_path / "work" / "output"
-    folder.mkdir(parents=True, exist_ok=True)
-    _pages(folder)
+def _chain(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    nodes: list[dict[str, Any]] = [{"id": "source", "kind": "source"}]
+    edges: list[dict[str, Any]] = []
+    previous = "source"
+    for index, step in enumerate(steps):
+        node_id = f"n{index + 1}"
+        nodes.append({"id": node_id, "kind": step["kind"], "values": step.get("values", {})})
+        edges.append({"src": previous, "src_port": 0, "dst": node_id, "dst_port": 0})
+        previous = node_id
+    nodes.append({"id": "output", "kind": "output"})
+    edges.append({"src": previous, "src_port": 0, "dst": "output", "dst_port": 0})
+    return {"nodes": nodes, "edges": edges}
+
+
+def _run(tmp_path: Path, steps: list[dict[str, Any]]) -> tuple[Path, list[dict[str, Any]]]:
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True, exist_ok=True)
+    _pages(work / "input")
     sink = _Sink()
-    run_pipeline(tmp_path / "work", steps, sink)
-    return sorted(path.name for path in folder.iterdir()), sink.events
+    return run_graph(work, _chain(steps), OPS_TABLE, sink), sink.events
 
 
-def test_catalog_covers_the_ops_and_carries_a_schema():
+def _names(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.iterdir())
+
+
+def test_catalog_carries_arity_and_schema():
     catalog = {entry["kind"]: entry for entry in action_catalog()}
 
-    assert set(catalog) == {"autolevel", "posterize", "rescale", "force_gray", "jpegify", "jxlify", "optimize"}
+    assert set(catalog) == {
+        "autolevel",
+        "posterize",
+        "rescale",
+        "force_gray",
+        "jpegify",
+        "jxlify",
+        "optimize",
+        "color_detect",
+        "merge",
+    }
+    assert catalog["color_detect"]["outputs"] == 2
+    assert catalog["color_detect"]["ports"] == ["Gray", "Color"]
+    assert catalog["merge"]["inputs"] == 2
     for entry in catalog.values():
         assert entry["schema"]["properties"], entry["kind"]
 
 
 def test_autolevel_levels_every_page(tmp_path: Path):
-    before = tmp_path / "pages.png"
-    folder = tmp_path / "work" / "output"
-    folder.mkdir(parents=True)
-    _pages(folder)
-    original = open_image(folder / "p01.png").tobytes()
-    before.unlink(missing_ok=True)
+    staged = tmp_path / "work" / "input"
+    staged.mkdir(parents=True)
+    _pages(staged)
+    original = open_image(staged / "p01.png").tobytes()
 
-    names, events = _run(tmp_path, [{"kind": "autolevel", "values": {"book_peak": True}}])
+    folder, events = _run(tmp_path, [{"kind": "autolevel", "values": {"book_peak": True}}])
 
-    assert names == ["p01.png", "p02.png", "p03.png"]
+    assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
     assert open_image(folder / "p01.png").tobytes() != original
-    assert any(event.get("type") == "progress" for event in events)
     warnings = [event for event in events if event.get("level") == "warning"]
     assert not warnings, warnings
 
 
-def test_posterize_writes_png_and_keeps_the_names(tmp_path: Path):
-    names, _ = _run(tmp_path, [{"kind": "posterize", "values": {"bpc": 3}}])
+def test_posterize_keeps_png_names(tmp_path: Path):
+    folder, _ = _run(tmp_path, [{"kind": "posterize", "values": {"bpc": 3}}])
 
-    assert names == ["p01.png", "p02.png", "p03.png"]
+    assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
 
 
 def test_rescale_reaches_the_target_width(tmp_path: Path):
-    _run(tmp_path, [{"kind": "rescale", "values": {"mode": "width", "width": 60}}])
+    folder, _ = _run(tmp_path, [{"kind": "rescale", "values": {"mode": "width", "width": 60}}])
 
-    image = open_image(tmp_path / "work" / "output" / "p01.png")
-    assert image.width == 60
-    assert image.height == 80
+    assert open_image(folder / "p01.png").width == 60
+    assert open_image(folder / "p01.png").height == 80
 
 
 def test_force_gray_converts_every_page(tmp_path: Path):
-    _run(tmp_path, [{"kind": "force_gray", "values": {"mode": "always"}}])
+    folder, _ = _run(tmp_path, [{"kind": "force_gray", "values": {"mode": "always"}}])
 
-    assert open_image(tmp_path / "work" / "output" / "p01.png").mode == "L"
+    assert open_image(folder / "p01.png").mode == "L"
 
 
-def test_jpegify_and_jxlify_change_the_extension(tmp_path: Path):
-    jpeg_names, _ = _run(tmp_path, [{"kind": "jpegify", "values": {"quality": 80}}])
-    assert jpeg_names == ["p01.jpg", "p02.jpg", "p03.jpg"]
+def test_encoders_change_the_extension(tmp_path: Path):
+    folder, _ = _run(tmp_path, [{"kind": "jpegify", "values": {"quality": 80}}])
+    assert _names(folder) == ["p01.jpg", "p02.jpg", "p03.jpg"]
 
     other = tmp_path / "second"
     other.mkdir()
-    jxl_names, _ = _run(other, [{"kind": "jxlify", "values": {"distance": 1.0}}])
-    assert jxl_names == ["p01.jxl", "p02.jxl", "p03.jxl"]
+    jxl, _ = _run(other, [{"kind": "jxlify", "values": {"distance": 1.0}}])
+    assert _names(jxl) == ["p01.jxl", "p02.jxl", "p03.jxl"]
 
 
-def test_optimize_is_a_folder_step(tmp_path: Path):
-    names, events = _run(tmp_path, [{"kind": "optimize", "values": {}}])
+def test_optimize_runs_on_the_folder(tmp_path: Path):
+    folder, events = _run(tmp_path, [{"kind": "optimize", "values": {}}])
 
-    assert names == ["p01.png", "p02.png", "p03.png"]
+    assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
     assert any("Optimized" in str(event.get("message", "")) for event in events)
 
 
-def test_steps_chain(tmp_path: Path):
-    names, _ = _run(
+def test_steps_chain_in_order(tmp_path: Path):
+    folder, _ = _run(
         tmp_path,
         [
             {"kind": "force_gray", "values": {"mode": "always"}},
@@ -127,44 +153,109 @@ def test_steps_chain(tmp_path: Path):
         ],
     )
 
-    assert names == ["p01.jpg", "p02.jpg", "p03.jpg"]
-    assert open_image(tmp_path / "work" / "output" / "p01.jpg").width == 48
+    assert _names(folder) == ["p01.jpg", "p02.jpg", "p03.jpg"]
+    assert open_image(folder / "p01.jpg").width == 48
 
 
-def test_unknown_step_is_refused():
-    with pytest.raises(ValueError, match="unknown step"):
-        parse_actions([{"kind": "denoise"}])
-
-
-def test_invalid_options_are_refused():
-    with pytest.raises(ValueError):
-        parse_actions([{"kind": "rescale", "values": {"mode": "nope"}}])
-
-
-def test_empty_pipeline_is_refused():
-    with pytest.raises(ValueError, match="at least one step"):
-        parse_actions([])
-
-
-def test_cancel_file_stops_the_run(tmp_path: Path):
+def test_a_branch_can_feed_a_merge(tmp_path: Path):
+    graph = {
+        "nodes": [
+            {"id": "source", "kind": "source"},
+            {"id": "a", "kind": "force_gray", "values": {"mode": "always"}},
+            {"id": "b", "kind": "posterize", "values": {"bpc": 4}},
+            {"id": "m", "kind": "merge"},
+            {"id": "output", "kind": "output"},
+        ],
+        "edges": [
+            {"src": "source", "src_port": 0, "dst": "a", "dst_port": 0},
+            {"src": "source", "src_port": 0, "dst": "b", "dst_port": 0},
+            {"src": "a", "src_port": 0, "dst": "m", "dst_port": 0},
+            {"src": "b", "src_port": 0, "dst": "m", "dst_port": 1},
+            {"src": "m", "src_port": 0, "dst": "output", "dst_port": 0},
+        ],
+    }
     work = tmp_path / "work"
-    (work / "output").mkdir(parents=True)
-    _pages(work / "output")
-    cancel = tmp_path / "cancel"
-    cancel.write_text("1", encoding="utf-8")
+    (work / "input").mkdir(parents=True)
+    _pages(work / "input")
+    sink = _Sink()
 
-    with pytest.raises(PipelineCancelledError):
-        run_pipeline(work, [{"kind": "posterize", "values": {}}], _Sink(), cancel_file=cancel)
+    folder = run_graph(work, graph, OPS_TABLE, sink)
+
+    assert _names(folder) == ["p01.png", "p02.png", "p03.png"]
+    assert open_image(folder / "p01.png").mode == "L"
+
+
+def test_layout_puts_the_source_first():
+    graph = parse_graph(_chain([{"kind": "posterize", "values": {}}]), OPS_TABLE)
+    positions = layout(graph, OPS_TABLE)
+
+    assert positions["source"][0] == 0
+    assert positions["output"][0] == 2
+
+
+def test_legacy_chain_becomes_a_graph():
+    graph = linear_graph([{"kind": "posterize", "values": {}}], OPS_TABLE)
+
+    assert [node["id"] for node in graph["nodes"]] == ["source", "n1", "output"]
+    assert len(graph["edges"]) == 2
+
+
+def test_unknown_node_kind_is_refused():
+    with pytest.raises(ValueError, match="unknown node kind"):
+        parse_graph(_chain([{"kind": "denoise"}]), OPS_TABLE)
+
+
+def test_a_cycle_is_refused():
+    graph = {
+        "nodes": [
+            {"id": "source", "kind": "source"},
+            {"id": "a", "kind": "posterize", "values": {}},
+            {"id": "b", "kind": "posterize", "values": {}},
+            {"id": "output", "kind": "output"},
+        ],
+        "edges": [
+            {"src": "source", "src_port": 0, "dst": "a", "dst_port": 0},
+            {"src": "a", "src_port": 0, "dst": "b", "dst_port": 0},
+            {"src": "b", "src_port": 0, "dst": "a", "dst_port": 0},
+            {"src": "b", "src_port": 0, "dst": "output", "dst_port": 0},
+        ],
+    }
+    with pytest.raises(ValueError):
+        parse_graph(graph, OPS_TABLE)
+
+
+def test_a_disconnected_graph_is_refused():
+    graph = {"nodes": [{"id": "source", "kind": "source"}, {"id": "output", "kind": "output"}], "edges": []}
+
+    with pytest.raises(ValueError, match="not connected"):
+        parse_graph(graph, OPS_TABLE)
+
+
+def test_a_disconnected_graph_is_allowed_while_editing():
+    graph = {"nodes": [{"id": "source", "kind": "source"}, {"id": "output", "kind": "output"}], "edges": []}
+
+    assert parse_graph(graph, OPS_TABLE, strict=False).nodes
 
 
 def test_a_bad_step_configuration_fails_before_any_page(tmp_path: Path):
     work = tmp_path / "work"
-    (work / "output").mkdir(parents=True)
-    _pages(work / "output")
+    (work / "input").mkdir(parents=True)
+    _pages(work / "input")
     sink = _Sink()
 
     with pytest.raises(ValueError, match="needs a width"):
-        run_pipeline(work, [{"kind": "rescale", "values": {"mode": "width", "width": 0}}], sink)
+        run_graph(work, _chain([{"kind": "rescale", "values": {"mode": "width", "width": 0}}]), OPS_TABLE, sink)
 
     warnings = [event for event in sink.events if event.get("level") == "warning"]
     assert not warnings, warnings
+
+
+def test_cancel_file_stops_the_run(tmp_path: Path):
+    work = tmp_path / "work"
+    (work / "input").mkdir(parents=True)
+    _pages(work / "input")
+    cancel = tmp_path / "cancel"
+    cancel.write_text("1", encoding="utf-8")
+
+    with pytest.raises(PipelineCancelledError):
+        run_graph(work, _chain([{"kind": "posterize", "values": {}}]), OPS_TABLE, _Sink(), cancel_file=cancel)

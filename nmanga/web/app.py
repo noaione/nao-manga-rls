@@ -45,8 +45,10 @@ from .._metadata import __version__
 from .auth import COOKIE, CSRF_HEADER, LoginLimiter, User, client_ip
 from .db import Db
 from .maintenance import cleanup_expired, dir_usage
-from .ops import action_catalog, parse_actions
+from .ops import action_catalog
 from .ops.analyze import broken_pages, color_pages, non_gray_pages, page_sizes
+from .ops.graph import parse_graph
+from .ops.registry import OPS_TABLE
 from .paths import BadPathError, check_name, is_image_name, resolve_within
 from .runs import RunManager
 from .settings import WebSettings, load_settings, save_settings, settings_payload
@@ -99,7 +101,7 @@ class WorkspaceBody(BaseModel):
 
 
 class RunBody(BaseModel):
-    actions: list[dict[str, Any]]
+    graph: dict[str, Any]
 
 
 class BootstrapBody(BaseModel):
@@ -192,7 +194,7 @@ def create_app(
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "workspaces").mkdir(parents=True, exist_ok=True)
     db = Db(data_dir / "web.sqlite3")
-    manager = RunManager(data_dir, db)
+    manager = RunManager(data_dir, db, lambda: app.state.settings)
     base = WebSettings(
         max_storage_bytes=int(max_storage_gb * 1_000_000_000),
         max_workspaces=max(0, max_workspaces),
@@ -520,10 +522,10 @@ def create_app(
     def create_run(ws_id: str, body: RunBody, request: Request, user: User) -> dict[str, str]:
         _workspace(request, user, ws_id)
         try:
-            parse_actions(body.actions)
+            parse_graph(body.graph, OPS_TABLE)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        run_id = request.app.state.db.create_run(ws_id, json.dumps(body.actions))
+        run_id = request.app.state.db.create_run(ws_id, json.dumps(body.graph))
         request.app.state.manager.enqueue(run_id)
         return {"id": run_id, "state": "queued"}
 

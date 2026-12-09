@@ -29,15 +29,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .base import FolderOp, OpParams, PixelOp
+from .base import FolderOp, MergeOp, OpParams, PixelOp, SplitOp
+from .colors import ColorDetectOp
 from .encode import JpegifyOp, JxlifyOp
+from .graph import Ops
 from .image import ForceGrayOp, PosterizeOp, RescaleOp
 from .leveling import AutolevelOp
+from .merge import MergeOpImpl
 from .optimize import OptimizeOp
 
-__all__ = ("OPS", "Step", "action_catalog", "parse_actions")
+__all__ = ("OPS", "OPS_TABLE", "Step", "action_catalog", "parse_actions")
 
-Op = PixelOp | FolderOp
+Op = PixelOp | FolderOp | SplitOp | MergeOp
 
 OPS: tuple[type[Op], ...] = (
     AutolevelOp,
@@ -47,9 +50,12 @@ OPS: tuple[type[Op], ...] = (
     JpegifyOp,
     JxlifyOp,
     OptimizeOp,
+    ColorDetectOp,
+    MergeOpImpl,
 )
 
 _BY_KIND: dict[str, type[Op]] = {op.kind: op for op in OPS}
+OPS_TABLE = Ops(_BY_KIND)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +83,9 @@ def action_catalog() -> list[dict[str, Any]]:
             "title": op.title,
             "description": op.description,
             "schema": op.params.model_json_schema(),
+            "inputs": OPS_TABLE.inputs(op.kind),
+            "outputs": OPS_TABLE.outputs(op.kind),
+            "ports": list(getattr(op, "ports", ())) or None,
         }
         for op in OPS
     ]

@@ -89,42 +89,54 @@ additions to the same catalog: each will declare its inputs and call the matchin
 
 ## The op model
 
-The Web UI does not reuse the orchestrator. A step is an **op**, and there are two kinds:
+A pipeline is a **graph**, not a list. Steps are ops, and an op declares its arity:
 
-- **PixelOp** — image in, image out. `apply(source, image, params, prepared, ctx)` returns an
-  `ImageResult`: a processed page, an encoder choice, or already-encoded bytes (JPEG XL).
-- **FolderOp** — works on the folder as a whole. `optimize` is the only one today.
+- **PixelOp** — image in, image out (`apply`), with an optional `prepare` pass over the folder.
+- **FolderOp** — works on the folder as a whole (`optimize`).
+- **SplitOp** — one input, two outputs (`color_detect` → Gray, Color).
+- **MergeOp** — two inputs, one output (`merge`).
 
-Both declare a pydantic `params` model. Its JSON schema is what the editor renders, so a new op needs
-no frontend work, and `parse_actions` validates a run with the same model the form uses.
+Both declare a pydantic `params` model; its JSON schema drives the node form, so a new op needs no
+frontend work.
 
-### The optional prepass
+### Edges are folders
 
-A pixel op may implement `prepare(paths, params, ctx)`, which runs **once over the whole folder**
-before any page is touched. That is where anything needing a book-wide decision goes:
+Each edge owns a folder under `work/edges/`. A node reads the folder of the edge on each input and
+writes fresh folders for its outputs, so a split really branches and a merge really joins. An output
+port may feed several inputs (a branch can read the same pages twice); an input port takes exactly one
+edge. Every page is copied between edges, so a branch never steals pages from its sibling.
 
-- `autolevel` reads every page's black peak, takes the peak a strict majority share, and hands each
-  page its resolved levels — so a page with no usable peak still levels like the rest of the book.
-- Everything else ignores it. A per-page decision (posterize's shade count, rescale, encoding) costs
-  nothing extra because no prepass runs.
+### The prepass
 
-This is why the op does not need a "bulk mode": bulk is a prepass, and only the ops that genuinely
-need the whole folder pay for it.
+A pixel op may implement `prepare(paths, params, ctx)`, which runs once over the whole folder before
+any page is touched. `autolevel` uses it to read every page's black peak and reuse the book's; every
+other op skips it, so nothing pays for a bulk pass it does not need.
+
+### Editing
+
+- Nodes are laid out in columns by their distance from the input, and wires are drawn from the edge
+  list.
+- Drag a node by its header to move it; the position is saved with the graph.
+- Drag a wire from an output chip onto an input's drop target to connect it. An input accepts one wire,
+  so dropping replaces what was there.
+- A new node is added **detached**; wire it in yourself.
+- The graph is validated leniently while editing (cycles and unknown kinds are refused) and strictly on
+  run, where every port must be connected.
 
 ### Ops today
 
-| Op | Kind | Notes |
+| Op | Arity | Notes |
 | --- | --- | --- |
-| `autolevel` | pixel + prepass | book peak, peak offset, skip-white, optional grayscale |
-| `posterize` | pixel | automatic bit depth or a fixed one, PNG out |
-| `rescale` | pixel | mode + kernel, reuses `nmanga.resizer` |
-| `force_gray` | pixel | every page, or only colored ones |
-| `jpegify` | pixel | jpegli quality, optional progressive scan search |
-| `jxlify` | pixel | distance + effort, provenance stamped |
-| `optimize` | folder | lossless rewrite, optional aggressive mode |
+| `autolevel` | 1 → 1 (+ prepass) | book peak, peak offset, skip-white, optional grayscale |
+| `posterize` | 1 → 1 | automatic bit depth or a fixed one, PNG out |
+| `rescale` | 1 → 1 | mode + kernel, reuses `nmanga.resizer` |
+| `force_gray` | 1 → 1 | every page, or only colored ones |
+| `jpegify` | 1 → 1 | jpegli quality, optional progressive scan search |
+| `jxlify` | 1 → 1 | distance + effort, provenance stamped |
+| `optimize` | 1 → 1 (folder) | lossless rewrite, optional aggressive mode |
+| `color_detect` | 1 → 2 | goresan pack from Settings; ports are Gray and Color |
+| `merge` | 2 → 1 | joins two branches, keeping the first of any duplicate name |
 
-The editor keeps the step order in a `pipeline` JSON column on the workspace row, renders each step's
-fields from its schema, and runs the chain over `output/`, each step reading what the previous wrote.
 ML ops (denoise/upscale) are the next addition: they fit the same contract, with the session built in
 `prepare()`.
 

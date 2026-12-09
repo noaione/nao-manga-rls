@@ -33,7 +33,9 @@ from pathlib import Path
 from typing import Any
 
 from .events import EventSink
-from .ops import PipelineCancelledError, run_pipeline
+from .ops.graph import run_graph
+from .ops.pipeline import PipelineCancelledError
+from .ops.registry import OPS_TABLE
 from .paths import is_image_name
 
 __all__ = ("main",)
@@ -79,13 +81,23 @@ def main(argv: list[str] | None = None) -> int:
     job: dict[str, Any] = json.loads(Path(args[0]).read_text(encoding="utf-8"))
     sink = EventSink(sys.stdout)
     work = Path(job["work"])
-    output = work / "output"
-    output.mkdir(parents=True, exist_ok=True)
-    copied = _copy_pages(Path(job["upload"]), output)
+    staged = work / "input"
+    staged.mkdir(parents=True, exist_ok=True)
+    copied = _copy_pages(Path(job["upload"]), staged)
     sink.emit("log", level="info", message=f"Loaded {copied} page(s)")
 
+    color_model = job.get("color_model")
     try:
-        run_pipeline(work, job["actions"], sink, cancel_file=Path(job["cancel_file"]))
+        result = run_graph(
+            work,
+            job["graph"],
+            OPS_TABLE,
+            sink,
+            cancel_file=Path(job["cancel_file"]),
+            color_model=Path(color_model) if color_model else None,
+            color_fast=bool(job.get("color_fast", True)),
+            color_threads=int(job.get("color_threads", 4)),
+        )
     except PipelineCancelledError:
         sink.emit("state", state="cancelled")
         return 3
@@ -93,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         sink.emit("error", message=f"{type(exc).__name__}: {exc}")
         return 1
 
-    published = _publish(output, Path(job["out"]))
+    published = _publish(result, Path(job["out"]))
     sink.emit("done", files=published)
     return 0
 

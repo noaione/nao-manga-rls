@@ -30,6 +30,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -46,9 +47,10 @@ def _append(path: Path, line: str) -> None:
 class RunManager:
     """Queue runs, execute them in a child process, and keep their event log."""
 
-    def __init__(self, data_dir: Path, db: Db) -> None:
+    def __init__(self, data_dir: Path, db: Db, settings: Callable[[], Any] | None = None) -> None:
         self.data_dir = data_dir
         self.db = db
+        self._settings = settings
         self.workspaces = data_dir / "workspaces"
         self._queue: asyncio.Queue[str] = asyncio.Queue()
         self._procs: dict[str, asyncio.subprocess.Process] = {}
@@ -122,8 +124,13 @@ class RunManager:
             "work": str(run_dir / "work"),
             "out": str(workspace_dir / "output"),
             "cancel_file": str(run_dir / "cancel"),
-            "actions": json.loads(str(row["actions"])),
+            "graph": json.loads(str(row["actions"])),
         }
+        current = self._settings() if self._settings is not None else None
+        if current is not None:
+            job["color_model"] = str(current.color_model) if current.color_model else None
+            job["color_fast"] = bool(current.color_fast)
+            job["color_threads"] = int(current.color_threads)
         job_file = run_dir / "job.json"
         await asyncio.to_thread(job_file.write_text, json.dumps(job), "utf-8")
 
