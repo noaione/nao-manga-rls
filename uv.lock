@@ -985,7 +985,7 @@ requires-dist = [
     { name = "triton-windows", marker = "sys_platform == 'win32' and extra == 'denoiser'", specifier = "==3.9.0.post30" },
     { name = "types-defusedxml", marker = "extra == 'dev'", specifier = "==0.7.0.20260504" },
     { name = "typing-extensions", specifier = "==4.16.0" },
-    { name = "umzi-native", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'denoiser') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'denoiser')", specifier = ">=0.0.9", index = "https://pypi.serik.at/simple/" },
+    { name = "umzi-native", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'denoiser') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'denoiser')", specifier = ">=0.0.10", index = "https://pypi.serik.at/simple/" },
     { name = "unrar2-cffi", specifier = "==0.5.0" },
     { name = "vapoursynth", marker = "extra == 'vapoursynth'", specifier = "==82" },
     { name = "vapoursynth-imageseqs", marker = "extra == 'vapoursynth'", specifier = "==0.4.2" },
@@ -2165,14 +2165,14 @@ wheels = [
 
 [[package]]
 name = "umzi-native"
-version = "0.0.9"
+version = "0.0.10"
 source = { registry = "https://pypi.serik.at/simple/" }
 dependencies = [
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://pypi.serik.at/files/f2682e06521d8a51dd6fb24c59543a74318ad43a9041b1e8c531b0ea1a1c1ce8/umzi_native-0.0.9-py3-none-manylinux_2_34_x86_64.whl", hash = "sha256:f2682e06521d8a51dd6fb24c59543a74318ad43a9041b1e8c531b0ea1a1c1ce8", size = 5507946 },
-    { url = "https://pypi.serik.at/files/c18495532936c026fa5d772d7399d925f3c041d5f85fa652b822893fdd2f1b33/umzi_native-0.0.9-py3-none-win_amd64.whl", hash = "sha256:c18495532936c026fa5d772d7399d925f3c041d5f85fa652b822893fdd2f1b33", size = 5380634 },
+    { url = "https://pypi.serik.at/files/5bf6f9e3d50f793c529afc5d9778c44daf08ec5d0280cee960faabd114366c97/umzi_native-0.0.10-cp312-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:5bf6f9e3d50f793c529afc5d9778c44daf08ec5d0280cee960faabd114366c97", size = 8768829 },
+    { url = "https://pypi.serik.at/files/4eac133cca5778d18576e9933df929fc1791e8dcc9f2069c5180538295cf9469/umzi_native-0.0.10-cp312-abi3-win_amd64.whl", hash = "sha256:4eac133cca5778d18576e9933df929fc1791e8dcc9f2069c5180538295cf9469", size = 8593103 },
 ]
 
 [[package]]

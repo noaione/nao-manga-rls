@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-Nothing yet!
+**Changes**
+- Bump umzi-native to 0.0.10, which lower the requirement to RTX-20 series, and also rewritten the host
+  code fully in Rust, so it's a teeny-tiny bit faster.
 
 ## [0.34.0] (2026-12-08)
 

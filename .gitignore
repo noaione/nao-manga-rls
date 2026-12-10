@@ -19,3 +19,5 @@ tmp*
 pytest*
 
 *.mclrpack
+sandbox/
+sandbox-out/
