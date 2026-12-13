@@ -501,21 +501,21 @@ wheels = [
 
 [[package]]
 name = "goresan"
-version = "0.0.2"
+version = "0.0.3"
 source = { registry = "https://pypi.serik.at/simple/" }
 wheels = [
-    { url = "https://pypi.serik.at/files/db75c966d79adf59bb77f9a7ace4c0eba4a3431e885c310ee71ae2042b2a31c8/goresan-0.0.2-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:db75c966d79adf59bb77f9a7ace4c0eba4a3431e885c310ee71ae2042b2a31c8", size = 482059 },
-    { url = "https://pypi.serik.at/files/94b7a86cbd0af2feb7910950ecb042bf52a91293a831498d80505d3576896ab6/goresan-0.0.2-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:94b7a86cbd0af2feb7910950ecb042bf52a91293a831498d80505d3576896ab6", size = 1977893 },
-    { url = "https://pypi.serik.at/files/2149eef3686d2bed90a54da46fe1c6c89c3572f0d43c8e128508e62389e3d779/goresan-0.0.2-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:2149eef3686d2bed90a54da46fe1c6c89c3572f0d43c8e128508e62389e3d779", size = 1918851 },
-    { url = "https://pypi.serik.at/files/6fa9b5ec73648b3529c5d46cbb3cf94f2205d051521b7bb9082de0462007ef64/goresan-0.0.2-cp312-abi3-win_amd64.whl", hash = "sha256:6fa9b5ec73648b3529c5d46cbb3cf94f2205d051521b7bb9082de0462007ef64", size = 418385 },
-    { url = "https://pypi.serik.at/files/69faab9306f3152bb1da8287e76321b18a00e184f6d29ce1d857ed06c6396592/goresan-0.0.2-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:69faab9306f3152bb1da8287e76321b18a00e184f6d29ce1d857ed06c6396592", size = 480532 },
-    { url = "https://pypi.serik.at/files/ab6aecd3dc4688881d4f9a2bce5d8e1fbddb37a3790507e85959db002989e519/goresan-0.0.2-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:ab6aecd3dc4688881d4f9a2bce5d8e1fbddb37a3790507e85959db002989e519", size = 1974738 },
-    { url = "https://pypi.serik.at/files/72c8a33f7f5c9c38911b92757dcaf164aa43ced9fd75eec056b19592256631de/goresan-0.0.2-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:72c8a33f7f5c9c38911b92757dcaf164aa43ced9fd75eec056b19592256631de", size = 1915908 },
-    { url = "https://pypi.serik.at/files/1c73c133cc2cf8f51da0ebb4823db413be233cbe00ceab26e7dbcb3545174f8b/goresan-0.0.2-cp314-cp314t-win_amd64.whl", hash = "sha256:1c73c133cc2cf8f51da0ebb4823db413be233cbe00ceab26e7dbcb3545174f8b", size = 417089 },
-    { url = "https://pypi.serik.at/files/b84f1f63c3344956436f947bb9839f12db818bd101e8cab1d3d9344e91411149/goresan-0.0.2-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:b84f1f63c3344956436f947bb9839f12db818bd101e8cab1d3d9344e91411149", size = 500627 },
-    { url = "https://pypi.serik.at/files/dfe4d79c1187f39f084f8680e471e2bfb066f3bbffa7be1f11f324dfc060f761/goresan-0.0.2-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:dfe4d79c1187f39f084f8680e471e2bfb066f3bbffa7be1f11f324dfc060f761", size = 2077826 },
-    { url = "https://pypi.serik.at/files/6821b87d425cff5e695f417c5acf43522c36b6c8eeeef3efd18595b7482a9e71/goresan-0.0.2-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:6821b87d425cff5e695f417c5acf43522c36b6c8eeeef3efd18595b7482a9e71", size = 2004062 },
-    { url = "https://pypi.serik.at/files/db1293b98b354e31c378cada1e61f47177cdbd1e82a76b34a0243a4eb968bbf8/goresan-0.0.2-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:db1293b98b354e31c378cada1e61f47177cdbd1e82a76b34a0243a4eb968bbf8", size = 440799 },
+    { url = "https://pypi.serik.at/files/bacee4b782edb0ab2fba93ad8793620a508924283b27dd5988727c6cf808e1ad/goresan-0.0.3-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:bacee4b782edb0ab2fba93ad8793620a508924283b27dd5988727c6cf808e1ad", size = 1327155 },
+    { url = "https://pypi.serik.at/files/0dbb6d244d48ada3e5ea30183094ecc7d7cdb9d72a594dbacbdc1f46b2cc9a42/goresan-0.0.3-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:0dbb6d244d48ada3e5ea30183094ecc7d7cdb9d72a594dbacbdc1f46b2cc9a42", size = 6149788 },
+    { url = "https://pypi.serik.at/files/f5ea14c08ebe9720d9ad8f1dc42e820d531cc7dbac3e6221f9ef30209405c1b0/goresan-0.0.3-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:f5ea14c08ebe9720d9ad8f1dc42e820d531cc7dbac3e6221f9ef30209405c1b0", size = 5809587 },
+    { url = "https://pypi.serik.at/files/770c622e4c98740e914c5c64c75e225f608cf518dbbcbf63ab98204ac8fe394b/goresan-0.0.3-cp312-abi3-win_amd64.whl", hash = "sha256:770c622e4c98740e914c5c64c75e225f608cf518dbbcbf63ab98204ac8fe394b", size = 1854197 },
+    { url = "https://pypi.serik.at/files/1b1fec2ec17fc82de745ea7f908d2ef36e75819cec6a3203b66ea78d0f61590f/goresan-0.0.3-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:1b1fec2ec17fc82de745ea7f908d2ef36e75819cec6a3203b66ea78d0f61590f", size = 1325630 },
+    { url = "https://pypi.serik.at/files/78f0e7e28b462d20bfd31a1a379631362d37aba66f075bd7a7a30c759f2e84d0/goresan-0.0.3-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:78f0e7e28b462d20bfd31a1a379631362d37aba66f075bd7a7a30c759f2e84d0", size = 6145939 },
+    { url = "https://pypi.serik.at/files/f13a0afebc0549752016f73500790153e15b077459edbc511904f6563cd867b9/goresan-0.0.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:f13a0afebc0549752016f73500790153e15b077459edbc511904f6563cd867b9", size = 5807736 },
+    { url = "https://pypi.serik.at/files/8ab6e1fad20265df4d2b40bf64c8c39665be8e8ac72a956157f06b2ed203a8cc/goresan-0.0.3-cp314-cp314t-win_amd64.whl", hash = "sha256:8ab6e1fad20265df4d2b40bf64c8c39665be8e8ac72a956157f06b2ed203a8cc", size = 1851982 },
+    { url = "https://pypi.serik.at/files/126dadc4a5d9d01794a3a376955666b8f57c8fda5edd5834a98af4a8376161a5/goresan-0.0.3-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:126dadc4a5d9d01794a3a376955666b8f57c8fda5edd5834a98af4a8376161a5", size = 1348697 },
+    { url = "https://pypi.serik.at/files/c74955cd62408463bf43100f08027510ac166e8ef82e09cb4487d7c61fd2d7ad/goresan-0.0.3-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:c74955cd62408463bf43100f08027510ac166e8ef82e09cb4487d7c61fd2d7ad", size = 6264027 },
+    { url = "https://pypi.serik.at/files/80abc981dde3e34c56264c6126adfb60d54a801665e47cea712d20d1a8d3ffbf/goresan-0.0.3-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:80abc981dde3e34c56264c6126adfb60d54a801665e47cea712d20d1a8d3ffbf", size = 5907150 },
+    { url = "https://pypi.serik.at/files/aad084c03a680ccf5df426358d4b49c122df8231fd3fa2c1ac81711d3cb9090c/goresan-0.0.3-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:aad084c03a680ccf5df426358d4b49c122df8231fd3fa2c1ac81711d3cb9090c", size = 1880137 },
 ]
 
 [[package]]
@@ -948,7 +948,7 @@ requires-dist = [
     { name = "defusedxml", specifier = "==0.7.1" },
     { name = "ftfy", specifier = "==6.3.1" },
     { name = "gambaran", specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
-    { name = "goresan", specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
+    { name = "goresan", specifier = "==0.0.3", index = "https://pypi.serik.at/simple/" },
     { name = "inquirer", specifier = "==3.4.1" },
     { name = "lukisan", specifier = "==0.0.7", index = "https://pypi.serik.at/simple/" },
     { name = "lxml", specifier = "==6.2.1" },

@@ -32,7 +32,7 @@ dependencies = [
     # Images
     "gambaran==0.0.2",
     "lukisan==0.0.7",
-    "goresan==0.0.2",
+    "goresan==0.0.3",
     "prasasti-gambar==0.0.2",
     # Archive and files
     "ftfy==6.3.1",
@@ -223,14 +223,14 @@ select = [
 ]
 ignore = [
     "whitespace-before-punctuation",
-    "undefined-local-with-import-star-usage",
-    "undefined-local-with-import-star",
+    "possibly-undefined-name-with-star-import",
+    "star-import",
     "forward-annotation-syntax-error",
     "non-lowercase-variable-in-function",
     "missing-trailing-comma",
-    "missing-trailing-period",  # first line should be period, most of my docstring will be LICENSE header so no thanks
-    "blank-line-after-function",
-    "non-imperative-mood",
+    "docstring-summary-without-period",  # first line should be period, most of my docstring will be LICENSE header so no thanks
+    "blank-line-after-function-docstring",
+    "non-imperative-docstring-summary",
     "CPY",
 ]
 preview = true
@@ -248,7 +248,7 @@ known-first-party = ["tests", "nmanga"]
 section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["unused-import", "undefined-local-with-import-star", "missing-required-import", "missing-blank-line-after-summary"]
+"__init__.py" = ["unused-import", "star-import", "missing-required-import", "incorrect-blank-line-after-docstring-summary"]
 "tests/*.py" = ["assert", "missing-required-import", "D"]  # assert statement used in pytest
 "pipelines/*" = ["T", "I", "subprocess-without-shell-equals-true", "D"]
 "tools/*.py" = ["undocumented-public-module", "print", "missing-required-import"]
