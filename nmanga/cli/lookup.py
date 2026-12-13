@@ -30,7 +30,9 @@ import shutil
 from pathlib import Path
 from typing import Literal
 
+import lukisan
 import rich_click as click
+from natsort import natsorted
 
 from .. import file_handler, term
 from ..common import lowest_or, threaded_worker
@@ -524,6 +526,97 @@ def lookup_broken_images(
         console.warning(f"Found {len(broken_images)} broken images:")
         for img_path in broken_images:
             console.warning(f" - {img_path}")
+        console.stop_progress(progress, f"Completed processing {path_real}")
+
+    if recursive:
+        console.info("Completed processing all folders.")
+
+
+def _batch_lookup_jpeg_quality(img_path: Path) -> tuple[Path, lukisan.JpegQualityEstimate | None]:
+    try:
+        quality = lukisan.estimate_jpeg_quality(img_path.read_bytes())
+        return img_path, quality
+    except ValueError:
+        return img_path, None
+
+
+@lookup_group.command(
+    name="jpeg-quality",
+    help="Lookup the JPEG quality for a given folders",
+    cls=NMangaCommandHandler,
+)
+@options.path_or_archive(disable_archive=True)
+@options.recursive
+@options.threads
+@time_program
+def lookup_jpeg_quality(
+    path_or_archive: Path,
+    recursive: bool,
+    threads: int,
+):
+    """
+    Lookup for broken images inside a folder
+    """
+
+    if not path_or_archive.is_dir():
+        raise click.BadParameter(
+            f"{path_or_archive} is not a directory. Please provide a directory.",
+            param_hint="path_or_archive",
+        )
+
+    candidates: list[Path] = []
+    if not recursive:
+        console.info(f"Looking up images in {path_or_archive}...")
+        candidates.append(path_or_archive)
+    else:
+        console.info(f"Recursively looking up images in {path_or_archive}...")
+        for comic in file_handler.collect_all_comics(path_or_archive, dir_only=True):
+            candidates.append(comic)
+        console.info(f"Found {len(candidates)} folders to lookup.")
+
+    if recursive and not candidates:
+        console.warning("No valid folders found to lookup.")
+        return
+
+    for path_real in candidates:
+        if recursive:
+            console.info(f"Processing: {path_real}")
+        all_images = [
+            file_path
+            for file_path, _, _, _ in file_handler.collect_image_from_folder(path_real)
+            if file_path.suffix in (".jpg", ".jpeg")
+        ]
+        if not all_images:
+            console.warning(f"No JPEG images found in {path_real}, skipping.")
+            continue
+
+        console.info(f"Using {threads} CPU threads for processing.")
+        progress = console.make_progress()
+        task_collect = progress.add_task(
+            "Processing images...", finished_text="Processed images", total=len(all_images)
+        )
+        quality_mappings: list[tuple[Path, lukisan.JpegQualityEstimate | None]] = []
+        with threaded_worker(console, lowest_or(threads, all_images)) as (pool, _):
+            for tg_img, qual_img in pool.imap_unordered(
+                _batch_lookup_jpeg_quality,
+                [image for image in all_images],
+            ):
+                if tg_img:
+                    quality_mappings.append((tg_img, qual_img))
+                progress.update(task_collect, advance=1)
+
+        # natsort by filename
+        quality_mappings = natsorted(quality_mappings, lambda x: x[0].name)
+        final_mappings = [(ig[0], ig[1]) for ig in quality_mappings if ig[1] is not None]
+        broken_diff = len(quality_mappings) - len(final_mappings)
+        console.warning(f"Found {len(final_mappings)} JPEG images ({broken_diff} broken images):")
+        for img_path, quality in final_mappings:
+            details = f"quality {quality.quality or -1}, table {quality.table}"
+            if quality.distance is not None:
+                details += f", distance {quality.distance:.2f}"
+            if quality.xyb:
+                details += ", XYB"
+            console.info(f"- {img_path.name}: {details}")
         console.stop_progress(progress, f"Completed processing {path_real}")
 
     if recursive:

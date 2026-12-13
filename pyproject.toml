@@ -31,7 +31,7 @@ dependencies = [
     "inquirer==3.4.1",
     # Images
     "gambaran==0.0.2",
-    "lukisan==0.0.6",
+    "lukisan==0.0.7",
     "goresan==0.0.2",
     "prasasti-gambar==0.0.2",
     # Archive and files
@@ -56,8 +56,8 @@ dependencies = [
 dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.6",
-    "pyrefly==1.5.2",
+    "ruff==0.17.7",
+    "pyrefly==1.5.3",
     "types-defusedxml==0.7.0.20260504"
 ]
 gui = ["PySide6>=6.7"]
@@ -109,7 +109,7 @@ vapoursynth = [
     "vapoursynth-nimages==0.4.0",
     "vsrepo"
 ]
-epub-render = ["playwright~=1.65.2"]
+epub-render = ["playwright~=1.66.0"]
 
 [tool.setuptools.dynamic]
 version = {attr = "nmanga._metadata.__version__"}
