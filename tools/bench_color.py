@@ -68,9 +68,11 @@ try:
 except ImportError:  # the pyvips decoder is optional
     pyvips = None
 
-PYTHON_MODES = ("ogsov-base", "ogsov-fast", "ogsox-base", "ogsox-fast")
+PYTHON_MODES = ("ogsov-base", "ogsov-fast", "ogsov-gpu", "ogsox-base", "ogsox-fast", "ogsox-gpu")
+GPU_MODES = ("ogsov-gpu", "ogsox-gpu")
 VAPOURSYNTH_MODES = ("ogsov-vs", "ogsov-vs-gpu", "ogsox-vs", "ogsox-vs-gpu")
 ALL_MODES = PYTHON_MODES + VAPOURSYNTH_MODES
+DEFAULT_MODES = tuple(mode for mode in ALL_MODES if mode not in GPU_MODES)
 VAPOURSYNTH_PLUGINS = ("xyz.n4o.mangacolor", "xyz.n4o.imgseqs")
 
 
@@ -114,15 +116,13 @@ def _preload(images: list[Path]) -> list[LoadedPage]:
     return pages
 
 
-def _run_preloaded_python(
-    pages: list[LoadedPage], *, kernel: Any, gpu: bool, threads: int
-) -> tuple[int, set[str]]:
+def _run_preloaded_python(pages: list[LoadedPage], *, mode: str, kernel: Any, threads: int) -> tuple[int, set[str]]:
     """Classify preloaded pages, `threads` at a time; only the detector is timed."""
 
     device = None
-    if gpu:
+    if mode in GPU_MODES:
         if not isinstance(kernel, GoresanColorModel):
-            raise SystemExit("--gpu only applies to a --model pack, not the torch or ONNX kernels")
+            raise SystemExit(f"{mode} needs a --model pack, not the torch or ONNX kernels")
         from goresan import gpu as goresan_gpu
 
         device = goresan_gpu.Device()
@@ -231,14 +231,12 @@ def _run_pack_gpu(images: list[Path], *, kernel: Any, threads: int) -> set[str]:
     return {name for name, is_color in results if is_color}
 
 
-def _run_python(
-    mode: str, images: list[Path], *, kernel: Any, threads: int, decode: str, gpu: bool = False
-) -> tuple[int, set[str]]:
+def _run_python(mode: str, images: list[Path], *, kernel: Any, threads: int, decode: str) -> tuple[int, set[str]]:
     """Classify every page with the Python kernel, `threads` pages at a time."""
 
-    if gpu:
+    if mode in GPU_MODES:
         if not isinstance(kernel, GoresanColorModel):
-            raise SystemExit("--gpu only applies to a --model pack, not the torch or ONNX kernels")
+            raise SystemExit(f"{mode} needs a --model pack, not the torch or ONNX kernels")
         return len(images), _run_pack_gpu(images, kernel=kernel, threads=threads)
 
     fast_method = mode.endswith("-fast")
@@ -339,7 +337,7 @@ def _print_header(console: term.Console, images: list[Path], args: argparse.Name
         f"  [dim]threads[/]  {', '.join(str(value) for value in threads)}"
         f"  [dim]decode[/] {args.decode}  [dim]prefetch[/] {args.prefetch}  [dim]repeat[/] {args.repeat}"
     )
-    if args.gpu:
+    if any(mode in GPU_MODES for mode in args.modes):
         from goresan import gpu as goresan_gpu
 
         device = goresan_gpu.Device().name if goresan_gpu.is_built() else "goresan has no vulkan build"
@@ -347,9 +345,7 @@ def _print_header(console: term.Console, images: list[Path], args: argparse.Name
     console.console.print("  [dim]VS threads are frames in flight; one uses the blocking get_frame.[/]")
 
 
-def _print_results(
-    console: term.Console, results: list[BenchResult], references: dict[str, BenchResult]
-) -> None:
+def _print_results(console: term.Console, results: list[BenchResult], references: dict[str, BenchResult]) -> None:
     table = Table(title="Results", title_justify="left", header_style="bold", box=box.ROUNDED)
     table.add_column("Mode", style="cyan", no_wrap=True)
     table.add_column("Threads", justify="right")
@@ -376,9 +372,7 @@ def _print_results(
     console.console.print(table)
 
 
-def _check_correctness(
-    console: term.Console, results: list[BenchResult], references: dict[str, BenchResult]
-) -> int:
+def _check_correctness(console: term.Console, results: list[BenchResult], references: dict[str, BenchResult]) -> int:
     """
     Every thread count must find the same pages as the lowest one for its mode.
 
@@ -391,8 +385,7 @@ def _check_correctness(
     failures = [
         result
         for result in results
-        if result.pages != references[result.mode].pages
-        or result.color_pages != references[result.mode].color_pages
+        if result.pages != references[result.mode].pages or result.color_pages != references[result.mode].color_pages
     ]
     if not failures:
         console.console.print("[success]Correctness:[/] every thread count agrees with the lowest one for its mode.")
@@ -418,6 +411,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "--color-model ogsov.npz\n\n"
             "The vs modes use the mangacolor plugin's own model configuration, exactly like "
             "`nmanga lookup colorama --method vs-*`; the Python modes need the model files. "
+            "The -gpu Python modes upload each page to the goresan Vulkan device and need --model. "
             "Threads are worker threads for the Python modes and frames in flight for the "
             "VapourSynth ones, where one thread uses the blocking get_frame."
         ),
@@ -436,8 +430,8 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="modes",
         nargs="+",
         choices=ALL_MODES,
-        default=list(ALL_MODES),
-        help="Modes to benchmark (default: all of them)",
+        default=list(DEFAULT_MODES),
+        help="Modes to benchmark (default: all of the non-gpu modes)",
     )
     parser.add_argument(
         "-t",
@@ -447,7 +441,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[1],
         help="Thread counts to run each mode with (default: 1)",
     )
-    parser.add_argument("--model", dest="model_pack", type=Path, help="OGSOV or OGSOX model pack (.mclrpack)")
+    parser.add_argument(
+        "--model", dest="model_pack", type=Path, help="OGSOV or OGSOX model pack (.mclrpack); needed by the gpu modes"
+    )
     parser.add_argument("--color-model", type=Path, help="OGSOV weights table (.npz)")
     parser.add_argument("--lookup-table", type=Path, help="OGSOX lookup table (.npz)")
     parser.add_argument("--classifier", type=Path, help="OGSOX classifier (.onnx)")
@@ -458,15 +454,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help=("Image decoder for the Python modes (default: gambaran); the vs modes decode through the plugin"),
     )
     parser.add_argument("--prefetch", type=int, default=8, help="VapourSynth decoder readahead (default: 8)")
-    parser.add_argument(
-        "--gpu",
-        action="store_true",
-        default=False,
-        help=(
-            "Upload each page to the goresan Vulkan device before classifying it; needs --model and a "
-            "goresan built with the vulkan feature"
-        ),
-    )
     parser.add_argument(
         "--vs-source",
         choices=["gambaran", "imgseqs"],
@@ -517,8 +504,11 @@ def main() -> int:
     threads = sorted({max(1, value) for value in args.threads})
     needs_ogsov_python = any(mode in ("ogsov-base", "ogsov-fast") for mode in args.modes)
     needs_ogsox_python = any(mode in ("ogsox-base", "ogsox-fast") for mode in args.modes)
+    needs_gpu = any(mode in GPU_MODES for mode in args.modes)
 
-    if needs_ogsov_python or needs_ogsox_python:
+    if needs_gpu and args.model_pack is None:
+        parser.error("the gpu modes need --model (a .mclrpack)")
+    if needs_ogsov_python or needs_ogsox_python or needs_gpu:
         if args.model_pack is not None:
             _require_file(parser, args.model_pack, "--model")
         elif needs_ogsov_python:
@@ -557,9 +547,9 @@ def main() -> int:
             )
             if args.warmup:
                 if preloaded is not None:
-                    _run_preloaded_python(preloaded[:1], kernel=kernel, gpu=args.gpu, threads=1)
+                    _run_preloaded_python(preloaded[:1], mode=mode, kernel=kernel, threads=1)
                 else:
-                    _run_python(mode, images[:1], kernel=kernel, threads=1, decode=args.decode, gpu=args.gpu)
+                    _run_python(mode, images[:1], kernel=kernel, threads=1, decode=args.decode)
         elif args.warmup:
             _run_vapoursynth(
                 mode, images[:1], threads=1, prefetch=args.prefetch, debug=args.debug, source=args.vs_source
@@ -579,11 +569,11 @@ def main() -> int:
                     if kernel is not None:
                         if preloaded is not None:
                             pages, color_pages = _run_preloaded_python(
-                                preloaded, kernel=kernel, gpu=args.gpu, threads=thread_count
+                                preloaded, mode=mode, kernel=kernel, threads=thread_count
                             )
                         else:
                             pages, color_pages = _run_python(
-                                mode, images, kernel=kernel, threads=thread_count, decode=args.decode, gpu=args.gpu
+                                mode, images, kernel=kernel, threads=thread_count, decode=args.decode
                             )
                     else:
                         pages, color_pages = _run_vapoursynth(
