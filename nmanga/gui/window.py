@@ -309,7 +309,7 @@ class MainWindow(QMainWindow):
         self._status_label.setStyleSheet("color: #0b5cad; font-weight: 600;")
         self._source_edit.setStyleSheet("border: 2px solid #0b5cad;")
 
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # ruff: ignore[invalid-function-name]
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # ruff: ignore[non-lowercase-function-name]
         """Highlight the window when a usable folder or archive is dragged over it."""
         source = self._dropped_source(event.mimeData())
         if self._busy or source is None:
@@ -318,19 +318,19 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
         self._set_drop_hint(source)
 
-    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # ruff: ignore[invalid-function-name]
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # ruff: ignore[non-lowercase-function-name]
         """Keep accepting the drag while it travels across the window."""
         if self._busy or self._dropped_source(event.mimeData()) is None:
             event.ignore()
             return
         event.acceptProposedAction()
 
-    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # ruff: ignore[invalid-function-name]
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # ruff: ignore[non-lowercase-function-name]
         """Clear the highlight once the drag leaves the window."""
         self._set_drop_hint(None)
         super().dragLeaveEvent(event)
 
-    def dropEvent(self, event: QDropEvent) -> None:  # ruff: ignore[invalid-function-name]
+    def dropEvent(self, event: QDropEvent) -> None:  # ruff: ignore[non-lowercase-function-name]
         """Load the dropped folder or archive as the source."""
         self._set_drop_hint(None)
         source = self._dropped_source(event.mimeData())
@@ -746,7 +746,7 @@ class MainWindow(QMainWindow):
         """Show a non-fatal problem to the user."""
         QMessageBox.warning(self, "Manual split", message)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # ruff: ignore[invalid-function-name] (Qt override)
+    def closeEvent(self, event: QCloseEvent) -> None:  # ruff: ignore[non-lowercase-function-name] (Qt override)
         """Refuse to quit mid-split, and stop thumbnail decoding on the way out."""
         if self._split_worker is not None and self._split_worker.isRunning():
             QMessageBox.information(

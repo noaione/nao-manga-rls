@@ -1840,7 +1840,7 @@ class TestPngWriter:
         destination.write_bytes(b"keep me")
 
         refusing = vs_png_writer(source, output, overwrite=False)
-        with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception]
+        with pytest.raises(Exception):  # ruff: ignore[assert-raises-exception-or-base-exception]
             with refusing.get_frame(0):
                 pass
         assert destination.read_bytes() == b"keep me"

@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, TypedDict
 from urllib.parse import unquote, urldefrag, urlsplit
 
 from bs4 import BeautifulSoup
-from defusedxml import ElementTree as ET  # ruff: ignore[camelcase-imported-as-acronym]
+from defusedxml import ElementTree as ET  # ruff: ignore[camel-case-imported-as-acronym]
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, Page, Playwright

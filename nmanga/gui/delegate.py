@@ -88,7 +88,7 @@ class PageItemDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self._cell_size = cell_size
 
-    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:  # ruff: ignore[invalid-function-name] (Qt override)
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:  # ruff: ignore[non-lowercase-function-name] (Qt override)
         """A fixed cell size keeps the grid uniform regardless of image aspect."""
         return self._cell_size
 

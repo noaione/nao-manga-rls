@@ -34,7 +34,7 @@ from zipfile import ZipFile
 
 import gambaran
 import rich_click as click
-from defusedxml import ElementTree as ET  # ruff: ignore[camelcase-imported-as-acronym]
+from defusedxml import ElementTree as ET  # ruff: ignore[camel-case-imported-as-acronym]
 from rich.table import Table
 
 from .. import term

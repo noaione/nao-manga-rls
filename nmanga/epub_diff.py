@@ -33,7 +33,7 @@ from difflib import unified_diff
 from pathlib import Path
 
 import gambaran
-from defusedxml import ElementTree as ET  # ruff: ignore[camelcase-imported-as-acronym]
+from defusedxml import ElementTree as ET  # ruff: ignore[camel-case-imported-as-acronym]
 
 from .epub_render import find_root_file_path, map_spine_to_xhtml_path, resolve_epub_href
 from .lazy import get_numpy

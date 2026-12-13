@@ -33,7 +33,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import gambaran
 import lxml.etree as ET  # ruff: ignore[lowercase-imported-as-non-lowercase]
 import py7zr
-from defusedxml.minidom import parseString as xml_dom_parse  # ruff: ignore[camelcase-imported-as-lowercase]
+from defusedxml.minidom import parseString as xml_dom_parse  # ruff: ignore[camel-case-imported-as-lowercase]
 
 from .encoder import open_image
 from .templates.epub import EPUB_CONTAINER, EPUB_CONTENT, EPUB_PAGE, EPUB_STYLES

@@ -193,7 +193,7 @@ class PageGridModel(QAbstractListModel):
             return self._pages[row]
         return None
 
-    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _INVALID_INDEX) -> int:  # ruff: ignore[invalid-function-name]
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _INVALID_INDEX) -> int:  # ruff: ignore[non-lowercase-function-name]
         """Number of pages in the grid."""
         if parent.isValid():
             return 0

@@ -90,7 +90,7 @@ def _lean_classes() -> tuple[type, type, type, type]:
             self.ws, self.nh, self.scale = source.ws, source.nh, source.scale
             self.qkv, self.proj, self.bias = source.qkv, source.proj, source.bias
 
-        def forward(self, x, H, W):  # ruff: ignore[invalid-argument-name] - H/W are resselt's block interface
+        def forward(self, x, H, W):  # ruff: ignore[non-lowercase-parameter-name] - H/W are resselt's block interface
             batch, length, channels = x.shape
             pad_r, pad_b = (-W) % self.ws, (-H) % self.ws
             if pad_r or pad_b:
@@ -128,7 +128,7 @@ def _lean_classes() -> tuple[type, type, type, type]:
             super().__init__()
             self.fc1, self.act, self.smix, self.fc2 = source.fc1, source.act, source.smix, source.fc2
 
-        def forward(self, x, H, W):  # ruff: ignore[invalid-argument-name] - H/W are resselt's block interface
+        def forward(self, x, H, W):  # ruff: ignore[non-lowercase-parameter-name] - H/W are resselt's block interface
             batch, length, _channels = x.shape
             x = self.act(self.fc1(x))
             channels = x.shape[-1]
@@ -144,7 +144,7 @@ def _lean_classes() -> tuple[type, type, type, type]:
             self.conv, self.inter, self.ffn = source.conv, source.inter, LeanFFN(source.ffn)
             self.btype = source.btype
 
-        def forward(self, x, H, W):  # ruff: ignore[invalid-argument-name] - H/W are resselt's block interface
+        def forward(self, x, H, W):  # ruff: ignore[non-lowercase-parameter-name] - H/W are resselt's block interface
             batch, length, channels = x.shape
             normed = self.n1(x)
             interaction = "channel_modulates_spatial" if self.btype == "spatial" else "spatial_modulates_channel"
