@@ -4,6 +4,11 @@
 
 Nothing yet!
 
+## [0.35.1] (2026-12-18)
+
+**Fixed**
+- Remove more VapourSynth references/code.
+
 ## [0.35.0] (2026-12-18)
 
 **New Features**

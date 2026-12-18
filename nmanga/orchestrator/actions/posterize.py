@@ -162,11 +162,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
     """The threshold to use when detecting bitdepth automatically"""
     ssimulacra2: SSIMULACRA2CheckConfig | None = Field(None, title="SSIMULACRA2 Check")
     """Do a SSIMULACRA2 check for the posterized images, ensuring they are not lossy"""
-    mode: Literal["goresan"] = Field("goresan", title="The processor to use for posterizing")
-    """
-    The processor to use for posterizing:
-    - goresan: Posterize in Rust (fast), the old `pillow` value is accepted as an alias
-    """
     method: PosterizePointMethod = Field(PosterizePointMethod.LLOYD, title="Posterizing method to be used")
     """
     The method to use for posterizing
@@ -175,16 +170,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
     """
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
     """The number of threads to use for processing"""
-
-    @field_validator("mode", mode="before")
-    @classmethod
-    def _check_mode(cls, value: str) -> str:
-        """Accept the old `pillow` name, and refuse removed backends."""
-        if value == "pillow":
-            return "goresan"
-        if value in ("magick", "vapoursynth"):
-            raise ValueError(f"the {value} posterizer was removed; use `goresan`")
-        return value
 
     @field_validator("bpc", mode="after")
     @classmethod
@@ -218,7 +203,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
         if context.dry_run:
             context.terminal.info(f"- Output Base Path: {self.base_path}")
             context.terminal.info(f"- Bits Per Channel: {self.bpc}")
-            context.terminal.info(f"- Mode: {self.mode}")
             context.terminal.info(f"- Method: {self.method}")
             context.terminal.info(f"- Processing Threads: {self.threads}")
             context.update_cwd(output_dir)

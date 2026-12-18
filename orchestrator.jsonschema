@@ -1267,12 +1267,6 @@
                     "default": null,
                     "title": "SSIMULACRA2 Check"
                 },
-                "mode": {
-                    "const": "goresan",
-                    "default": "goresan",
-                    "title": "The processor to use for posterizing",
-                    "type": "string"
-                },
                 "method": {
                     "$ref": "#/$defs/PosterizePointMethod",
                     "default": "lloyd",
