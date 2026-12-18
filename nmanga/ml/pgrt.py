@@ -29,6 +29,8 @@ SOFTWARE.
 from __future__ import annotations
 
 import functools
+import os
+import sys
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -69,8 +71,10 @@ __all__ = (
     "get_pgrt",
     "parse_kernel_options",
     "pgrt_tiling_constraints",
+    "preload_pgrt_libraries",
     "read_ummodel",
     "recommended_kernel_options",
+    "resolve_pgrt_library_dirs",
     "resolve_precision",
     "run_pgrt_tiled_image",
     "session_uses_fp32_inputs",
@@ -695,6 +699,9 @@ def _should_apply_cuda_options(backend: PgrtBackend, family: str | None, precisi
         pgrt = get_pgrt()
     except ImportError:
         return False
+    providers_fn = getattr(pgrt, "get_providers", None)
+    if callable(providers_fn) and "cuda" not in providers_fn():
+        return False
     available_fn = getattr(pgrt, "available_providers", None)
     if not callable(available_fn):
         return False
@@ -800,6 +807,58 @@ def resolve_precision(
     return normalized
 
 
+def _macos_vulkan_library_dirs() -> list[Path]:
+    """Candidate directories holding `libvulkan.dylib` on macOS, where dlopen skips Homebrew/SDK paths."""
+    if sys.platform != "darwin":
+        return []
+    candidates: list[Path] = []
+    vulkan_sdk = os.environ.get("VULKAN_SDK")
+    if vulkan_sdk:
+        candidates.append(Path(vulkan_sdk) / "lib")
+    candidates.extend((Path("/opt/homebrew/lib"), Path("/usr/local/lib")))
+    return [path for path in candidates if (path / "libvulkan.dylib").is_file()]
+
+
+def resolve_pgrt_library_dirs(dll_dirs: Sequence[str | Path] = ()) -> list[Path]:
+    """
+    Combine explicit library directories with macOS Vulkan loader search paths.
+
+    Windows and Linux drivers install the Vulkan loader onto standard OS library paths; macOS does
+    not, so Python processes need `$VULKAN_SDK/lib`, `/opt/homebrew/lib`, and `/usr/local/lib` passed
+    to `pemulih_gambar.preload_dll_libraries`.
+
+    :param dll_dirs: User-supplied directories to check first
+    :return: Deduplicated list of directories to pass to the runtime preloader
+    """
+    dirs: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in dll_dirs:
+        path = Path(candidate).expanduser()
+        if path not in seen:
+            seen.add(path)
+            dirs.append(path)
+    for fallback in _macos_vulkan_library_dirs():
+        if fallback not in seen:
+            seen.add(fallback)
+            dirs.append(fallback)
+    return dirs
+
+
+def preload_pgrt_libraries(dll_dirs: Sequence[str | Path] = ()) -> dict[str, str | None]:
+    """
+    Preload native GPU libraries for the active platform, including the macOS Vulkan loader.
+
+    :param dll_dirs: Extra directories to search before platform defaults
+    :return: Map of library filename to load error message (`None` on success)
+    """
+    pgrt = get_pgrt()
+    preload = getattr(pgrt, "preload_dll_libraries", None)
+    if not callable(preload):
+        return {}
+    resolved = resolve_pgrt_library_dirs(dll_dirs)
+    return dict(preload(paths=[str(path) for path in resolved] if resolved else None))
+
+
 def _load_torch_cuda_libraries() -> None:
     """Import torch first, so the cuBLASLt and cuDNN its CUDA build loaded are in the process."""
     try:
@@ -842,6 +901,7 @@ def create_pgrt_session(
     :raises ValueError: If the precision cannot be used, or the runtime rejects an option
     """
     pgrt = get_pgrt()
+    preload_pgrt_libraries(dll_dirs)
     if backend in ("auto", "cuda"):
         providers = getattr(pgrt, "get_providers", None)
         if not callable(providers) or "cuda" in providers():

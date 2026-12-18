@@ -34,8 +34,10 @@ from nmanga.ml.pgrt import (
     fit_native_tile_size,
     get_pgrt,
     parse_kernel_options,
+    preload_pgrt_libraries,
     read_ummodel,
     recommended_kernel_options,
+    resolve_pgrt_library_dirs,
     resolve_precision,
     session_uses_fp32_inputs,
 )
@@ -750,6 +752,49 @@ def test_a_vulkan_session_reports_fp32_inputs_even_under_fp16(monkeypatch: pytes
     assert session.options.kwargs["backend"] == "vulkan"  # type: ignore[attr-defined]
     assert session.options.kwargs["kernel_options"] == {}  # type: ignore[attr-defined]
     assert session_uses_fp32_inputs(session, precision="fp16") is True
+
+
+def test_macos_vulkan_loader_dirs_are_resolved_and_preloaded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from nmanga.ml.pgrt import _macos_vulkan_library_dirs
+
+    sdk_lib = tmp_path / "sdk" / "lib"
+    sdk_lib.mkdir(parents=True)
+    (sdk_lib / "libvulkan.dylib").write_bytes(b"")
+    custom_dir = tmp_path / "custom"
+    custom_dir.mkdir()
+
+    monkeypatch.setattr("nmanga.ml.pgrt.sys.platform", "darwin")
+    monkeypatch.setenv("VULKAN_SDK", str(tmp_path / "sdk"))
+    assert sdk_lib in _macos_vulkan_library_dirs()
+
+    resolved = resolve_pgrt_library_dirs([custom_dir, sdk_lib])
+    assert resolved[:2] == [custom_dir, sdk_lib]
+
+    seen_paths: list[list[str] | None] = []
+    _install_fake_runtime(monkeypatch)
+    monkeypatch.setattr(
+        sys.modules["pemulih_gambar"],
+        "preload_dll_libraries",
+        lambda paths=None: seen_paths.append(paths) or {"libvulkan.dylib": None},
+    )
+    _no_torch(monkeypatch)
+
+    create_pgrt_session("/models/page.ummodel", family="gaterv3", backend="vulkan", precision="fp16")
+    assert seen_paths and str(sdk_lib) in (seen_paths[0] or [])
+
+
+def test_non_macos_library_dirs_stay_explicit(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("nmanga.ml.pgrt.sys.platform", "linux")
+    assert resolve_pgrt_library_dirs() == []
+    _install_fake_runtime(monkeypatch)
+    seen_paths: list[list[str] | None] = []
+    monkeypatch.setattr(
+        sys.modules["pemulih_gambar"],
+        "preload_dll_libraries",
+        lambda paths=None: seen_paths.append(paths) or {},
+    )
+    preload_pgrt_libraries()
+    assert seen_paths == [None]
 
 
 def test_a_session_can_disable_the_plan_cache(monkeypatch: pytest.MonkeyPatch):

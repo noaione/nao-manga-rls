@@ -55,6 +55,7 @@ from ..ml.pgrt import (
     get_pgrt,
     parse_kernel_options,
     pgrt_tiling_constraints,
+    preload_pgrt_libraries,
     read_ummodel,
     resolve_precision,
     run_pgrt_tiled_image,
@@ -109,7 +110,7 @@ def _print_package(info: PgrtPackageInfo) -> None:
     "dll_dirs",
     multiple=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    help="Extra directories to search for CUDA or HIP runtime libraries, repeatable",
+    help="Extra directories to search for GPU runtime or Vulkan loader libraries, repeatable",
 )
 @click.option(
     "--raw",
@@ -126,8 +127,7 @@ def list_backends(dll_dirs: tuple[Path, ...], show_raw: bool):
         raise click.ClickException(str(exc)) from exc
 
     console.info(f"pemulih-gambar-rt {pgrt.__version__}")
-    preload_paths = [str(path) for path in dll_dirs] if dll_dirs else None
-    preload_results = pgrt.preload_dll_libraries(paths=preload_paths)
+    preload_results = preload_pgrt_libraries(dll_dirs)
     compiled = set(pgrt.get_providers())
     available = list(pgrt.available_providers())
     available_set = set(available)
@@ -371,7 +371,7 @@ def peek(models: tuple[Path, ...]):
     "dll_dirs",
     multiple=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    help="Extra directories to search for CUDA or HIP runtime libraries, repeatable",
+    help="Extra directories to search for GPU runtime or Vulkan loader libraries, repeatable",
 )
 @click.option(
     "-tm",
