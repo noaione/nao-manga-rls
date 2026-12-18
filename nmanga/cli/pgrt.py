@@ -76,6 +76,38 @@ _BACKEND_ORDER: tuple[tuple[str, str], ...] = (
     ("vulkan", "Vulkan"),
 )
 
+_VULKAN_DEVICE_TYPES: dict[int, str] = {
+    0: "other",
+    1: "integrated",
+    2: "discrete",
+    3: "virtual",
+    4: "cpu",
+}
+
+
+def _format_vulkan_api_version(version: object) -> str | None:
+    if not isinstance(version, int) or version <= 0:
+        return None
+    return f"Vulkan {version >> 22}.{(version >> 12) & 0x3FF}.{version & 0xFFF}"
+
+
+def _format_vulkan_device(dev: dict[str, object]) -> str:
+    dev_type_raw = dev.get("device_type")
+    if isinstance(dev_type_raw, int):
+        dev_type = _VULKAN_DEVICE_TYPES.get(dev_type_raw, str(dev_type_raw))
+    else:
+        dev_type = str(dev_type_raw or "unknown")
+    driver = " ".join(str(dev[k]) for k in ("driver_name", "driver_info") if dev.get(k))
+    api_ver = _format_vulkan_api_version(dev.get("api_version"))
+    coop = "coopmat" if dev.get("cooperative_matrix") else "portable"
+    fp16 = "fp16" if dev.get("shader_float16") and dev.get("storage_buffer16") else "no-fp16"
+    subgroup = f"subgroup {dev['subgroup_size']}" if dev.get("subgroup_size") else None
+    header = f"[{dev.get('index', '?')}] {dev.get('device_name', 'unknown')}"
+    if driver:
+        header += f" ({driver})"
+    details = ", ".join(part for part in (dev_type, api_ver, coop, fp16, subgroup) if part)
+    return f"{header} — {details}"
+
 
 def _format_bytes(num_bytes: int) -> str:
     for unit, scale in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
@@ -169,12 +201,7 @@ def list_backends(dll_dirs: tuple[Path, ...], show_raw: bool):
     if vulkan_devs:
         console.info("Vulkan devices:")
         for dev in vulkan_devs:
-            coop = "coopmat" if dev.get("cooperative_matrix") else "portable"
-            fp16 = "fp16" if dev.get("shader_float16") and dev.get("storage_buffer16") else "no-fp16"
-            console.info(
-                f"  [{dev.get('index', '?')}] {dev.get('device_name', 'unknown')} "
-                f"({dev.get('device_type', 'unknown')}, {coop}, {fp16})"
-            )
+            console.info(f"  {_format_vulkan_device(dev)}")
 
     hip_devs: list[dict[str, object]] = []
     if "hip" in available_set or (show_raw and "hip" in compiled):

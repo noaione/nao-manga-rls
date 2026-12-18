@@ -286,7 +286,11 @@ def _install_fake_runtime(
         {
             "index": 0,
             "device_name": "Fake GPU",
-            "device_type": "discrete",
+            "driver_name": "FakeDriver",
+            "driver_info": "1.0",
+            "api_version": (1 << 22) | (3 << 12) | 0,
+            "device_type": 2,
+            "subgroup_size": 32,
             "cooperative_matrix": True,
             "shader_float16": True,
             "storage_buffer16": True,
@@ -932,7 +936,8 @@ def test_backends_command_lists_providers_and_devices(monkeypatch: pytest.Monkey
     assert result.exit_code == 0
     assert "CUDA" in result.output
     assert "Vulkan" in result.output
-    assert "Fake GPU" in result.output
+    assert "Fake GPU (FakeDriver 1.0)" in result.output
+    assert "discrete, Vulkan 1.3.0, coopmat, fp16, subgroup 32" in result.output
 
 
 def test_backends_raw_prints_preloaded_libraries(monkeypatch: pytest.MonkeyPatch):
