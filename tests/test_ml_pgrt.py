@@ -369,14 +369,25 @@ def test_each_family_pins_its_recommended_switches_for_cuda(family: str, precisi
     assert recommended_kernel_options(family, precision, backend="cuda") == switches
 
 
-@pytest.mark.parametrize("backend", ["vulkan", "hip"])
-def test_non_cuda_backends_do_not_inject_cuda_kernel_options(backend: str):
-    assert recommended_kernel_options("gaterv3", "fp16", backend=backend) == {}  # type: ignore[arg-type]
+def test_hip_backend_adds_no_kernel_options():
+    assert recommended_kernel_options("gaterv3", "fp16", backend="hip") == {}
 
 
-def test_auto_backend_omits_cuda_options_when_cuda_is_unavailable(monkeypatch: pytest.MonkeyPatch):
+def test_vulkan_backend_enables_recommended_vulkan_options():
+    assert recommended_kernel_options("gaterv3", "fp16", backend="vulkan") == {
+        "cooperative_matrix": 1,
+        "coopmat_halo": 1,
+        "fp16_accumulation": 1,
+    }
+
+
+def test_auto_backend_uses_vulkan_options_when_cuda_is_unavailable(monkeypatch: pytest.MonkeyPatch):
     _install_fake_runtime(monkeypatch, providers=["vulkan"])
-    assert recommended_kernel_options("gaterv3", "fp16", backend="auto") == {}
+    assert recommended_kernel_options("gaterv3", "fp16", backend="auto") == {
+        "cooperative_matrix": 1,
+        "coopmat_halo": 1,
+        "fp16_accumulation": 1,
+    }
 
 
 def test_recommended_switches_default_to_fp16():
@@ -754,7 +765,11 @@ def test_a_vulkan_session_reports_fp32_inputs_even_under_fp16(monkeypatch: pytes
     )
 
     assert session.options.kwargs["backend"] == "vulkan"  # type: ignore[attr-defined]
-    assert session.options.kwargs["kernel_options"] == {}  # type: ignore[attr-defined]
+    assert session.options.kwargs["kernel_options"] == {  # type: ignore[attr-defined]
+        "cooperative_matrix": 1,
+        "coopmat_halo": 1,
+        "fp16_accumulation": 1,
+    }
     assert session_uses_fp32_inputs(session, precision="fp16") is True
 
 

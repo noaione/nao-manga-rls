@@ -144,6 +144,12 @@ _PRECISION_CUDA_KERNEL_OPTIONS: dict[tuple[str, str], dict[str, int]] = {
     ("gfisrv2", "fp32"): {"fused_conv": 1},
 }
 
+_RECOMMENDED_VULKAN_KERNEL_OPTIONS: dict[str, int] = {
+    "cooperative_matrix": 1,
+    "coopmat_halo": 1,
+    "fp16_accumulation": 1,
+}
+
 # On CUDA, GateRV2 and MoESR only implement mixed and fp16; HIP and Vulkan support fp32 for all families.
 _CUDA_NO_FP32_FAMILIES = frozenset({"gaterv2", "moesr"})
 
@@ -687,26 +693,26 @@ def describe_package(info: PgrtPackageInfo) -> list[str]:
     return lines
 
 
-def _should_apply_cuda_options(backend: PgrtBackend, family: str | None, precision: str) -> bool:
-    """Only inject CUDA kernel switches when CUDA will actually open the session."""
-    if backend in ("vulkan", "hip"):
-        return False
-    if backend == "cuda":
-        return True
-    # Under `auto`, Vulkan rejects CUDA switches, so only attach them when CUDA is usable.
-    if precision == "fp32" and family in _CUDA_NO_FP32_FAMILIES:
-        return False
+def _resolve_active_backend(
+    backend: PgrtBackend, family: str | None, precision: str
+) -> Literal["cuda", "hip", "vulkan"] | None:
+    """Resolve `auto` to the provider `pemulih-gambar-rt` will open so kernel options match it."""
+    if backend in ("cuda", "hip", "vulkan"):
+        return backend
     try:
         pgrt = get_pgrt()
     except ImportError:
-        return False
-    providers_fn = getattr(pgrt, "get_providers", None)
-    if callable(providers_fn) and "cuda" not in providers_fn():
-        return False
+        return None
     available_fn = getattr(pgrt, "available_providers", None)
     if not callable(available_fn):
-        return False
-    return "cuda" in available_fn()
+        return None
+    available = list(available_fn())
+    if precision == "fp32" and family in _CUDA_NO_FP32_FAMILIES:
+        available = [provider for provider in available if provider != "cuda"]
+    for candidate in ("cuda", "hip", "vulkan"):
+        if candidate in available:
+            return candidate
+    return None
 
 
 def recommended_kernel_options(
@@ -718,8 +724,8 @@ def recommended_kernel_options(
     """
     The kernel switches recommended for a family, precision, and backend.
 
-    CUDA switches are returned only when CUDA is selected or active under `auto`;
-    Vulkan validates its own options and rejects CUDA ones.
+    CUDA switches are returned only when CUDA is selected or active under `auto`, and Vulkan
+    switches (`cooperative_matrix`, `coopmat_halo`, `fp16_accumulation`) when Vulkan is active.
 
     :param family: The `family_name` a package declares
     :param precision: The session precision (`mixed`, `fp16`, or `fp32`)
@@ -729,11 +735,14 @@ def recommended_kernel_options(
     if family is None:
         return {}
     normalized = precision.strip().lower()
-    if not _should_apply_cuda_options(backend, family, normalized):
-        return {}
-    if (family, normalized) in _PRECISION_CUDA_KERNEL_OPTIONS:
-        return dict(_PRECISION_CUDA_KERNEL_OPTIONS[family, normalized])
-    return dict(_RECOMMENDED_CUDA_KERNEL_OPTIONS.get(family, {}))
+    active = _resolve_active_backend(backend, family, normalized)
+    if active == "cuda":
+        if (family, normalized) in _PRECISION_CUDA_KERNEL_OPTIONS:
+            return dict(_PRECISION_CUDA_KERNEL_OPTIONS[family, normalized])
+        return dict(_RECOMMENDED_CUDA_KERNEL_OPTIONS.get(family, {}))
+    if active == "vulkan":
+        return dict(_RECOMMENDED_VULKAN_KERNEL_OPTIONS)
+    return {}
 
 
 def build_kernel_options(
