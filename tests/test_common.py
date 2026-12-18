@@ -31,6 +31,7 @@ import pytest
 
 from nmanga.common import (
     AsyncImageWriter,
+    BoundedWritePool,
     ChapterRange,
     PseudoChapterMatch,
     actual_or_fallback,
@@ -1022,3 +1023,26 @@ class TestAsyncImageWriter:
 
         assert written_callbacks == [1, 1, 1]
         assert (tmp_path / "page-0.jxl").read_bytes() == b"page-0"
+
+
+class TestBoundedWritePool:
+    def test_bounds_pending_futures_and_drains_results(self):
+        results: list[int] = []
+
+        def square(value: int) -> int:
+            return value * value
+
+        with BoundedWritePool(workers=2) as pool:
+            for item in range(5):
+                for finished in pool.submit(square, item):
+                    results.append(finished.result())
+            for finished in pool.pending():
+                results.append(finished.result())
+
+        assert sorted(results) == [0, 1, 4, 9, 16]
+
+    def test_exception_cancels_pending_and_reraises(self):
+        with pytest.raises(RuntimeError, match="boom"):
+            with BoundedWritePool(workers=2) as pool:
+                pool.submit(lambda x: x, 1)
+                raise RuntimeError("boom")

@@ -22,10 +22,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Umzi native runtime: package inspection, session options and checkpoint export.
+# pemulih-gambar-rt native runtime: package inspection and multi-backend session management.
 #
-# `umzi_native` ships CUDA wheels only, so it stays an optional extra and nothing here imports
-# it at module level.
+# `pemulih_gambar` is an optional extra, so nothing here imports it at module level.
 
 from __future__ import annotations
 
@@ -38,82 +37,99 @@ from types import ModuleType
 from typing import Any, Literal, Protocol, cast
 
 __all__ = (
-    "UMZI_CHECKPOINT_SUFFIXES",
-    "UMZI_FAMILIES",
-    "UMZI_OVERLAP_METHODS",
-    "UMZI_PRECISIONS",
-    "UMZI_TILINGS",
+    "PGRT_BACKENDS",
+    "PGRT_FAMILIES",
+    "PGRT_OVERLAP_METHODS",
+    "PGRT_PRECISIONS",
+    "PGRT_TILINGS",
+    "Dat2Details",
+    "EsrganDetails",
+    "FdatDetails",
     "FiGSRDetails",
     "GFISRv2Details",
     "GateRV2Details",
     "GateRV3Details",
     "MoESRDetails",
     "MoSRDetails",
+    "PgrtBackend",
+    "PgrtOverlapMethod",
+    "PgrtPackageDetails",
+    "PgrtPackageInfo",
+    "PgrtPrecision",
+    "PgrtSection",
+    "PgrtSession",
+    "PgrtSessionPool",
+    "PgrtTiling",
     "SMoSRDetails",
-    "UmziOverlapMethod",
-    "UmziPackageDetails",
-    "UmziPackageInfo",
-    "UmziPrecision",
-    "UmziSection",
-    "UmziSession",
-    "UmziSessionPool",
-    "UmziTiling",
+    "SpanDetails",
     "build_kernel_options",
-    "create_umzi_session",
+    "create_pgrt_session",
     "describe_package",
-    "export_ummodel",
     "fit_native_tile_size",
-    "get_umzi_native",
+    "get_pgrt",
     "parse_kernel_options",
+    "pgrt_tiling_constraints",
     "read_ummodel",
     "recommended_kernel_options",
     "resolve_precision",
-    "run_umzi_tiled_image",
-    "umzi_tiling_constraints",
+    "run_pgrt_tiled_image",
+    "session_uses_fp32_inputs",
 )
 
-UmziPrecision = Literal["mixed", "fp16", "fp32"]
-"""The precision modes `umzi_native.SessionOptions` accepts."""
+PgrtPrecision = Literal["mixed", "fp16", "fp32"]
+"""The precision modes `pemulih_gambar.SessionOptions` accepts."""
 
-UMZI_PRECISIONS: tuple[UmziPrecision, ...] = ("mixed", "fp16", "fp32")
+PGRT_PRECISIONS: tuple[PgrtPrecision, ...] = ("mixed", "fp16", "fp32")
 """Every precision mode, in the order help output lists them."""
 
-UmziTiling = Literal["fixed", "variable", "even", "fewest-even"]
-"""The page layouts `umzi_native.InferenceSession.run_tiled` accepts."""
+PgrtBackend = Literal["auto", "cuda", "hip", "vulkan"]
+"""The GPU backends `pemulih_gambar.SessionOptions` accepts."""
 
-UMZI_TILINGS: tuple[UmziTiling, ...] = ("fixed", "variable", "even", "fewest-even")
+PGRT_BACKENDS: tuple[PgrtBackend, ...] = ("auto", "cuda", "hip", "vulkan")
+"""Every GPU backend, in the order help output lists them."""
+
+PgrtTiling = Literal["fixed", "variable", "even", "fewest-even"]
+"""The page layouts `pemulih_gambar.InferenceSession.run_tiled` accepts."""
+
+PGRT_TILINGS: tuple[PgrtTiling, ...] = ("fixed", "variable", "even", "fewest-even")
 """Every page layout, in the order help output lists them."""
 
-UmziOverlapMethod = Literal["centered", "linear"]
+PgrtOverlapMethod = Literal["centered", "linear"]
 """How two overlapping tiles blend; `centered` caps the blend at half the tile's body."""
 
-UMZI_OVERLAP_METHODS: tuple[UmziOverlapMethod, ...] = ("centered", "linear")
+PGRT_OVERLAP_METHODS: tuple[PgrtOverlapMethod, ...] = ("centered", "linear")
 """Every overlap blend, in the order help output lists them."""
 
-UMZI_FAMILIES: tuple[str, ...] = ("gaterv3", "gaterv2", "moesr", "gfisrv2", "smosr", "figsr", "mosr")
+PGRT_FAMILIES: tuple[str, ...] = (
+    "gaterv3",
+    "gaterv2",
+    "moesr",
+    "gfisrv2",
+    "smosr",
+    "figsr",
+    "mosr",
+    "esrgan",
+    "dat2",
+    "span",
+    "fdat",
+)
 """The kernel families a `.ummodel` package can declare."""
 
-UMZI_CHECKPOINT_SUFFIXES: tuple[str, ...] = (".safetensors", ".pth", ".pt", ".ckpt")
-"""Every checkpoint format the exporter reads."""
-
-_RECOMMENDED_KERNEL_OPTIONS: dict[str, dict[str, int]] = {
-    # Every family spells its switches out instead of relying on the runtime defaults: the report
-    # line then shows what the session really runs, and an umzi upgrade cannot change it silently.
-    # GateRV3 fuses the gate/pool and SiLU kernels and times the extra cuBLASLt projections; the
-    # other families only pin the fused kernel that umzi already defaults on.
-    "gaterv3": {"fuse_gate_pool": 1, "tune_projections": 1, "fuse_silu": 1},
+_RECOMMENDED_CUDA_KERNEL_OPTIONS: dict[str, dict[str, int]] = {
+    # Every family spells its CUDA switches out instead of relying on runtime defaults so a
+    # runtime upgrade cannot change behaviour silently.
+    "gaterv3": {"fuse_gate_pool": 1, "tune_projections": 1, "fuse_silu": 1, "fp16_conv_accum": 1},
     "gaterv2": {"tune_plans": 1},
     "moesr": {"fused_gate": 1},
     "gfisrv2": {"fused_conv": 1},
 }
 
-# This is our kernel adjustment for default that it's awesome
-_PRECISION_KERNEL_OPTIONS: dict[tuple[str, str], dict[str, int]] = {
+_PRECISION_CUDA_KERNEL_OPTIONS: dict[tuple[str, str], dict[str, int]] = {
     ("smosr", "fp16"): {"tune_convolutions": 1, "fuse_silu": 1},
     ("smosr", "mixed"): {"tune_convolutions": 1, "fuse_silu": 1},
     ("smosr", "fp32"): {},
-    ("figsr", "fp16"): {"tune_convolutions": 1, "fuse_expand_gate": 1},
-    ("figsr", "mixed"): {"tune_convolutions": 1, "fuse_row_gate": 1, "fuse_expand_gate": 1},
+    ("figsr", "fp16"): {"tune_convolutions": 1, "fuse_expand_gate": 1, "fuse_spatial_branch": 1},
+    ("figsr", "mixed"): {"tune_convolutions": 1, "fuse_row_gate": 1, "fuse_expand_gate": 1, "fuse_spatial_branch": 1},
     ("figsr", "fp32"): {"tune_convolutions": 1, "fp32_nchw": 1},
     # MoSR runs its fused gate on every path, and only FP16 has the depthwise convolutions it speeds up.
     ("mosr", "fp16"): {"fused_gate": 1, "dw_fp16": 1},
@@ -123,8 +139,8 @@ _PRECISION_KERNEL_OPTIONS: dict[tuple[str, str], dict[str, int]] = {
     ("gfisrv2", "fp32"): {"fused_conv": 1},
 }
 
-_FP32_FAMILIES = frozenset({"gfisrv2", "smosr", "figsr", "mosr"})
-"""Every family with an FP32 path; the others only run mixed precision or FP16."""
+# On CUDA, GateRV2 and MoESR only implement mixed and fp16; HIP and Vulkan support fp32 for all families.
+_CUDA_NO_FP32_FAMILIES = frozenset({"gaterv2", "moesr"})
 
 _MIN_TILE_SIZES: dict[str, int] = {
     "moesr": 2,
@@ -134,8 +150,8 @@ _MIN_TILE_SIZES: dict[str, int] = {
 """Minimum spatial input dimension required by families with internal reflection padding."""
 
 
-class UmziSession(Protocol):
-    """The part of an open `umzi_native.InferenceSession` the shared tiler uses."""
+class PgrtSession(Protocol):
+    """The part of an open `pemulih_gambar.InferenceSession` the shared tiler uses."""
 
     scale_factor: int
     context: int
@@ -143,6 +159,10 @@ class UmziSession(Protocol):
     def get_inputs(self) -> list[Any]: ...
 
     def get_outputs(self) -> list[Any]: ...
+
+    def get_backend(self) -> str: ...
+
+    def get_session_info(self) -> dict[str, Any]: ...
 
     def run(self, output_names: Sequence[str] | None, input_feed: Mapping[str, Any]) -> list[Any]: ...
 
@@ -153,8 +173,8 @@ class UmziSession(Protocol):
         tile_size: int,
         batch_size: int,
         overlap: int = 0,
-        tiling: UmziTiling = "fixed",
-        overlap_method: UmziOverlapMethod = "centered",
+        tiling: PgrtTiling = "fixed",
+        overlap_method: PgrtOverlapMethod = "centered",
         background: Literal["white", "black"] = "white",
     ) -> Any: ...
 
@@ -162,26 +182,25 @@ class UmziSession(Protocol):
 
 
 @functools.lru_cache(maxsize=1)
-def get_umzi_native() -> ModuleType:
+def get_pgrt() -> ModuleType:
     """
-    Import the `umzi_native` runtime once.
+    Import the `pemulih_gambar` runtime once.
 
     :return: The imported module
     :raises ImportError: If the runtime is not installed, with the install command in the message
     """
     try:
-        import umzi_native  # pyrefly: ignore[missing-import]
+        import pemulih_gambar  # pyrefly: ignore[missing-import]
     except ImportError as exc:
         raise ImportError(
-            "umzi-native is required for the `nmanga umzi` commands. Install it with "
-            "`pip install nmanga[denoiser]`; it only publishes CUDA wheels for Linux x86_64 and "
-            "Windows AMD64."
+            "pemulih-gambar-rt is required for the `nmanga pgrt` commands. Install it with "
+            "`pip install nmanga[denoiser]`."
         ) from exc
-    return umzi_native
+    return pemulih_gambar
 
 
 @dataclass(frozen=True)
-class UmziSection:
+class PgrtSection:
     """One entry of the package's section table."""
 
     id: int
@@ -264,7 +283,7 @@ class FiGSRDetails:
 
 @dataclass(frozen=True)
 class MoSRDetails:
-    """The MoSR payload: a 4x pixel-shuffle block stack with a GPS or DySample tail."""
+    """The MoSR payload: a pixel-shuffle block stack with a GPS or DySample tail."""
 
     blocks: int
     dim: int
@@ -275,14 +294,74 @@ class MoSRDetails:
     weight_bytes: int
 
 
-UmziPackageDetails = (
-    GateRV3Details | GateRV2Details | MoESRDetails | GFISRv2Details | SMoSRDetails | FiGSRDetails | MoSRDetails
+@dataclass(frozen=True)
+class EsrganDetails:
+    """The ESRGAN payload: RRDBNet blocks with optional pixel-unshuffle input."""
+
+    shuffle_factor: int
+    num_blocks: int
+    num_filters: int
+    growth_channels: int
+    upsample_stages: int
+    flags: int
+    weight_bytes: int
+
+
+@dataclass(frozen=True)
+class Dat2Details:
+    """The DAT2 payload: dual aggregation transformer blocks."""
+
+    embed_dim: int
+    residual_groups: int
+    depth: int
+    heads: int
+    split_h: int
+    split_w: int
+    hidden_channels: int
+    feature_channels: int
+    weight_bytes: int
+
+
+@dataclass(frozen=True)
+class SpanDetails:
+    """The SPAN payload: swift parameter-free attention network."""
+
+    blocks: int
+    weight_bytes: int
+
+
+@dataclass(frozen=True)
+class FdatDetails:
+    """The FDAT payload: fast dual-attention transformer."""
+
+    unshuffle: int
+    embed_dim: int
+    heads: int
+    groups: int
+    depth: int
+    ffn_dim: int
+    aim_dim: int
+    weight_bytes: int
+
+
+PgrtPackageDetails = (
+    GateRV3Details
+    | GateRV2Details
+    | MoESRDetails
+    | GFISRv2Details
+    | SMoSRDetails
+    | FiGSRDetails
+    | MoSRDetails
+    | EsrganDetails
+    | Dat2Details
+    | SpanDetails
+    | FdatDetails
 )
 """The family-specific half of a package header."""
 
 
 @dataclass(frozen=True)
-class UmziPackageInfo:
+class PgrtPackageInfo:
     """What a `.ummodel` package declares, normalized away from the runtime's own dataclasses."""
 
     path: Path
@@ -306,7 +385,7 @@ class UmziPackageInfo:
     digest: str
     """The SHA-256 digest recorded in the package header."""
 
-    sections: tuple[UmziSection, ...] = ()
+    sections: tuple[PgrtSection, ...] = ()
     """The section table, in file order."""
 
     scale: int | None = None
@@ -327,7 +406,7 @@ class UmziPackageInfo:
     checkpoint: str | None = None
     """The checkpoint the package was exported from, when the payload records it."""
 
-    details: UmziPackageDetails | None = None
+    details: PgrtPackageDetails | None = None
     """The family-specific payload, `None` when this build cannot read it."""
 
     problems: tuple[str, ...] = ()
@@ -339,7 +418,7 @@ class UmziPackageInfo:
         return not self.problems
 
 
-def _payload_details(family: str | None, payload: Any) -> UmziPackageDetails | None:
+def _payload_details(family: str | None, payload: Any) -> PgrtPackageDetails | None:
     """Read the family-specific half of a payload, `None` when the runtime could not parse it."""
     if payload is None:
         return None
@@ -403,13 +482,51 @@ def _payload_details(family: str | None, payload: Any) -> UmziPackageDetails | N
             dysample_groups=int(payload.dysample_groups),
             weight_bytes=int(payload.weight_bytes),
         )
+    if family == "esrgan":
+        return EsrganDetails(
+            shuffle_factor=int(payload.shuffle_factor),
+            num_blocks=int(payload.num_blocks),
+            num_filters=int(payload.num_filters),
+            growth_channels=int(payload.growth_channels),
+            upsample_stages=int(payload.upsample_stages),
+            flags=int(payload.flags),
+            weight_bytes=int(payload.weight_bytes),
+        )
+    if family == "dat2":
+        return Dat2Details(
+            embed_dim=int(payload.embed_dim),
+            residual_groups=int(payload.residual_groups),
+            depth=int(payload.depth),
+            heads=int(payload.heads),
+            split_h=int(payload.split_h),
+            split_w=int(payload.split_w),
+            hidden_channels=int(payload.hidden_channels),
+            feature_channels=int(payload.feature_channels),
+            weight_bytes=int(payload.weight_bytes),
+        )
+    if family == "span":
+        return SpanDetails(
+            blocks=int(payload.blocks),
+            weight_bytes=int(payload.weight_bytes),
+        )
+    if family == "fdat":
+        return FdatDetails(
+            unshuffle=int(payload.unshuffle),
+            embed_dim=int(payload.embed_dim),
+            heads=int(payload.heads),
+            groups=int(payload.groups),
+            depth=int(payload.depth),
+            ffn_dim=int(payload.ffn_dim),
+            aim_dim=int(payload.aim_dim),
+            weight_bytes=int(payload.weight_bytes),
+        )
     return None
 
 
-def _normalize_package(info: Any) -> UmziPackageInfo:
-    """Flatten a `umzi_native.ModelInfo` and its family payload into :class:`UmziPackageInfo`."""
+def _normalize_package(info: Any) -> PgrtPackageInfo:
+    """Flatten a `pemulih_gambar.ModelInfo` and its family payload into :class:`PgrtPackageInfo`."""
     payload = info.payload
-    return UmziPackageInfo(
+    return PgrtPackageInfo(
         path=Path(info.path),
         version=int(info.version),
         family_id=int(info.family),
@@ -418,7 +535,7 @@ def _normalize_package(info: Any) -> UmziPackageInfo:
         size=int(info.size),
         digest=str(info.digest),
         sections=tuple(
-            UmziSection(id=int(section.id), name=str(section.name), length=int(section.length))
+            PgrtSection(id=int(section.id), name=str(section.name), length=int(section.length))
             for section in info.sections
         ),
         scale=getattr(payload, "scale", None),
@@ -432,28 +549,28 @@ def _normalize_package(info: Any) -> UmziPackageInfo:
     )
 
 
-def read_ummodel(model_path: str | Path) -> UmziPackageInfo:
+def read_ummodel(model_path: str | Path) -> PgrtPackageInfo:
     """
-    Read a `.ummodel` header without initializing CUDA.
+    Read a `.ummodel` header without initializing any GPU runtime.
 
     :param model_path: The package to inspect
     :return: The normalized description of the package
-    :raises ImportError: If `umzi_native` is not installed
-    :raises ValueError: If the file is not a well-formed Umzi package
+    :raises ImportError: If `pemulih_gambar` is not installed
+    :raises ValueError: If the file is not a well-formed `.ummodel` package
     """
-    umzi = get_umzi_native()
-    return _normalize_package(umzi.peek_model(Path(model_path).expanduser()))
+    pgrt = get_pgrt()
+    return _normalize_package(pgrt.peek_model(Path(model_path).expanduser()))
 
 
 def _format_size(size: int) -> str:
-    """Render a byte count the way the umzi CLI does, with the exact byte count."""
+    """Render a byte count with the exact byte count."""
     for unit, scale in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
         if size >= scale:
             return f"{size / scale:.2f} {unit} ({size:,} bytes)"
     return f"{size:,} bytes"
 
 
-def describe_package(info: UmziPackageInfo) -> list[str]:
+def describe_package(info: PgrtPackageInfo) -> list[str]:
     """
     Render one package as report lines.
 
@@ -530,6 +647,34 @@ def describe_package(info: UmziPackageInfo) -> list[str]:
         if details.dysample_groups:
             upsampler += f" using {details.dysample_groups} DySample groups per axis"
         lines.append(f"{upsampler}, {_format_size(details.weight_bytes)} of weights")
+    elif isinstance(details, EsrganDetails):
+        lines.append(
+            f"  {details.num_blocks} RRDB blocks, {details.num_filters} filters, "
+            f"{details.growth_channels} growth channels, {details.upsample_stages} upsample stages"
+            + (f", {details.shuffle_factor}x unshuffle" if details.shuffle_factor > 1 else "")
+        )
+        lines.append(f"  {_format_size(details.weight_bytes)} of weights")
+    elif isinstance(details, Dat2Details):
+        lines.append(
+            f"  embed {details.embed_dim}, {details.residual_groups} groups x {details.depth} blocks, "
+            f"{details.heads} heads, {details.split_h}x{details.split_w} split"
+        )
+        lines.append(
+            f"  {details.hidden_channels} hidden and {details.feature_channels} feature channels, "
+            f"{_format_size(details.weight_bytes)} of weights"
+        )
+    elif isinstance(details, SpanDetails):
+        lines.append(f"  {details.blocks} blocks, {_format_size(details.weight_bytes)} of weights")
+    elif isinstance(details, FdatDetails):
+        scale_line = f"  x{info.scale} scale" if info.scale is not None else "  FDAT"
+        if details.unshuffle > 1:
+            scale_line += f", {details.unshuffle}x unshuffle"
+        lines.append(scale_line)
+        lines.append(
+            f"  embed {details.embed_dim}, {details.groups} groups x {details.depth} blocks, "
+            f"{details.heads} heads, ffn {details.ffn_dim}, aim {details.aim_dim}"
+        )
+        lines.append(f"  {_format_size(details.weight_bytes)} of weights")
 
     if info.checkpoint:
         lines.append(f"  checkpoint: {info.checkpoint}")
@@ -537,20 +682,50 @@ def describe_package(info: UmziPackageInfo) -> list[str]:
     return lines
 
 
-def recommended_kernel_options(family: str | None, precision: str = "fp16") -> dict[str, int]:
+def _should_apply_cuda_options(backend: PgrtBackend, family: str | None, precision: str) -> bool:
+    """Only inject CUDA kernel switches when CUDA will actually open the session."""
+    if backend in ("vulkan", "hip"):
+        return False
+    if backend == "cuda":
+        return True
+    # Under `auto`, Vulkan rejects CUDA switches, so only attach them when CUDA is usable.
+    if precision == "fp32" and family in _CUDA_NO_FP32_FAMILIES:
+        return False
+    try:
+        pgrt = get_pgrt()
+    except ImportError:
+        return False
+    available_fn = getattr(pgrt, "available_providers", None)
+    if not callable(available_fn):
+        return False
+    return "cuda" in available_fn()
+
+
+def recommended_kernel_options(
+    family: str | None,
+    precision: str = "fp16",
+    *,
+    backend: PgrtBackend = "cuda",
+) -> dict[str, int]:
     """
-    The kernel switches the umzi quickstart recommends for a family and precision.
+    The kernel switches recommended for a family, precision, and backend.
+
+    CUDA switches are returned only when CUDA is selected or active under `auto`;
+    Vulkan validates its own options and rejects CUDA ones.
 
     :param family: The `family_name` a package declares
     :param precision: The session precision (`mixed`, `fp16`, or `fp32`)
-    :return: A fresh mapping; empty for a family that needs none, or is unknown
+    :param backend: The requested backend (`auto`, `cuda`, `hip`, or `vulkan`)
+    :return: A fresh mapping; empty for a family/backend that needs none
     """
     if family is None:
         return {}
     normalized = precision.strip().lower()
-    if (family, normalized) in _PRECISION_KERNEL_OPTIONS:
-        return dict(_PRECISION_KERNEL_OPTIONS[family, normalized])
-    return dict(_RECOMMENDED_KERNEL_OPTIONS.get(family, {}))
+    if not _should_apply_cuda_options(backend, family, normalized):
+        return {}
+    if (family, normalized) in _PRECISION_CUDA_KERNEL_OPTIONS:
+        return dict(_PRECISION_CUDA_KERNEL_OPTIONS[family, normalized])
+    return dict(_RECOMMENDED_CUDA_KERNEL_OPTIONS.get(family, {}))
 
 
 def build_kernel_options(
@@ -558,6 +733,7 @@ def build_kernel_options(
     overrides: Mapping[str, int] | None = None,
     *,
     precision: str = "fp16",
+    backend: PgrtBackend = "auto",
 ) -> dict[str, int]:
     """
     Start from the family's recommended switches and let explicit ones win.
@@ -568,9 +744,10 @@ def build_kernel_options(
     :param family: The `family_name` a package declares
     :param overrides: The switches the user asked for
     :param precision: The session precision (`mixed`, `fp16`, or `fp32`)
+    :param backend: The requested backend (`auto`, `cuda`, `hip`, or `vulkan`)
     :return: The kernel options to open the session with
     """
-    options = recommended_kernel_options(family, precision)
+    options = recommended_kernel_options(family, precision, backend=backend)
     if overrides:
         options.update(overrides)
     return options
@@ -597,22 +774,28 @@ def parse_kernel_options(values: Iterable[str]) -> dict[str, int]:
     return options
 
 
-def resolve_precision(family: str | None, precision: str) -> UmziPrecision:
+def resolve_precision(
+    family: str | None,
+    precision: str,
+    *,
+    backend: PgrtBackend = "auto",
+) -> PgrtPrecision:
     """
-    Check a requested precision against the family that has to run it.
+    Check a requested precision against the family and backend that have to run it.
 
     :param family: The `family_name` a package declares
     :param precision: The requested precision, case insensitive
+    :param backend: The requested backend (`auto`, `cuda`, `hip`, or `vulkan`)
     :return: The normalized precision
-    :raises ValueError: If the precision is unknown, or the family has no FP32 path
+    :raises ValueError: If the precision is unknown, or unsupported on CUDA
     """
     normalized = precision.strip().lower()
-    if normalized not in UMZI_PRECISIONS:
-        raise ValueError(f"Unknown precision {precision!r}, expected one of: {', '.join(UMZI_PRECISIONS)}.")
-    if normalized == "fp32" and family not in _FP32_FAMILIES:
+    if normalized not in PGRT_PRECISIONS:
+        raise ValueError(f"Unknown precision {precision!r}, expected one of: {', '.join(PGRT_PRECISIONS)}.")
+    if normalized == "fp32" and backend == "cuda" and family in _CUDA_NO_FP32_FAMILIES:
         raise ValueError(
-            f"The fp32 path is only available for GFISRv2, SMoSR, FiGSR and MoSR models, "
-            f"but this package is {family or 'unknown'}. Use `--precision mixed` or `--precision fp16`."
+            f"The fp32 path on CUDA is not available for {family} models. "
+            "Use `--precision mixed`, `--precision fp16`, or switch to `--backend vulkan` / `--backend hip`."
         )
     return normalized
 
@@ -630,44 +813,79 @@ def _load_torch_cuda_libraries() -> None:
         pass
 
 
-def create_umzi_session(
+def create_pgrt_session(
     model_path: str | Path,
     *,
     family: str | None,
+    backend: PgrtBackend = "auto",
     device_id: int = 0,
     precision: str = "fp16",
     cache_dir: str | Path | None = None,
     enable_cuda_graph: bool = True,
+    dll_dirs: Sequence[str | Path] = (),
     kernel_options: Mapping[str, int] | None = None,
-) -> UmziSession:
+) -> PgrtSession:
     """
-    Open a native session for a package, with the kernel switches its family recommends.
+    Open a native session for a package, with the kernel switches its family and backend recommend.
 
     :param model_path: The `.ummodel` package to open
     :param family: The `family_name` :func:`read_ummodel` reported
-    :param device_id: The CUDA device index to run on
+    :param backend: The GPU backend (`auto`, `cuda`, `hip`, or `vulkan`)
+    :param device_id: The device index in the selected backend
     :param precision: `mixed`, `fp16` or `fp32`, as :func:`resolve_precision` accepts it
-    :param cache_dir: Where to keep the tuned plan files, `None` disables the disk cache
-    :param enable_cuda_graph: Capture the forward pass into a CUDA graph
+    :param cache_dir: Where to keep the tuned plan / shader pipeline cache files, `None` disables it
+    :param enable_cuda_graph: Capture the forward pass into a CUDA graph (CUDA only)
+    :param dll_dirs: Extra library search directories for CUDA/HIP DLLs
     :param kernel_options: Explicit switches that override the recommended ones
-    :return: The open `umzi_native.InferenceSession`
-    :raises ImportError: If `umzi_native` is not installed
+    :return: The open `pemulih_gambar.InferenceSession`
+    :raises ImportError: If `pemulih_gambar` is not installed
     :raises ValueError: If the precision cannot be used, or the runtime rejects an option
     """
-    _load_torch_cuda_libraries()
-    umzi = get_umzi_native()
-    normalized_precision = resolve_precision(family, precision)
-    options = umzi.SessionOptions(
+    pgrt = get_pgrt()
+    if backend in ("auto", "cuda"):
+        providers = getattr(pgrt, "get_providers", None)
+        if not callable(providers) or "cuda" in providers():
+            _load_torch_cuda_libraries()
+
+    normalized_precision = resolve_precision(family, precision, backend=backend)
+    options = pgrt.SessionOptions(
         precision=normalized_precision,
         device_id=device_id,
         cache_dir=None if cache_dir is None else Path(cache_dir),
         enable_cuda_graph=enable_cuda_graph,
-        kernel_options=build_kernel_options(family, kernel_options, precision=normalized_precision),
+        dll_dirs=[Path(d) for d in dll_dirs],
+        kernel_options=build_kernel_options(family, kernel_options, precision=normalized_precision, backend=backend),
+        backend=backend,
     )
-    return cast("UmziSession", umzi.InferenceSession(Path(model_path).expanduser(), options))
+    return cast("PgrtSession", pgrt.InferenceSession(Path(model_path).expanduser(), options))
 
 
-def umzi_tiling_constraints(package: UmziPackageInfo) -> tuple[int, int]:
+def session_uses_fp32_inputs(
+    session: PgrtSession | PgrtSessionPool,
+    *,
+    precision: PgrtPrecision,
+) -> bool:
+    """
+    Determine whether `session.run()` expects FP32 inputs.
+
+    Vulkan sessions take FP32 NumPy arrays even when ``precision="fp16"``. Checking the
+    session's own input tensor metadata handles every backend uniformly.
+
+    :param session: An open session or session pool
+    :param precision: The session's configured precision
+    :return: ``True`` when the session expects float32 tensors, ``False`` for float16
+    """
+    inputs = session.get_inputs()
+    if inputs:
+        tensor_type = getattr(inputs[0], "type", None)
+        if tensor_type == "tensor(float16)":
+            return False
+        if tensor_type in ("tensor(float)", "tensor(float32)"):
+            return True
+    return precision != "fp16"
+
+
+def pgrt_tiling_constraints(package: PgrtPackageInfo) -> tuple[int, int]:
     """
     Return the ``(alignment, min_tile_size)`` spatial constraints a package requires.
 
@@ -675,25 +893,26 @@ def umzi_tiling_constraints(package: UmziPackageInfo) -> tuple[int, int]:
     :return: ``(alignment, min_tile_size)`` in input pixels
     """
     alignment = package.alignment if package.alignment and package.alignment > 0 else 1
-    min_tile = _MIN_TILE_SIZES.get(package.family or "", 1)
+    if isinstance(package.details, FdatDetails) and package.details.unshuffle > 1:
+        min_tile = package.details.unshuffle
+    else:
+        min_tile = _MIN_TILE_SIZES.get(package.family or "", 1)
     return alignment, min_tile
 
 
 def fit_native_tile_size(
-    session: UmziSession | UmziSessionPool,
+    session: PgrtSession | PgrtSessionPool,
     height: int,
     width: int,
     *,
     tile_size: int,
     batch_size: int,
     tile_overlap: int,
-    tiling: UmziTiling,
-    overlap_method: UmziOverlapMethod,
+    tiling: PgrtTiling,
+    overlap_method: PgrtOverlapMethod,
 ) -> int:
     """
     Ask the runtime for the largest tile cap that still fits the free VRAM.
-
-    umzi-native before format 4 has no estimator, so the requested cap is kept then.
 
     :param session: The open native session or pool
     :param height: The page height in pixels
@@ -721,17 +940,17 @@ def fit_native_tile_size(
     )
 
 
-def run_umzi_tiled_image(
+def run_pgrt_tiled_image(
     image: Any,
-    session: UmziSession,
+    session: PgrtSession,
     *,
     batch_size: int,
     tile_size: int,
     tile_overlap: int,
-    tiling: UmziTiling,
+    tiling: PgrtTiling,
     background: Literal["white", "black"],
     contrast_stretch: bool,
-    overlap_method: UmziOverlapMethod = "centered",
+    overlap_method: PgrtOverlapMethod = "centered",
 ) -> Any:
     """Run native GPU tiling and retain the input image's alpha and output mode."""
     import gambaran
@@ -776,7 +995,7 @@ def _is_oom_error(exc: BaseException) -> bool:
     return isinstance(exc, MemoryError) or (isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower())
 
 
-class UmziSessionPool:
+class PgrtSessionPool:
     """
     Keep up to `max_sessions` prepared `InferenceSession` instances keyed by batch shape.
 
@@ -789,10 +1008,12 @@ class UmziSessionPool:
         model_path: str | Path,
         *,
         family: str | None,
+        backend: PgrtBackend = "auto",
         device_id: int = 0,
         precision: str = "fp16",
         cache_dir: str | Path | None = None,
         enable_cuda_graph: bool = True,
+        dll_dirs: Sequence[str | Path] = (),
         kernel_options: Mapping[str, int] | None = None,
         max_sessions: int = 4,
     ) -> None:
@@ -800,29 +1021,34 @@ class UmziSessionPool:
             raise ValueError("max_sessions must be at least 1.")
         self._model_path = model_path
         self._family = family
+        self._backend: PgrtBackend = backend
         self._device_id = device_id
         self._precision = precision
         self._cache_dir = cache_dir
         self._enable_cuda_graph = enable_cuda_graph
+        self._dll_dirs = list(dll_dirs)
         self._kernel_options = dict(kernel_options) if kernel_options is not None else None
         self._max_sessions = max_sessions
         self._closed = False
 
         primary = self._open_session()
+        self._primary = primary
         self.scale_factor: int = primary.scale_factor
         self.context: int = primary.context
         self._inputs = primary.get_inputs()
         self._outputs = primary.get_outputs()
-        self._sessions: OrderedDict[tuple[int, int, int] | None, UmziSession] = OrderedDict([(None, primary)])
+        self._sessions: OrderedDict[tuple[int, int, int] | None, PgrtSession] = OrderedDict([(None, primary)])
 
-    def _open_session(self) -> UmziSession:
-        return create_umzi_session(
+    def _open_session(self) -> PgrtSession:
+        return create_pgrt_session(
             self._model_path,
             family=self._family,
+            backend=self._backend,
             device_id=self._device_id,
             precision=self._precision,
             cache_dir=self._cache_dir,
             enable_cuda_graph=self._enable_cuda_graph,
+            dll_dirs=self._dll_dirs,
             kernel_options=self._kernel_options,
         )
 
@@ -830,6 +1056,22 @@ class UmziSessionPool:
     def session_count(self) -> int:
         """Number of open native sessions currently held in the pool."""
         return len(self._sessions)
+
+    def get_backend(self) -> str:
+        """Return the backend the pooled sessions opened with."""
+        for session in self._sessions.values():
+            getter = getattr(session, "get_backend", None)
+            if callable(getter):
+                return getter()
+        return self._backend
+
+    def get_session_info(self) -> dict[str, Any]:
+        """Return diagnostics from the first open session in the pool."""
+        for session in self._sessions.values():
+            getter = getattr(session, "get_session_info", None)
+            if callable(getter):
+                return dict(getter())
+        return {}
 
     def get_inputs(self) -> list[Any]:
         return list(self._inputs)
@@ -845,12 +1087,12 @@ class UmziSessionPool:
         default_tile: int,
         batch_size: int = 1,
         overlap: int = 0,
-        tiling: UmziTiling = "even",
-        overlap_method: UmziOverlapMethod = "centered",
+        tiling: PgrtTiling = "even",
+        overlap_method: PgrtOverlapMethod = "centered",
     ) -> int:
         """Borrow the VRAM estimator of the first pooled session that has one."""
         if self._closed:
-            raise RuntimeError("The Umzi session pool is closed.")
+            raise RuntimeError("The pgrt session pool is closed.")
         for session in self._sessions.values():
             fit = getattr(session, "fit_tile_size", None)
             if fit is None:
@@ -868,7 +1110,7 @@ class UmziSessionPool:
             )
         return default_tile
 
-    def _evict_oldest(self, *, keep: UmziSession | None = None) -> bool:
+    def _evict_oldest(self, *, keep: PgrtSession | None = None) -> bool:
         for key in list(self._sessions):
             candidate = self._sessions[key]
             if candidate is keep:
@@ -880,7 +1122,7 @@ class UmziSessionPool:
 
     def run(self, output_names: Sequence[str] | None, input_feed: Mapping[str, Any]) -> list[Any]:
         if self._closed:
-            raise RuntimeError("The Umzi session pool is closed.")
+            raise RuntimeError("The pgrt session pool is closed.")
         input_name = self._inputs[0].name if self._inputs else next(iter(input_feed))
         sample = input_feed[input_name]
         shape_key = (int(sample.shape[0]), int(sample.shape[2]), int(sample.shape[3]))
@@ -936,37 +1178,8 @@ class UmziSessionPool:
             _, session = self._sessions.popitem(last=False)
             session.close()
 
-    def __enter__(self) -> UmziSessionPool:
+    def __enter__(self) -> PgrtSessionPool:
         return self
 
     def __exit__(self, *_: object) -> None:
         self.close()
-
-
-def export_ummodel(
-    checkpoint: str | Path,
-    destination: str | Path,
-    *,
-    kernel: str | None = None,
-) -> UmziPackageInfo:
-    """
-    Pack a checkpoint into a `.ummodel` package.
-
-    :param checkpoint: The `.safetensors`, `.pth`, `.pt` or `.ckpt` state dictionary
-    :param destination: Where to write the package, the name must end in `.ummodel`
-    :param kernel: When given, fail unless the checkpoint detects as that family
-    :return: The normalized description of the written package
-    :raises ImportError: If the exporter extra is not installed
-    :raises ValueError: If the checkpoint has no native packer, or detects as another family
-    """
-    # Import the runtime first, so an unsupported platform reports that instead of a missing extra.
-    get_umzi_native()
-    try:
-        from umzi_native.exporter import export_model  # pyrefly: ignore[missing-import]
-    except ImportError as exc:
-        raise ImportError(
-            "Exporting a checkpoint needs the umzi-native exporter extra, which adds resselt and "
-            'torch: `pip install "umzi-native[exporter]"`.'
-        ) from exc
-    info = export_model(Path(checkpoint).expanduser(), Path(destination).expanduser(), kernel=kernel)
-    return _normalize_package(info)

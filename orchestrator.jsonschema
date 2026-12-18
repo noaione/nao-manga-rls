@@ -2,7 +2,7 @@
     "$defs": {
         "ActionAutolevel": {
             "additionalProperties": false,
-            "description": "Action to auto level all images in a volume with goresan\n\nThis version is \"smarter\" than the CLI version:\n- It would force convert the image to grayscale for half-tones/b&w images before processing\n- A colour page is levelled on its own planes: the VapourSynth chain measures the page's\n  luma and applies the curve to every plane, so nothing is converted to gray first",
+            "description": "Action to auto level all images in a volume with goresan\n\nThis version is \"smarter\" than the CLI version:\n- It would force convert the image to grayscale for half-tones/b&w images before processing",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -118,25 +118,10 @@
                     "default": "v2",
                     "enum": [
                         "v1",
-                        "v2",
-                        "v3"
+                        "v2"
                     ],
                     "title": "The algorithm or mode to use for peaks + leveling",
                     "type": "string"
-                },
-                "cache_mb": {
-                    "default": 512,
-                    "maximum": 8192,
-                    "minimum": 64,
-                    "title": "VapourSynth Frame Cache in MiB",
-                    "type": "integer"
-                },
-                "prefetch": {
-                    "default": 16,
-                    "description": "How many VapourSynth frames to decode ahead of the one being processed, 0 disables it",
-                    "minimum": 0,
-                    "title": "VapourSynth Decoder Prefetch",
-                    "type": "integer"
                 },
                 "dump_stats": {
                     "default": false,
@@ -252,22 +237,6 @@
                     "default": "color_detect",
                     "title": "Detect Color Pages Action",
                     "type": "string"
-                },
-                "mode": {
-                    "default": "auto",
-                    "enum": [
-                        "auto",
-                        "vapoursynth"
-                    ],
-                    "title": "Detection Method",
-                    "type": "string"
-                },
-                "prefetch": {
-                    "default": 16,
-                    "description": "How many VapourSynth frames to decode ahead of the one being processed, 0 disables it",
-                    "minimum": 0,
-                    "title": "VapourSynth Decoder Prefetch",
-                    "type": "integer"
                 },
                 "threads": {
                     "minimum": 1,
@@ -407,7 +376,7 @@
                 },
                 "model": {
                     "format": "file-path",
-                    "title": "The ONNX, Umzi, or PyTorch Model Path",
+                    "title": "The ONNX, pemulih-gambar-rt, or PyTorch Model Path",
                     "type": "string"
                 },
                 "device_id": {
@@ -484,7 +453,18 @@
                     "type": "boolean"
                 },
                 "backend": {
-                    "$ref": "#/$defs/InferenceBackend",
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/InferenceBackend"
+                        },
+                        {
+                            "enum": [
+                                "hip",
+                                "vulkan"
+                            ],
+                            "type": "string"
+                        }
+                    ],
                     "default": "auto",
                     "title": "Inference Backend"
                 },
@@ -508,18 +488,18 @@
                         }
                     ],
                     "default": null,
-                    "title": "Umzi Precision"
+                    "title": "pemulih-gambar-rt Precision"
                 },
                 "kernel_options": {
                     "additionalProperties": {
                         "type": "integer"
                     },
-                    "title": "Umzi Kernel Options",
+                    "title": "pemulih-gambar-rt Kernel Options",
                     "type": "object"
                 },
                 "use_plan_cache": {
                     "default": true,
-                    "title": "Use Umzi Plan Cache",
+                    "title": "Use pemulih-gambar-rt Cache",
                     "type": "boolean"
                 },
                 "preset": {
@@ -968,27 +948,6 @@
                     "default": "colors",
                     "title": "Output Base Path",
                     "type": "string"
-                },
-                "mode": {
-                    "default": "auto",
-                    "enum": [
-                        "auto",
-                        "vapoursynth"
-                    ],
-                    "title": "Detection Method",
-                    "type": "string"
-                },
-                "prefetch": {
-                    "default": 16,
-                    "description": "How many VapourSynth frames to decode ahead of the one being processed, 0 disables it",
-                    "minimum": 0,
-                    "title": "VapourSynth Decoder Prefetch",
-                    "type": "integer"
-                },
-                "threads": {
-                    "minimum": 1,
-                    "title": "Processing Threads",
-                    "type": "integer"
                 }
             },
             "title": "nmanga Orchestrator - Move Color Images Action",
@@ -1220,7 +1179,7 @@
         },
         "ActionPosterize": {
             "additionalProperties": false,
-            "description": "Action to posterize all images in a volume with goresan or VapourSynth",
+            "description": "Action to posterize all images in a volume with goresan",
             "properties": {
                 "conditions": {
                     "anyOf": [
@@ -1309,11 +1268,8 @@
                     "title": "SSIMULACRA2 Check"
                 },
                 "mode": {
+                    "const": "goresan",
                     "default": "goresan",
-                    "enum": [
-                        "goresan",
-                        "vapoursynth"
-                    ],
                     "title": "The processor to use for posterizing",
                     "type": "string"
                 },
@@ -1321,20 +1277,6 @@
                     "$ref": "#/$defs/PosterizePointMethod",
                     "default": "lloyd",
                     "title": "Posterizing method to be used"
-                },
-                "cache_mb": {
-                    "default": 512,
-                    "maximum": 8192,
-                    "minimum": 64,
-                    "title": "VapourSynth Frame Cache in MiB",
-                    "type": "integer"
-                },
-                "prefetch": {
-                    "default": 16,
-                    "description": "How many VapourSynth frames to decode ahead of the one being processed, 0 disables it",
-                    "minimum": 0,
-                    "title": "VapourSynth Decoder Prefetch",
-                    "type": "integer"
                 },
                 "threads": {
                     "minimum": 1,
@@ -1785,7 +1727,7 @@
                 },
                 "model": {
                     "format": "file-path",
-                    "title": "The ONNX, Umzi, or PyTorch Model Path",
+                    "title": "The ONNX, pemulih-gambar-rt, or PyTorch Model Path",
                     "type": "string"
                 },
                 "device_id": {
@@ -1862,7 +1804,18 @@
                     "type": "boolean"
                 },
                 "backend": {
-                    "$ref": "#/$defs/InferenceBackend",
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/InferenceBackend"
+                        },
+                        {
+                            "enum": [
+                                "hip",
+                                "vulkan"
+                            ],
+                            "type": "string"
+                        }
+                    ],
                     "default": "auto",
                     "title": "Inference Backend"
                 },
@@ -1886,18 +1839,18 @@
                         }
                     ],
                     "default": null,
-                    "title": "Umzi Precision"
+                    "title": "pemulih-gambar-rt Precision"
                 },
                 "kernel_options": {
                     "additionalProperties": {
                         "type": "integer"
                     },
-                    "title": "Umzi Kernel Options",
+                    "title": "pemulih-gambar-rt Kernel Options",
                     "type": "object"
                 },
                 "use_plan_cache": {
                     "default": true,
-                    "title": "Use Umzi Plan Cache",
+                    "title": "Use pemulih-gambar-rt Cache",
                     "type": "boolean"
                 },
                 "preset": {
@@ -2570,7 +2523,14 @@
                 "lagrange3",
                 "ewa-mitchell-netravalli",
                 "ewa-catmull-rom",
-                "area"
+                "area",
+                "sinc",
+                "sincfast",
+                "jinc",
+                "parzen",
+                "cosine",
+                "lanczossharp",
+                "mks2021"
             ],
             "title": "ResizeKernel",
             "type": "string"

@@ -25,6 +25,8 @@ def test_every_kernel_is_one_gambaran_can_resize_with(kernel: ResizeKernel) -> N
 def test_kernel_choices_are_the_enum_values() -> None:
     assert KERNEL_CHOICES == tuple(kernel.value for kernel in ResizeKernel)
     assert "lanczos3" in KERNEL_CHOICES
+    assert "mks2021" in KERNEL_CHOICES
+    assert "lanczossharp" in KERNEL_CHOICES
     assert "linear" not in KERNEL_CHOICES  # an alias of bilinear, so not offered twice
     assert "mitchell" not in KERNEL_CHOICES
 

@@ -37,7 +37,6 @@ The base install covers the image and archive commands. Everything else is optio
 | Extra | What it adds |
 | --- | --- |
 | `gui` | PySide6, for the `nmanga-gui` manual split GUI |
-| `vapoursynth` | VapourSynth with the `imageseqs` and `nimages` plugins, used by `autolevel*`, `imops deblur`, `posterize*`, `lookup` and the orchestrator `leveling`/`posterize` actions |
 | `epub-render` | Playwright, for `epub render` and the other `epub` subcommands |
 | `dev` | `pytest`, `pytest-cov`, `ruff`, `pyrefly` and `types-defusedxml` |
 
@@ -48,7 +47,7 @@ with one of the `denoiser-*` extras.
 
 | Extra | What it adds |
 | --- | --- |
-| `denoiser` | torch, `onnx`, `onnxscript`, `resselt`, `safetensors`, Triton for `torch infer --compile`, Windows ML on Windows, and `umzi-native` on Linux x86_64 and Windows |
+| `denoiser` | torch, `onnx`, `onnxscript`, `resselt`, `safetensors`, Triton for `torch infer --compile`, Windows ML on Windows, and `pemulih-gambar-rt` (CUDA, HIP, Vulkan) |
 | `denoiser-ort` | The stock `onnxruntime` wheel. CoreML on macOS, the CPU provider everywhere else |
 | `denoiser-nvidia` | `onnxruntime-gpu`, the TensorRT RTX plugin and `tensorrt-cu13`, alongside a CUDA build of torch |
 | `denoiser-intel` | The OpenVINO plugin, for Intel CPU, GPU and NPU |
@@ -61,9 +60,9 @@ Which command needs what:
 - `nmanga ort backends` prints what the installed runtime can actually use
 - `nmanga torch infer` and `nmanga torch to-onnx` need only `denoiser`. They load the checkpoint with
   `resselt` and run it on PyTorch, so no execution provider is involved
-- `nmanga umzi infer`, `umzi peek` and `umzi to-ummodel` run `.ummodel` packages on the native Umzi
-  CUDA runtime (requires CUDA 13.x). `denoiser` installs it on Linux x86_64 and Windows, and there is
-  no macOS build.
+- `nmanga pgrt infer` and `nmanga pgrt peek` (aliased as `nmanga umzi`) run `.ummodel` packages on
+  the native `pemulih-gambar-rt` runtime over CUDA, AMD HIP or Vulkan; `nmanga pgrt backends` lists
+  what this machine can actually run. Model export moved to `pemulih-gambar-cli export`.
 
 Which extras combine:
 

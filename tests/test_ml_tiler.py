@@ -15,6 +15,7 @@ from nmanga.ml.onnx_backend import (
     _quantize_tile_to_uint8,
     denoise_single_image_with_overlap,
 )
+from nmanga.ml.pgrt import PgrtPackageInfo, PgrtSessionPool, get_pgrt, pgrt_tiling_constraints
 from nmanga.ml.tiler import (
     TilingPolicy,
     default_expand_tolerance,
@@ -23,7 +24,6 @@ from nmanga.ml.tiler import (
     plan_axis,
     plan_tiles,
 )
-from nmanga.ml.umzi import UmziPackageInfo, UmziSessionPool, get_umzi_native, umzi_tiling_constraints
 
 # --------------------------------------------------------------------------------------
 # Axis & 2D grid planning
@@ -228,10 +228,10 @@ def test_variable_tiling_rejects_fixed_spatial_model():
         ("figsr", 2, (2, 6)),
     ],
 )
-def test_umzi_tiling_constraints_match_family_requirements(
+def test_pgrt_tiling_constraints_match_family_requirements(
     family: str, alignment: int | None, expected: tuple[int, int]
 ):
-    info = UmziPackageInfo(
+    info = PgrtPackageInfo(
         path=Path("/models/m.ummodel"),
         version=1,
         family_id=1,
@@ -242,10 +242,10 @@ def test_umzi_tiling_constraints_match_family_requirements(
         alignment=alignment,
     )
 
-    assert umzi_tiling_constraints(info) == expected
+    assert pgrt_tiling_constraints(info) == expected
 
 
-def test_umzi_session_pool_reuses_shapes_and_evicts_lru(monkeypatch: pytest.MonkeyPatch):
+def test_pgrt_session_pool_reuses_shapes_and_evicts_lru(monkeypatch: pytest.MonkeyPatch):
     created: list[object] = []
 
     class _CountingSession:
@@ -273,15 +273,15 @@ def test_umzi_session_pool_reuses_shapes_and_evicts_lru(monkeypatch: pytest.Monk
         def close(self) -> None:
             self.closed = True
 
-    module = types.ModuleType("umzi_native")
+    module = types.ModuleType("pemulih_gambar")
     module.SessionOptions = lambda **kwargs: SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
     module.InferenceSession = _CountingSession  # type: ignore[attr-defined]
-    monkeypatch.setitem(__import__("sys").modules, "umzi_native", module)
-    monkeypatch.setattr("nmanga.ml.umzi._load_torch_cuda_libraries", lambda: None)
-    get_umzi_native.cache_clear()
+    monkeypatch.setitem(__import__("sys").modules, "pemulih_gambar", module)
+    monkeypatch.setattr("nmanga.ml.pgrt._load_torch_cuda_libraries", lambda: None)
+    get_pgrt.cache_clear()
 
     try:
-        with UmziSessionPool("/models/smosr.ummodel", family="smosr", max_sessions=2) as pool:
+        with PgrtSessionPool("/models/smosr.ummodel", family="smosr", max_sessions=2) as pool:
             s1 = np.zeros((1, 3, 64, 64), dtype=np.float16)
             s2 = np.zeros((1, 3, 64, 32), dtype=np.float16)
             s3 = np.zeros((1, 3, 32, 64), dtype=np.float16)
@@ -302,7 +302,7 @@ def test_umzi_session_pool_reuses_shapes_and_evicts_lru(monkeypatch: pytest.Monk
 
         assert all(s.closed for s in created)  # type: ignore[attr-defined]
     finally:
-        get_umzi_native.cache_clear()
+        get_pgrt.cache_clear()
 
 
 # --------------------------------------------------------------------------------------

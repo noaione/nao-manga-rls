@@ -20,6 +20,7 @@ from .lazy import get_numpy, get_torch
 from .ml.ort import get_onnxruntime
 
 if TYPE_CHECKING:
+    from goresan.gpu import Device as GpuDevice
     from goresan.gpu import GpuFrame
     from numpy import ndarray
     from onnxruntime import InferenceSession
@@ -698,12 +699,22 @@ def detect_image_color(img: gambaran.Image) -> DetectedColor:
 
 
 def _detect_image_color_ml_image(
-    image: gambaran.Image, *, kernel: MangaColorInference, fast_method: bool
+    image: gambaran.Image,
+    *,
+    kernel: MangaColorInference,
+    fast_method: bool,
+    gpu_device: GpuDevice | None = None,
 ) -> DetectedColor:
-    import numpy as np
-
     if (detected := detect_image_color(image)) and not detected.is_color:
         return detected  # if the basic detection already says it's not color, we can skip the ML-based detection
+
+    if isinstance(kernel, GoresanColorModel):
+        rgb_image = image.convert("RGB", bit_depth=8)
+        target: gambaran.Image | GpuFrame = gpu_device.upload(rgb_image) if gpu_device is not None else rgb_image
+        is_color, confidence = kernel.detect(target)
+        return DetectedColor(is_color, confidence, "ML-based detection", is_color)
+
+    import numpy as np
 
     rgb_array = np.array(image.convert("RGB"))
     bgr_array = rgb_array[:, :, ::-1]
@@ -713,21 +724,37 @@ def _detect_image_color_ml_image(
     return DetectedColor(is_color, confidence, "ML-based detection", is_color)
 
 
-def detect_image_color_ml(img_bytes: bytes, *, kernel: MangaColorInference, fast_method: bool = False) -> DetectedColor:
+def detect_image_color_ml(
+    img_bytes: bytes,
+    *,
+    kernel: MangaColorInference,
+    fast_method: bool = False,
+    gpu_device: GpuDevice | None = None,
+) -> DetectedColor:
     """
     ML-version of color detection, more accurate but slower than the basic one.
 
     :param img_bytes: The encoded image bytes
     :param kernel: The color detection kernel
     :param fast_method: Whether to use the kernel's fast algorithm
+    :param gpu_device: Optional goresan Vulkan device for `.mclrpack` kernels
     :return: The detection result
     """
 
-    return _detect_image_color_ml_image(gambaran.open(img_bytes).load(), kernel=kernel, fast_method=fast_method)
+    return _detect_image_color_ml_image(
+        gambaran.open(img_bytes).load(),
+        kernel=kernel,
+        fast_method=fast_method,
+        gpu_device=gpu_device,
+    )
 
 
 def detect_image_color_ml_from_path(
-    image_path: PathLike, *, kernel: MangaColorInference, fast_method: bool = False
+    image_path: PathLike,
+    *,
+    kernel: MangaColorInference,
+    fast_method: bool = False,
+    gpu_device: GpuDevice | None = None,
 ) -> DetectedColor:
     """
     ML-version of color detection that opens the path directly, without reading it into bytes first.
@@ -735,14 +762,25 @@ def detect_image_color_ml_from_path(
     :param image_path: The path to the image
     :param kernel: The color detection kernel
     :param fast_method: Whether to use the kernel's fast algorithm
+    :param gpu_device: Optional goresan Vulkan device for `.mclrpack` kernels
     :return: The detection result
     """
 
-    return _detect_image_color_ml_image(open_image(image_path).load(), kernel=kernel, fast_method=fast_method)
+    return _detect_image_color_ml_image(
+        open_image(image_path).load(),
+        kernel=kernel,
+        fast_method=fast_method,
+        gpu_device=gpu_device,
+    )
 
 
-def _detect_image_color_ml_path(image: Path, kernel: MangaColorInference, fast_method: bool) -> DetectedColor:
-    return detect_image_color_ml_from_path(image, kernel=kernel, fast_method=fast_method)
+def _detect_image_color_ml_path(
+    image: Path,
+    kernel: MangaColorInference,
+    fast_method: bool,
+    gpu_device: GpuDevice | None = None,
+) -> DetectedColor:
+    return detect_image_color_ml_from_path(image, kernel=kernel, fast_method=fast_method, gpu_device=gpu_device)
 
 
 def detect_image_color_ml_bulk(
@@ -751,6 +789,7 @@ def detect_image_color_ml_bulk(
     kernel: MangaColorInference,
     fast_method: bool = False,
     threads: int = 1,
+    gpu: bool = False,
 ) -> Iterator[tuple[Path, DetectedColor]]:
     """
     Run `detect_image_color_ml` over `images`, up to `threads` pages at a time.
@@ -769,18 +808,32 @@ def detect_image_color_ml_bulk(
     :param kernel: The color detection kernel to share between the workers
     :param fast_method: Whether to use the kernel's fast algorithm
     :param threads: How many pages to classify at once
+    :param gpu: Use goresan's Vulkan GPU device (requires a `.mclrpack` model)
     :return: An iterator of the image path and its detection result
     """
+
+    gpu_device: GpuDevice | None = None
+    if gpu:
+        if not isinstance(kernel, GoresanColorModel):
+            raise TypeError("GPU color detection requires a .mclrpack model")
+
+        from goresan import gpu as goresan_gpu
+
+        if not goresan_gpu.is_built():
+            raise RuntimeError("goresan was built without Vulkan support")
+        gpu_device = goresan_gpu.Device()
 
     paths = [Path(image) for image in images]
     workers = max(1, threads)
     if workers == 1 or len(paths) <= 1:
         for path in paths:
-            yield path, _detect_image_color_ml_path(path, kernel, fast_method)
+            yield path, _detect_image_color_ml_path(path, kernel, fast_method, gpu_device)
         return
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="nmanga-color") as pool:
-        pending = {pool.submit(_detect_image_color_ml_path, path, kernel, fast_method): path for path in paths}
+        pending = {
+            pool.submit(_detect_image_color_ml_path, path, kernel, fast_method, gpu_device): path for path in paths
+        }
         try:
             for future in as_completed(pending):
                 yield pending[future], future.result()

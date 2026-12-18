@@ -43,17 +43,20 @@ from ...ml.model import CHECKPOINT_SUFFIXES
 from ...ml.onnx_backend import denoise_single_image_with_overlap
 from ...ml.onnx_cache import get_data_dir, get_model_fingerprint, get_tf32_tag
 from ...ml.onnx_session import prepare_model_runtime_builders
-from ...ml.tiler import TilingPolicy, default_expand_tolerance
-from ...ml.umzi import (
-    UmziPrecision,
-    UmziSession,
-    UmziSessionPool,
+from ...ml.pgrt import (
+    PGRT_BACKENDS,
+    PgrtBackend,
+    PgrtPrecision,
+    PgrtSession,
+    PgrtSessionPool,
     build_kernel_options,
-    create_umzi_session,
+    create_pgrt_session,
+    pgrt_tiling_constraints,
     read_ummodel,
     resolve_precision,
-    umzi_tiling_constraints,
+    session_uses_fp32_inputs,
 )
+from ...ml.tiler import TilingPolicy, default_expand_tolerance
 from ...resizer import ResizeKernel, rescale_image
 from ..common import perform_skip_action
 from ._base import ActionKind, BaseAction, ToolsKind, WorkerContext
@@ -66,7 +69,7 @@ if TYPE_CHECKING:
 
 _STATIC_ORT_BACKENDS = frozenset({InferenceBackend.TRT, InferenceBackend.TRT_RTX, InferenceBackend.COREML})
 _STATIC_ORT_EPS = frozenset({"TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider", "CoreMLExecutionProvider"})
-_UMZI_CONSTRAINTS_CACHE: dict[str, tuple[int, int]] = {}
+_PGRT_CONSTRAINTS_CACHE: dict[str, tuple[int, int]] = {}
 
 __all__ = (
     "ActionDenoise",
@@ -93,7 +96,7 @@ class ActionML(BaseAction):
         validate_default=True,
     )
 
-    model: FilePath = Field(..., title="The ONNX, Umzi, or PyTorch Model Path")
+    model: FilePath = Field(..., title="The ONNX, pemulih-gambar-rt, or PyTorch Model Path")
     """The path to the `.onnx`, `.ummodel`, `.safetensors`, or `.pth` model"""
     device_id: int | str = Field(0, title="Device ID")
     """The device to use (`0`, `1`, ..., or for PyTorch/auto selection: `auto`, `cpu`, `cuda`, `cuda:N`)"""
@@ -115,16 +118,16 @@ class ActionML(BaseAction):
     """Whether to apply contrast stretch after denoising"""
     tta: bool = Field(False, title="Test-Time Augmentation")
     """Average each batch over its 8 flips/rotations, about 8x slower"""
-    backend: InferenceBackend = Field(InferenceBackend.AUTO, title="Inference Backend")
-    """The ONNX Runtime backend, `auto` picks the best one this machine offers"""
+    backend: InferenceBackend | Literal["hip", "vulkan"] = Field(InferenceBackend.AUTO, title="Inference Backend")
+    """The ONNX Runtime or pemulih-gambar-rt backend, `auto` picks the best one this machine offers"""
     data_type: MLDataType = Field(MLDataType.FP16, title="The data type to use for TensorRT model")
     """The data type to build the TensorRT engine with"""
-    precision: UmziPrecision | None = Field(None, title="Umzi Precision")
+    precision: PgrtPrecision | None = Field(None, title="pemulih-gambar-rt Precision")
     """Precision override for `.ummodel` models (`mixed`, `fp16`, or `fp32`); defaults from `data_type`"""
-    kernel_options: dict[str, int] = Field(default_factory=dict, title="Umzi Kernel Options")
-    """Per-family kernel option overrides for `.ummodel` models"""
-    use_plan_cache: bool = Field(True, title="Use Umzi Plan Cache")
-    """Persist tuned GPU plans under nmanga's data directory for `.ummodel` models"""
+    kernel_options: dict[str, int] = Field(default_factory=dict, title="pemulih-gambar-rt Kernel Options")
+    """Per-family/backend kernel option overrides for `.ummodel` models"""
+    use_plan_cache: bool = Field(True, title="Use pemulih-gambar-rt Cache")
+    """Persist tuned GPU plans and Vulkan shader pipelines under nmanga's data directory for `.ummodel` models"""
     preset: TorchPreset = Field("fast", title="PyTorch Recipe")
     """Inference recipe for PyTorch checkpoint models (`fast` or `original`)"""
     enable_compile: bool = Field(False, title="Enable torch.compile")
@@ -134,7 +137,7 @@ class ActionML(BaseAction):
     workspace_size: int | None = Field(None, ge=1, title="TensorRT Workspace Size")
     """The TensorRT workspace limit in MiB, defaults to 75% of the total GPU memory"""
     enable_cuda_graph: bool = Field(True, title="Enable CUDA Graph Replay")
-    """Whether to enable CUDA graph replay for the TRT-RTX or Umzi engine"""
+    """Whether to enable CUDA graph replay for the TRT-RTX or pemulih-gambar-rt CUDA engine"""
     strict_ep: bool = Field(False, title="Fail if the execution provider is unavailable")
     """Whether to fail instead of falling back when the requested execution provider is unavailable"""
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Image Write Threads")
@@ -143,14 +146,34 @@ class ActionML(BaseAction):
     """The base path to save the resulting images to"""
 
     @property
-    def is_umzi_model(self) -> bool:
+    def is_pgrt_model(self) -> bool:
         """Whether `model` points to a native `.ummodel` package."""
         return self.model.suffix.lower() == ".ummodel"
+
+    @property
+    def is_umzi_model(self) -> bool:
+        """Alias of :attr:`is_pgrt_model`."""
+        return self.is_pgrt_model
 
     @property
     def is_torch_model(self) -> bool:
         """Whether `model` points to a PyTorch checkpoint."""
         return self.model.suffix.lower() in CHECKPOINT_SUFFIXES
+
+    @field_validator("backend", mode="before")
+    @classmethod
+    def validate_backend(cls, value: object) -> InferenceBackend | Literal["hip", "vulkan"]:
+        if isinstance(value, InferenceBackend):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower().replace("_", "-")
+            if normalized in ("hip", "vulkan"):
+                return cast("Literal['hip', 'vulkan']", normalized)
+            try:
+                return InferenceBackend.from_str(normalized)
+            except ValueError as exc:
+                raise PydanticCustomError("invalid_backend", "{msg}", {"msg": str(exc)}) from exc
+        raise PydanticCustomError("invalid_backend", "Invalid backend value: {val!r}", {"val": value})
 
     @field_validator("device_id")
     @classmethod
@@ -173,7 +196,7 @@ class ActionML(BaseAction):
             "Invalid device_id; expected a non-negative integer, 'auto', 'cpu', or 'cuda:N'.",
         )
 
-    def _resolve_cuda_device_id(self) -> int:
+    def _resolve_device_index(self) -> int:
         if isinstance(self.device_id, int):
             return self.device_id
         if self.device_id == "auto":
@@ -181,6 +204,22 @@ class ActionML(BaseAction):
         if self.device_id.startswith("cuda:"):
             return int(self.device_id.partition(":")[2])
         raise ValueError("`device_id: cpu` is only supported for PyTorch checkpoint models.")
+
+    def _resolve_cuda_device_id(self) -> int:
+        return self._resolve_device_index()
+
+    def _resolve_ort_backend(self) -> InferenceBackend:
+        if isinstance(self.backend, InferenceBackend):
+            return self.backend
+        raise ValueError(f"Backend {self.backend!r} is only supported for `.ummodel` packages.")
+
+    def _resolve_pgrt_backend(self) -> PgrtBackend:
+        raw = self.backend.value if isinstance(self.backend, InferenceBackend) else self.backend
+        if raw in PGRT_BACKENDS:
+            return raw
+        raise ValueError(
+            f"Backend {raw!r} is not supported for `.ummodel` packages; expected one of: {', '.join(PGRT_BACKENDS)}."
+        )
 
     def _resolve_torch_device(self) -> str:
         if isinstance(self.device_id, int):
@@ -194,16 +233,22 @@ class ActionML(BaseAction):
                 "tile_overlap_too_large",
                 "tile_overlap must be less than half the tile_size.",
             )
-        if self.is_umzi_model:
+        if self.is_pgrt_model:
             if self.device_id == "cpu":
                 raise PydanticCustomError(
-                    "invalid_umzi_device",
-                    "Umzi `.ummodel` models run on CUDA and do not support `device_id: cpu`.",
+                    "invalid_pgrt_device",
+                    "pemulih-gambar-rt `.ummodel` models run on GPU and do not support `device_id: cpu`.",
+                )
+            raw_backend = self.backend.value if isinstance(self.backend, InferenceBackend) else self.backend
+            if raw_backend not in PGRT_BACKENDS:
+                raise PydanticCustomError(
+                    "invalid_pgrt_backend",
+                    "pemulih-gambar-rt `.ummodel` models only support `auto`, `cuda`, `hip`, or `vulkan` backends.",
                 )
             if self.precision is None and self.data_type == MLDataType.BF16:
                 raise PydanticCustomError(
-                    "invalid_umzi_precision",
-                    "Umzi `.ummodel` models do not support bf16; set `precision` to mixed, fp16, or fp32.",
+                    "invalid_pgrt_precision",
+                    "pemulih-gambar-rt `.ummodel` models do not support bf16; set `precision` to mixed, fp16, or fp32.",
                 )
         elif self.is_torch_model:
             if self.enable_compile and self.preset != "fast":
@@ -219,9 +264,15 @@ class ActionML(BaseAction):
             if self.precision == "mixed":
                 raise PydanticCustomError(
                     "invalid_torch_precision",
-                    "`precision: mixed` is only supported for Umzi `.ummodel` models.",
+                    "`precision: mixed` is only supported for `.ummodel` models.",
                 )
         else:
+            if not isinstance(self.backend, InferenceBackend):
+                raise PydanticCustomError(
+                    "invalid_onnx_backend",
+                    "ONNX models only support ONNX Runtime backends, not {backend!r}.",
+                    {"backend": self.backend},
+                )
             if self.device_id == "cpu":
                 raise PydanticCustomError(
                     "invalid_onnx_device",
@@ -236,18 +287,18 @@ class ActionML(BaseAction):
             if self.precision == "mixed":
                 raise PydanticCustomError(
                     "invalid_onnx_precision",
-                    "`precision: mixed` is only supported for Umzi `.ummodel` models.",
+                    "`precision: mixed` is only supported for `.ummodel` models.",
                 )
         return self
 
-    def _resolve_umzi_precision(self) -> UmziPrecision:
+    def _resolve_pgrt_precision(self) -> PgrtPrecision:
         if self.precision is not None:
             return self.precision
         if self.data_type == MLDataType.FP32:
             return "fp32"
         if self.data_type == MLDataType.FP16:
             return "fp16"
-        raise ValueError("Umzi `.ummodel` models only support mixed, fp16, or fp32 precision.")
+        raise ValueError("pemulih-gambar-rt `.ummodel` models only support mixed, fp16, or fp32 precision.")
 
     @property
     def action_name(self) -> MLActionName:
@@ -287,11 +338,12 @@ class ActionML(BaseAction):
         model_hash = sha256(fqdn_model.encode("utf-8")).hexdigest()
         graph_hash = get_model_fingerprint(self.model)[:16]
 
-        if self.is_umzi_model:
-            cuda_device = self._resolve_cuda_device_id()
+        if self.is_pgrt_model:
+            device_index = self._resolve_device_index()
+            pgrt_backend = self._resolve_pgrt_backend()
             opts = ",".join(f"{k}={v}" for k, v in sorted(self.kernel_options.items()))
             other_key = (
-                f"umzi-d{cuda_device}-p{self._resolve_umzi_precision()}-g{graph_hash}"
+                f"pgrt-{pgrt_backend}-d{device_index}-p{self._resolve_pgrt_precision()}-g{graph_hash}"
                 f"-cg{int(self.enable_cuda_graph)}-pc{int(self.use_plan_cache)}"
                 f"-vt{int(self.variable_tiling)}-ko[{opts}]"
             )
@@ -305,9 +357,10 @@ class ActionML(BaseAction):
             )
             return f"{model_hash}_{other_key}"
 
-        cuda_device = self._resolve_cuda_device_id()
+        ort_backend = self._resolve_ort_backend()
+        cuda_device = self._resolve_device_index()
         other_key = (
-            f"d{cuda_device}-b{self.batch_size}-t{self.tile_size}-be{self.backend.value}"
+            f"d{cuda_device}-b{self.batch_size}-t{self.tile_size}-be{ort_backend.value}"
             f"-dt{self.data_type.value}-g{graph_hash}-{get_tf32_tag()}"
             f"-ws{self.workspace_size or 'auto'}-cg{int(self.enable_cuda_graph)}"
         )
@@ -327,12 +380,12 @@ class ActionML(BaseAction):
 
     def build_or_load_model(
         self, context: WorkerContext
-    ) -> "InferenceSessionWithScale | TorchRuntime | UmziSession | UmziSessionPool":
+    ) -> "InferenceSessionWithScale | TorchRuntime | PgrtSession | PgrtSessionPool":
         """
         Build or load the ML model for the action
 
         :param context: The worker context
-        :return: The ONNX, PyTorch, or Umzi inference session
+        :return: The ONNX, PyTorch, or pemulih-gambar-rt inference session
         """
 
         cache_key = self.make_cache_key()
@@ -355,63 +408,69 @@ class ActionML(BaseAction):
             context.terminal.log(f"Cached PyTorch runtime for key {cache_key}.")
             return torch_runtime
 
-        if self.is_umzi_model:
+        if self.is_pgrt_model:
             package = read_ummodel(self.model)
             if not package.supported:
                 problems = "\n".join(f"- {problem}" for problem in package.problems)
-                raise ValueError(f"{self.model.name} cannot run on this umzi-native build:\n{problems}")
+                raise ValueError(f"{self.model.name} cannot run on this pemulih-gambar-rt build:\n{problems}")
 
-            selected_precision = resolve_precision(package.family, self._resolve_umzi_precision())
+            pgrt_backend = self._resolve_pgrt_backend()
+            selected_precision = resolve_precision(package.family, self._resolve_pgrt_precision(), backend=pgrt_backend)
             resolved_cache: Path | None = None
             if self.use_plan_cache:
-                resolved_cache = get_data_dir() / "umzi"
+                resolved_cache = get_data_dir() / "pgrt"
                 resolved_cache.mkdir(parents=True, exist_ok=True)
 
-            used_options = build_kernel_options(package.family, self.kernel_options, precision=selected_precision)
+            used_options = build_kernel_options(
+                package.family, self.kernel_options, precision=selected_precision, backend=pgrt_backend
+            )
             rendered_options = ", ".join(f"{name}={value}" for name, value in sorted(used_options.items()))
             context.terminal.info(
-                f"Opening Umzi {package.family} session ({selected_precision}, "
-                f"kernel options: {rendered_options or 'family defaults'})..."
+                f"Opening pemulih-gambar-rt {package.family} session ({pgrt_backend}, {selected_precision}, "
+                f"kernel options: {rendered_options or 'runtime defaults'})..."
             )
-            cuda_device = self._resolve_cuda_device_id()
-            session: UmziSession | UmziSessionPool
+            device_index = self._resolve_device_index()
+            session: PgrtSession | PgrtSessionPool
             if self.variable_tiling:
-                session = UmziSessionPool(
+                session = PgrtSessionPool(
                     self.model,
                     family=package.family,
-                    device_id=cuda_device,
+                    backend=pgrt_backend,
+                    device_id=device_index,
                     precision=selected_precision,
                     cache_dir=resolved_cache,
                     enable_cuda_graph=self.enable_cuda_graph,
                     kernel_options=self.kernel_options,
                 )
             else:
-                session = create_umzi_session(
+                session = create_pgrt_session(
                     self.model,
                     family=package.family,
-                    device_id=cuda_device,
+                    backend=pgrt_backend,
+                    device_id=device_index,
                     precision=selected_precision,
                     cache_dir=resolved_cache,
                     enable_cuda_graph=self.enable_cuda_graph,
                     kernel_options=self.kernel_options,
                 )
-            _UMZI_CONSTRAINTS_CACHE[cache_key] = umzi_tiling_constraints(package)
+            _PGRT_CONSTRAINTS_CACHE[cache_key] = pgrt_tiling_constraints(package)
             context.ml_model_session[cache_key] = session
-            context.terminal.log(f"Cached Umzi model session for key {cache_key}.")
+            context.terminal.log(f"Cached pemulih-gambar-rt model session for key {cache_key}.")
             return session
 
+        ort_backend = self._resolve_ort_backend()
         context.terminal.info(
             f"Building/loading the engine for {self.model.name}. "
             + "If it is building, you may need to wait up to 20-25 minutes for the first time."
         )
         ort_session = prepare_model_runtime_builders(
             self.model,
-            device_id=self._resolve_cuda_device_id(),
+            device_id=self._resolve_device_index(),
             is_verbose=context.terminal.debugged,
             tile_size=self.tile_size,
             batch_size=self.batch_size,
             data_type=self.data_type,
-            backend=self.backend,
+            backend=ort_backend,
             workspace_size=None if self.workspace_size is None else self.workspace_size * 1024 * 1024,
             enable_cuda_graph=self.enable_cuda_graph,
             strict_ep=self.strict_ep,
@@ -423,14 +482,14 @@ class ActionML(BaseAction):
         return ort_session
 
     def _build_tiling_policy(
-        self, session: "InferenceSessionWithScale | UmziSession | UmziSessionPool"
+        self, session: "InferenceSessionWithScale | PgrtSession | PgrtSessionPool"
     ) -> TilingPolicy:
         if not self.variable_tiling:
             return TilingPolicy(mode="fixed")
 
         expand = default_expand_tolerance(self.tile_size) if self.tile_expand is None else self.tile_expand
-        if self.is_umzi_model:
-            alignment, min_tile = _UMZI_CONSTRAINTS_CACHE.get(self.make_cache_key(), (1, 1))
+        if self.is_pgrt_model:
+            alignment, min_tile = _PGRT_CONSTRAINTS_CACHE.get(self.make_cache_key(), (1, 1))
             return TilingPolicy(
                 mode="variable",
                 expand_tolerance=expand,
@@ -462,7 +521,7 @@ class ActionML(BaseAction):
         output_dir = context.root_dir / Path(self.base_path) / Path(volume.path)
 
         if context.dry_run:
-            kind_label = "Umzi" if self.is_umzi_model else ("PyTorch" if self.is_torch_model else "ONNX")
+            kind_label = "pemulih-gambar-rt" if self.is_pgrt_model else ("PyTorch" if self.is_torch_model else "ONNX")
             context.terminal.info(f"- Model Path: {self.model} ({kind_label})")
             context.terminal.info(f"- Output Base Path: {self.base_path}")
             if self.is_torch_model:
@@ -472,7 +531,7 @@ class ActionML(BaseAction):
                 if self.use_channels_last is not None:
                     context.terminal.info(f"- Channels Last: {'Yes' if self.use_channels_last else 'No'}")
             else:
-                context.terminal.info(f"- Device ID: {self._resolve_cuda_device_id()}")
+                context.terminal.info(f"- Device ID: {self._resolve_device_index()}")
                 context.terminal.info(f"- Batch Size: {self.batch_size}")
             context.terminal.info(f"- Tile Size: {self.tile_size}")
             context.terminal.info(f"- Tile Overlap: {self.tile_overlap}")
@@ -484,15 +543,17 @@ class ActionML(BaseAction):
                 context.terminal.info(f"- Background Color: {self.background}")
                 context.terminal.info(f"- Contrast Stretch: {self.contrast_strectch}")
                 context.terminal.info(f"- Test-Time Augmentation: {self.tta}")
-            if self.is_umzi_model:
-                context.terminal.info(f"- Precision: {self._resolve_umzi_precision()}")
+            if self.is_pgrt_model:
+                context.terminal.info(f"- Backend: {self._resolve_pgrt_backend()}")
+                context.terminal.info(f"- Precision: {self._resolve_pgrt_precision()}")
                 context.terminal.info(f"- Plan Cache: {'Yes' if self.use_plan_cache else 'No'}")
                 if self.kernel_options:
                     opts = ", ".join(f"{k}={v}" for k, v in sorted(self.kernel_options.items()))
                     context.terminal.info(f"- Kernel Options: {opts}")
                 context.terminal.info(f"- CUDA Graph: {'Yes' if self.enable_cuda_graph else 'No'}")
             elif not self.is_torch_model:
-                context.terminal.info(f"- Backend: {self.backend.value}")
+                ort_backend = self._resolve_ort_backend()
+                context.terminal.info(f"- Backend: {ort_backend.value}")
                 context.terminal.info(f"- Data Type: {self.data_type.value}")
                 context.terminal.info(f"- Workspace Size: {self.workspace_size or 'auto'} MiB")
                 context.terminal.info(f"- CUDA Graph: {'Yes' if self.enable_cuda_graph else 'No'}")
@@ -531,18 +592,21 @@ class ActionML(BaseAction):
                 return tensor_to_image(prediction, img_file)
 
         else:
-            onnx_session = cast("InferenceSessionWithScale | UmziSession | UmziSessionPool", session)
+            onnx_session = cast("InferenceSessionWithScale | PgrtSession | PgrtSessionPool", session)
             tiling_policy = self._build_tiling_policy(onnx_session)
             use_fp32 = (
-                self._resolve_umzi_precision() == "fp32"
-                if self.is_umzi_model
+                session_uses_fp32_inputs(
+                    cast("PgrtSession | PgrtSessionPool", onnx_session),
+                    precision=self._resolve_pgrt_precision(),
+                )
+                if self.is_pgrt_model
                 else not getattr(onnx_session, "use_halfp", False)
             )
 
             def infer_image(img_file: gambaran.Image) -> gambaran.Image:
                 return denoise_single_image_with_overlap(
                     img_file,
-                    onnx_session,  # type: ignore[arg-type]  # UmziSession and UmziSessionPool satisfy the ONNX tiler surface
+                    onnx_session,  # type: ignore[arg-type]  # PgrtSession and PgrtSessionPool satisfy the ONNX tiler surface
                     batch_size=self.batch_size,
                     tile_size=self.tile_size,
                     contrast_stretch=self.contrast_strectch,
@@ -550,7 +614,7 @@ class ActionML(BaseAction):
                     background=self.background,
                     tile_overlap=self.tile_overlap,
                     use_fp32=use_fp32,
-                    pad_final_batch=self.is_umzi_model,
+                    pad_final_batch=self.is_pgrt_model,
                     tiling_policy=tiling_policy,
                 )
 
@@ -598,10 +662,10 @@ class ActionML(BaseAction):
 
         base = {"numpy": ToolsKind.PACKAGE}
 
-        if self.is_umzi_model:
+        if self.is_pgrt_model:
             return {
                 **base,
-                "umzi_native": ToolsKind.PACKAGE,
+                "pemulih_gambar": ToolsKind.PACKAGE,
             }
         if self.is_torch_model:
             return {

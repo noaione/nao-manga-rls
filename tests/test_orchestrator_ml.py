@@ -1,4 +1,4 @@
-"""Tests for orchestrator `denoise`/`upscale` actions with Umzi `.ummodel` and variable tiling."""
+"""Tests for orchestrator `denoise`/`upscale` actions with `.ummodel` packages and variable tiling."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from pydantic import ValidationError
 from nmanga import term
 from nmanga.ml.backends import InferenceBackend
 from nmanga.ml.contracts import MLDataType
-from nmanga.ml.umzi import UmziSessionPool, get_umzi_native
+from nmanga.ml.pgrt import PgrtSessionPool, get_pgrt
 from nmanga.orchestrator import ActionDenoise, ActionUpscale, OrchestratorConfig, ToolsKind, WorkerContext
-from nmanga.orchestrator.actions.ml import _UMZI_CONSTRAINTS_CACHE
+from nmanga.orchestrator.actions.ml import _PGRT_CONSTRAINTS_CACHE
 
 
 def _orchestrator(tmp_path: Path, action: dict) -> OrchestratorConfig:
@@ -32,7 +32,7 @@ def _orchestrator(tmp_path: Path, action: dict) -> OrchestratorConfig:
     })
 
 
-def _install_fake_umzi(monkeypatch: pytest.MonkeyPatch, *, family: str = "smosr", scale: int = 2):
+def _install_fake_pgrt(monkeypatch: pytest.MonkeyPatch, *, family: str = "smosr", scale: int = 2):
     created: list[object] = []
 
     class _FakeSession:
@@ -86,25 +86,26 @@ def _install_fake_umzi(monkeypatch: pytest.MonkeyPatch, *, family: str = "smosr"
         problems=(),
     )
 
-    module = types.ModuleType("umzi_native")
+    module = types.ModuleType("pemulih_gambar")
     module.peek_model = lambda path: info  # type: ignore[attr-defined]
+    module.available_providers = lambda: ["cuda", "vulkan"]  # type: ignore[attr-defined]
     module.SessionOptions = lambda **kwargs: SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
     module.InferenceSession = _FakeSession  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "umzi_native", module)
-    monkeypatch.setattr("nmanga.ml.umzi._load_torch_cuda_libraries", lambda: None)
-    get_umzi_native.cache_clear()
+    monkeypatch.setitem(sys.modules, "pemulih_gambar", module)
+    monkeypatch.setattr("nmanga.ml.pgrt._load_torch_cuda_libraries", lambda: None)
+    get_pgrt.cache_clear()
     return created
 
 
-def test_ummodel_action_declares_umzi_native_tool(tmp_path: Path):
+def test_ummodel_action_declares_pemulih_gambar_tool(tmp_path: Path):
     model = tmp_path / "smosr.ummodel"
     model.write_bytes(b"UMZINPKG")
     config = _orchestrator(tmp_path, {"kind": "upscale", "model": model})
     action = config.actions[0]
 
     assert isinstance(action, ActionUpscale)
-    assert action.is_umzi_model is True
-    assert action.get_tools(config) == {"umzi_native": ToolsKind.PACKAGE, "numpy": ToolsKind.PACKAGE}
+    assert action.is_pgrt_model is True
+    assert action.get_tools(config) == {"pemulih_gambar": ToolsKind.PACKAGE, "numpy": ToolsKind.PACKAGE}
 
 
 def test_onnx_action_rejects_variable_tiling_on_static_backends(tmp_path: Path):
@@ -135,7 +136,7 @@ def test_ummodel_action_runs_with_variable_tiling_and_session_pool(monkeypatch: 
     page.save(src / "p001.png")
     page.close()
 
-    created = _install_fake_umzi(monkeypatch, family="smosr", scale=2)
+    created = _install_fake_pgrt(monkeypatch, family="smosr", scale=2)
     config = _orchestrator(
         tmp_path,
         {
@@ -168,7 +169,7 @@ def test_ummodel_action_runs_with_variable_tiling_and_session_pool(monkeypatch: 
             assert upscaled.size == (280, 280)
 
         cached = context.ml_model_session[action.make_cache_key()]
-        assert isinstance(cached, UmziSessionPool)
+        assert isinstance(cached, PgrtSessionPool)
         assert created[0].options.precision == "mixed"  # type: ignore[attr-defined]
         assert created[0].options.kernel_options == {"tune_convolutions": 0, "fuse_silu": 1}  # type: ignore[attr-defined]
     finally:
@@ -177,8 +178,8 @@ def test_ummodel_action_runs_with_variable_tiling_and_session_pool(monkeypatch: 
             if callable(close):
                 close()
         WorkerContext.ml_model_session.clear()
-        _UMZI_CONSTRAINTS_CACHE.clear()
-        get_umzi_native.cache_clear()
+        _PGRT_CONSTRAINTS_CACHE.clear()
+        get_pgrt.cache_clear()
 
 
 def test_ummodel_action_fixed_mode_opens_single_session_and_supports_dry_run(
@@ -233,8 +234,8 @@ def test_torch_action_rejects_invalid_combinations(tmp_path: Path):
 def test_device_id_accepts_int_and_torch_formats(tmp_path: Path):
     torch_model = tmp_path / "span.safetensors"
     torch_model.write_bytes(b"safetensors")
-    umzi_model = tmp_path / "smosr.ummodel"
-    umzi_model.write_bytes(b"UMZINPKG")
+    pgrt_model = tmp_path / "smosr.ummodel"
+    pgrt_model.write_bytes(b"UMZINPKG")
 
     act_int = _orchestrator(tmp_path, {"kind": "upscale", "model": torch_model, "device_id": 1}).actions[0]
     assert isinstance(act_int, ActionUpscale)
@@ -244,12 +245,19 @@ def test_device_id_accepts_int_and_torch_formats(tmp_path: Path):
     assert isinstance(act_cpu, ActionUpscale)
     assert act_cpu._resolve_torch_device() == "cpu"
 
-    act_umzi = _orchestrator(tmp_path, {"kind": "upscale", "model": umzi_model, "device_id": "cuda:2"}).actions[0]
-    assert isinstance(act_umzi, ActionUpscale)
-    assert act_umzi._resolve_cuda_device_id() == 2
+    act_pgrt = _orchestrator(
+        tmp_path, {"kind": "upscale", "model": pgrt_model, "backend": "vulkan", "device_id": "cuda:2"}
+    ).actions[0]
+    assert isinstance(act_pgrt, ActionUpscale)
+    assert act_pgrt._resolve_pgrt_backend() == "vulkan"
+    assert act_pgrt._resolve_cuda_device_id() == 2
+
+    act_hip = _orchestrator(tmp_path, {"kind": "upscale", "model": pgrt_model, "backend": "hip"}).actions[0]
+    assert isinstance(act_hip, ActionUpscale)
+    assert act_hip._resolve_pgrt_backend() == "hip"
 
     with pytest.raises(ValidationError, match="cpu"):
-        _orchestrator(tmp_path, {"kind": "upscale", "model": umzi_model, "device_id": "cpu"})
+        _orchestrator(tmp_path, {"kind": "upscale", "model": pgrt_model, "device_id": "cpu"})
 
 
 def test_torch_action_runs_with_mocked_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

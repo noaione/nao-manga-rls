@@ -22,7 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-# Benchmark the OGSOV/OGSOX color kernels: the Python kernel on a thread pool versus VapourSynth.
+# Benchmark the OGSOV/OGSOX color kernels on CPU threads versus the goresan Vulkan GPU path.
 
 from __future__ import annotations
 
@@ -42,7 +42,6 @@ from rich.table import Table
 
 from nmanga import file_handler, term
 from nmanga.encoder import load_image
-from nmanga.lazy import get_vapoursynth
 from nmanga.ogsov import (
     DetectedColor,
     GoresanColorModel,
@@ -51,13 +50,6 @@ from nmanga.ogsov import (
     register_color_model,
     register_ogsov_instance,
     register_ogsox_instance,
-)
-from nmanga.vapour import (
-    vs_analyze_ogsov_frame,
-    vs_attach_logger,
-    vs_find_missing_plugins,
-    vs_iter_frames_async,
-    vs_prepare_image_bulk_raw,
 )
 
 try:
@@ -70,10 +62,8 @@ except ImportError:  # the pyvips decoder is optional
 
 PYTHON_MODES = ("ogsov-base", "ogsov-fast", "ogsov-gpu", "ogsox-base", "ogsox-fast", "ogsox-gpu")
 GPU_MODES = ("ogsov-gpu", "ogsox-gpu")
-VAPOURSYNTH_MODES = ("ogsov-vs", "ogsov-vs-gpu", "ogsox-vs", "ogsox-vs-gpu")
-ALL_MODES = PYTHON_MODES + VAPOURSYNTH_MODES
+ALL_MODES = PYTHON_MODES
 DEFAULT_MODES = tuple(mode for mode in ALL_MODES if mode not in GPU_MODES)
-VAPOURSYNTH_PLUGINS = ("xyz.n4o.mangacolor", "xyz.n4o.imgseqs")
 
 
 @dataclass
@@ -252,72 +242,6 @@ def _run_python(mode: str, images: list[Path], *, kernel: Any, threads: int, dec
     return len(images), color_pages
 
 
-def _vs_clip_from_pages(pages: list[LoadedPage]) -> Any:
-    """Build one RGB24 clip from gambaran decodes, so every mode reads the same pixels."""
-
-    vs = get_vapoursynth()
-    core = vs.core
-    sizes = {page.image.size for page in pages}
-    if len(sizes) != 1:
-        raise SystemExit("--vs-source gambaran needs every page to share one size")
-    width, height = sizes.pop()
-    clip = core.std.BlankClip(width=width, height=height, format=vs.RGB24, length=len(pages))
-
-    def select(n: int, f: Any) -> Any:
-        page = pages[n]
-        fout = (f[n] if isinstance(f, list) else f).copy()
-        for plane in range(3):
-            np.asarray(fout[plane])[:] = page.rgb[:, :, plane]
-        # The plugin's frame props come from imgseqs, so they are filled in here instead.
-        fout.props["ImgSeqPath"] = str(page.path)
-        fout.props["ImgSeqOriginalColorType"] = "L" if page.image.mode == "L" else "RGB"
-        return fout
-
-    return core.std.ModifyFrame(clip=clip, clips=clip, selector=select)
-
-
-def _plugin_takes_gpu(function: Any) -> bool:
-    signature = getattr(function, "signature", "") or ""
-    return "gpu:" in signature
-
-
-def _run_vapoursynth(
-    mode: str,
-    images: list[Path],
-    *,
-    threads: int,
-    prefetch: int,
-    debug: bool,
-    source: str = "gambaran",
-    preloaded: list[LoadedPage] | None = None,
-) -> tuple[int, set[str]]:
-    """Classify every page with the `mangacolor` plugin, `threads` frames in flight."""
-
-    vs = get_vapoursynth()
-    core = vs.core
-    gpu = mode.endswith("-gpu")
-    if preloaded is not None:
-        clip = _vs_clip_from_pages(preloaded)
-    elif source == "gambaran":
-        clip = _vs_clip_from_pages(_preload(images))
-    else:
-        clip = vs_prepare_image_bulk_raw(images, debug=debug, prefetch=prefetch)
-    function = core.mangacolor.OGSOV if mode.startswith("ogsov") else core.mangacolor.OGSOX
-    options: dict[str, Any] = {"debug": debug}
-    if _plugin_takes_gpu(function):
-        options["gpu"] = gpu
-    analyzed = function(clip, **options)
-
-    pages = analyzed.num_frames
-    color_pages: set[str] = set()
-    for _, frame in vs_iter_frames_async(analyzed, window=threads):
-        detected, img_path = vs_analyze_ogsov_frame(frame)
-        if detected.is_color:
-            color_pages.add(img_path.name)
-    del analyzed, clip
-    return pages, color_pages
-
-
 def _references(results: list[BenchResult]) -> dict[str, BenchResult]:
     """The first run of each mode, which every other thread count has to match."""
 
@@ -335,14 +259,13 @@ def _print_header(console: term.Console, images: list[Path], args: argparse.Name
     console.console.print(f"  [dim]modes[/]    {', '.join(args.modes)}")
     console.console.print(
         f"  [dim]threads[/]  {', '.join(str(value) for value in threads)}"
-        f"  [dim]decode[/] {args.decode}  [dim]prefetch[/] {args.prefetch}  [dim]repeat[/] {args.repeat}"
+        f"  [dim]decode[/] {args.decode}  [dim]repeat[/] {args.repeat}"
     )
     if any(mode in GPU_MODES for mode in args.modes):
         from goresan import gpu as goresan_gpu
 
         device = goresan_gpu.Device().name if goresan_gpu.is_built() else "goresan has no vulkan build"
         console.console.print(f"  [dim]gpu[/]      {device}")
-    console.console.print("  [dim]VS threads are frames in flight; one uses the blocking get_frame.[/]")
 
 
 def _print_results(console: term.Console, results: list[BenchResult], references: dict[str, BenchResult]) -> None:
@@ -409,11 +332,7 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Example: bench_color.py -p ./chapter -m ogsov-base ogsov-fast -t 1 4 8 "
             "--color-model ogsov.npz\n\n"
-            "The vs modes use the mangacolor plugin's own model configuration, exactly like "
-            "`nmanga lookup colorama --method vs-*`; the Python modes need the model files. "
-            "The -gpu Python modes upload each page to the goresan Vulkan device and need --model. "
-            "Threads are worker threads for the Python modes and frames in flight for the "
-            "VapourSynth ones, where one thread uses the blocking get_frame."
+            "The -gpu modes upload each page to the goresan Vulkan device and need --model."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -451,17 +370,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--decode",
         choices=["gambaran", "pyvips"],
         default="gambaran",
-        help=("Image decoder for the Python modes (default: gambaran); the vs modes decode through the plugin"),
-    )
-    parser.add_argument("--prefetch", type=int, default=8, help="VapourSynth decoder readahead (default: 8)")
-    parser.add_argument(
-        "--vs-source",
-        choices=["gambaran", "imgseqs"],
-        default="gambaran",
-        help=(
-            "Where the vs modes get their frames: gambaran decodes them, imgseqs lets the plugin read the "
-            "files (default: gambaran, the same pixels the python modes see)"
-        ),
+        help="Image decoder for the benchmark (default: gambaran)",
     )
     parser.add_argument(
         "--preload",
@@ -480,7 +389,6 @@ def _build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Classify one page before timing, so model loading is not measured (default: on)",
     )
-    parser.add_argument("--debug", action="store_true", help="Print the VapourSynth plugin's messages")
     return parser
 
 
@@ -490,8 +398,6 @@ def main() -> int:
 
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
-    if args.prefetch < 0:
-        parser.error("--prefetch cannot be negative")
     if not args.path.is_dir():
         parser.error(f"{args.path} is not a directory")
 
@@ -508,22 +414,15 @@ def main() -> int:
 
     if needs_gpu and args.model_pack is None:
         parser.error("the gpu modes need --model (a .mclrpack)")
-    if needs_ogsov_python or needs_ogsox_python or needs_gpu:
-        if args.model_pack is not None:
-            _require_file(parser, args.model_pack, "--model")
-        elif needs_ogsov_python:
-            _require_file(parser, args.color_model, "--color-model")
-        if args.model_pack is None and needs_ogsox_python:
-            _require_file(parser, args.lookup_table, "--lookup-table")
-            _require_file(parser, args.classifier, "--classifier")
+    if args.model_pack is not None:
+        _require_file(parser, args.model_pack, "--model")
+    elif needs_ogsov_python:
+        _require_file(parser, args.color_model, "--color-model")
+    if args.model_pack is None and needs_ogsox_python:
+        _require_file(parser, args.lookup_table, "--lookup-table")
+        _require_file(parser, args.classifier, "--classifier")
     if args.decode == "pyvips" and pyvips is None:
         parser.error("--decode pyvips needs pyvips (try: uv run --with pyvips python tools/bench_color.py ...)")
-    if any(mode in VAPOURSYNTH_MODES for mode in args.modes):
-        missing = vs_find_missing_plugins(list(VAPOURSYNTH_PLUGINS))
-        if missing:
-            parser.error(f"Missing VapourSynth plugins: {', '.join(missing)}")
-        if args.debug:
-            vs_attach_logger(term.get_console())
 
     console = term.get_console()
     _print_header(console, images, args, threads)
@@ -536,24 +435,18 @@ def main() -> int:
     results: list[BenchResult] = []
     for mode in args.modes:
         console.console.print(f"\n[info]▸ {mode}[/]")
-        kernel = None
-        if mode in PYTHON_MODES:
-            kernel = _resolve_kernel(
-                mode,
-                model_pack=args.model_pack,
-                color_model=args.color_model,
-                lookup_table=args.lookup_table,
-                classifier=args.classifier,
-            )
-            if args.warmup:
-                if preloaded is not None:
-                    _run_preloaded_python(preloaded[:1], mode=mode, kernel=kernel, threads=1)
-                else:
-                    _run_python(mode, images[:1], kernel=kernel, threads=1, decode=args.decode)
-        elif args.warmup:
-            _run_vapoursynth(
-                mode, images[:1], threads=1, prefetch=args.prefetch, debug=args.debug, source=args.vs_source
-            )
+        kernel = _resolve_kernel(
+            mode,
+            model_pack=args.model_pack,
+            color_model=args.color_model,
+            lookup_table=args.lookup_table,
+            classifier=args.classifier,
+        )
+        if args.warmup:
+            if preloaded is not None:
+                _run_preloaded_python(preloaded[:1], mode=mode, kernel=kernel, threads=1)
+            else:
+                _run_python(mode, images[:1], kernel=kernel, threads=1, decode=args.decode)
 
         for thread_count in threads:
             times: list[float] = []
@@ -566,24 +459,13 @@ def main() -> int:
                     spinner_style="info",
                 ):
                     start = time.perf_counter()
-                    if kernel is not None:
-                        if preloaded is not None:
-                            pages, color_pages = _run_preloaded_python(
-                                preloaded, mode=mode, kernel=kernel, threads=thread_count
-                            )
-                        else:
-                            pages, color_pages = _run_python(
-                                mode, images, kernel=kernel, threads=thread_count, decode=args.decode
-                            )
+                    if preloaded is not None:
+                        pages, color_pages = _run_preloaded_python(
+                            preloaded, mode=mode, kernel=kernel, threads=thread_count
+                        )
                     else:
-                        pages, color_pages = _run_vapoursynth(
-                            mode,
-                            images,
-                            threads=thread_count,
-                            prefetch=args.prefetch,
-                            debug=args.debug,
-                            source=args.vs_source,
-                            preloaded=preloaded,
+                        pages, color_pages = _run_python(
+                            mode, images, kernel=kernel, threads=thread_count, decode=args.decode
                         )
                     elapsed = time.perf_counter() - start
                 times.append(elapsed)

@@ -101,6 +101,13 @@ class ResizeKernel(str, Enum):
     EWA_MITCHELL_NETRAVALLI = "ewa-mitchell-netravalli"
     EWA_CATMULL_ROM = "ewa-catmull-rom"
     AREA = "area"
+    SINC = "sinc"
+    SINCFAST = "sincfast"
+    JINC = "jinc"
+    PARZEN = "parzen"
+    COSINE = "cosine"
+    LANCZOSSHARP = "lanczossharp"
+    MKS2021 = "mks2021"
 
 
 KERNEL_CHOICES: tuple[str, ...] = tuple(kernel.value for kernel in ResizeKernel)

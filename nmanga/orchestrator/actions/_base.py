@@ -39,8 +39,8 @@ from ..rules import RuleModel
 
 if TYPE_CHECKING:
     from ...ml.onnx_session import InferenceSessionWithScale
+    from ...ml.pgrt import PgrtSession, PgrtSessionPool
     from ...ml.torch_session import TorchRuntime
-    from ...ml.umzi import UmziSession, UmziSessionPool
     from ...term import Console
     from ..models import OrchestratorConfig, SkipActionConfig, VolumeConfig
 
@@ -87,7 +87,7 @@ class WorkerContext(Context):
     dry_run: bool = False
     """Run the action in dry run mode."""
     ml_model_session: ClassVar[
-        dict[str, "InferenceSessionWithScale | TorchRuntime | UmziSession | UmziSessionPool"]
+        dict[str, "InferenceSessionWithScale | TorchRuntime | PgrtSession | PgrtSessionPool"]
     ] = {}
     """The current running ML model sessions, stored as a class variable"""
     detected_colors: list[int] | None = None
@@ -206,8 +206,6 @@ class ToolsKind(str, Enum):
     """The tool is an executable binary"""
     PACKAGE = "package"
     """The tool is a python package"""
-    VAPOURSYNTH = "vapoursynth"
-    """The tool is a vapoursynth plugins"""
 
 
 class BaseAction(BaseModel, abc.ABC):

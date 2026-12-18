@@ -958,12 +958,7 @@ class RegexCollection:
 
 class BoundedWritePool:
     """
-    Write completed pages on a thread pool, keeping the frame loop on the main thread.
-
-    Pillow releases the GIL while it encodes a PNG, so the write is the one stage of
-    `autolevel3` and `posterize2` that parallelises with threads. The VapourSynth side is left
-    alone: the frames are pulled one at a time in page order, because that is what keeps the
-    decoder readahead useful and the plugin's per frame log in order.
+    Write completed pages on a thread pool, keeping the caller loop on the main thread.
 
     At most `workers` pages are held, so the pool cannot outrun the loop and pile up decoded
     images in memory. `submit` waits as soon as every worker is busy and returns whichever

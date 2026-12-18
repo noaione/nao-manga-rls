@@ -25,11 +25,11 @@ SOFTWARE.
 from __future__ import annotations
 
 import math
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 import gambaran
+import lukisan
 from pydantic import ConfigDict, Field, field_validator
 
 from ... import file_handler, term
@@ -40,22 +40,12 @@ from ...autolevel import (
     posterize_image_by_bits,
 )
 from ...common import default_cpu_threads, lowest_or, threaded_worker
-from ...encoder import convert_to_mode, open_image, save_image
-from ...lazy import get_vapoursynth
-from ...vapour import (
-    PngWriteWindow,
-    vs_attach_logger,
-    vs_frame_to_grays,
-    vs_png_writer,
-    vs_posterize_clip,
-    vs_prepare_image,
-    vs_ssimulacra2,
-)
+from ...encoder import open_image, save_image
+from ...lazy import get_numpy
 from ..common import SkipActionKind, SSIMULACRA2CheckConfig, perform_skip_action
 from ._base import ActionColorMixin, ActionKind, BaseAction, ThreadedResult, ToolsKind, WorkerContext
 
 if TYPE_CHECKING:
-    from ...term import ConsoleInterface
     from ..models import OrchestratorConfig, VolumeConfig
 
 __all__ = ("ActionPosterize",)
@@ -116,15 +106,11 @@ def _runner_posterize_threaded(
     quant = posterize_image_by_bits(img, num_bits=cast(int, real_bpc), method=action.method)
 
     if ssimulacra2 is not None and ssimulacra2.enabled:
-        cnsl = term.with_thread_queue(log_q)
-        distorted_test = convert_to_mode(quant, img.mode)
-        img_reference = vs_prepare_image(img)
-        img_distorted = vs_prepare_image(distorted_test)
-        cnsl.log(f"Reference ({img.mode}): {img_reference!r}")
-        cnsl.log(f"Distorted ({quant.mode}): {img_distorted!r}")
-        score = vs_ssimulacra2(img_reference, img_distorted)
+        np = get_numpy()
+        ref_rgb = np.ascontiguousarray(img.convert("RGB", bit_depth=8), dtype=np.uint8)
+        dist_rgb = np.ascontiguousarray(quant.convert("RGB", bit_depth=8), dtype=np.uint8)
+        score = lukisan.ssimulacra2(ref_rgb, dist_rgb, img.width, img.height, format="rgb8")
         cnsl.log(f"SSIM score for {img_path.name}: {score}")
-        del img_reference, img_distorted
 
         # if score is lower than minimum, copy file
         if score < ssimulacra2.minimum:
@@ -149,26 +135,9 @@ def _runner_posterize_threaded_star(
     return _runner_posterize_threaded(*args)
 
 
-# The VapourSynth copy fallback returns whether the destination was replaced, and the caller maps
-# that to a `ThreadedResult`. The encode itself is `PNGWrite`'s work, not a Python thread's.
-def _posterize_copy_page(img_path: Path, dest_path: Path, cnsl: "ConsoleInterface") -> bool:
-    """Copy the source page over the output. Runs on the main thread; a copy is not an encode."""
-    if dest_path.exists():
-        cnsl.warning(f"Skipping existing file: {dest_path}")
-        return False
-    shutil.copy2(img_path, dest_path)
-    return False
-
-
-def _posterize_result(written: bool) -> ThreadedResult:
-    """Map a write pool result to the action's own result."""
-
-    return ThreadedResult.PROCESSED if written else ThreadedResult.COPIED
-
-
 class ActionPosterize(BaseAction, ActionColorMixin):
     """
-    Action to posterize all images in a volume with goresan or VapourSynth
+    Action to posterize all images in a volume with goresan
     """
 
     model_config = ConfigDict(
@@ -193,11 +162,10 @@ class ActionPosterize(BaseAction, ActionColorMixin):
     """The threshold to use when detecting bitdepth automatically"""
     ssimulacra2: SSIMULACRA2CheckConfig | None = Field(None, title="SSIMULACRA2 Check")
     """Do a SSIMULACRA2 check for the posterized images, ensuring they are not lossy"""
-    mode: Literal["goresan", "vapoursynth"] = Field("goresan", title="The processor to use for posterizing")
+    mode: Literal["goresan"] = Field("goresan", title="The processor to use for posterizing")
     """
     The processor to use for posterizing:
     - goresan: Posterize in Rust (fast), the old `pillow` value is accepted as an alias
-    - vapoursynth: Use VapourSynth for posterizing (faster)
     """
     method: PosterizePointMethod = Field(PosterizePointMethod.LLOYD, title="Posterizing method to be used")
     """
@@ -205,26 +173,17 @@ class ActionPosterize(BaseAction, ActionColorMixin):
     - even: Evenly distribute the shades
     - lloyd: Use Lloyd-Max quantization to distribute the shades
     """
-    cache_mb: int = Field(512, ge=64, le=8192, title="VapourSynth Frame Cache in MiB")
-    """VapourSynth frame cache in MiB, only used by the `vapoursynth` mode"""
-    prefetch: int = Field(
-        16,
-        ge=0,
-        title="VapourSynth Decoder Prefetch",
-        description="How many VapourSynth frames to decode ahead of the one being processed, 0 disables it",
-    )
-    """How many VapourSynth frames to decode ahead of the one being processed, only used by the `vapoursynth` mode"""
     threads: int = Field(default_factory=default_cpu_threads, ge=1, title="Processing Threads")
     """The number of threads to use for processing"""
 
     @field_validator("mode", mode="before")
     @classmethod
     def _check_mode(cls, value: str) -> str:
-        """Accept the old `pillow` name, and refuse the removed ImageMagick path."""
+        """Accept the old `pillow` name, and refuse removed backends."""
         if value == "pillow":
             return "goresan"
-        if value == "magick":
-            raise ValueError("the ImageMagick posterizer was removed; use `goresan` or `vapoursynth`")
+        if value in ("magick", "vapoursynth"):
+            raise ValueError(f"the {value} posterizer was removed; use `goresan`")
         return value
 
     @field_validator("bpc", mode="after")
@@ -261,9 +220,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
             context.terminal.info(f"- Bits Per Channel: {self.bpc}")
             context.terminal.info(f"- Mode: {self.mode}")
             context.terminal.info(f"- Method: {self.method}")
-            if self.mode == "vapoursynth":
-                context.terminal.info(f"- VapourSynth Frame Cache: {self.cache_mb} MiB")
-                context.terminal.info(f"- VapourSynth Decoder Prefetch: {self.prefetch}")
             context.terminal.info(f"- Processing Threads: {self.threads}")
             context.update_cwd(output_dir)
             return
@@ -273,10 +229,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
         if not context.current_dir.exists():
             context.terminal.warning(f"Current directory {context.current_dir} does not exist, skipping posterize.")
             context.update_cwd(output_dir)  # We still need to update CWD
-            return
-
-        if self.mode == "vapoursynth":
-            self._run_vapoursynth(context, volume, orchestrator, output_dir)
             return
 
         context.terminal.info(f"Processing {context.current_dir} with posterizer...")
@@ -324,149 +276,6 @@ class ActionPosterize(BaseAction, ActionColorMixin):
         # Update CWD
         context.update_cwd(output_dir)
 
-    def _run_vapoursynth(
-        self,
-        context: WorkerContext,
-        volume: "VolumeConfig",
-        orchestrator: "OrchestratorConfig",
-        output_dir: Path,
-    ) -> None:
-        """
-        Posterize a volume with the `nimages` VapourSynth plugin, mirroring `nmanga posterize2`.
-
-        One clip is built for the whole volume and the pages are pulled from it in order, so
-        the decoder readahead stays useful. The gate decision is made on this thread, from the
-        gate's own clips; the encode is one `PNGWrite` node fed through a bounded window of
-        `threads` open requests, and the copy fallback stays here because it is not an encode.
-
-        The frames are pulled on this thread, so this cannot go through `threaded_worker`: a
-        VapourSynth clip holds native state and cannot be handed to a worker process.
-        """
-
-        vs = get_vapoursynth()
-        vs_attach_logger(context.terminal)
-
-        all_images = [img for img, _, _, _ in file_handler.collect_image_from_folder(context.current_dir)]
-        all_images.sort(key=lambda x: x.stem)
-        total_images = len(all_images)
-
-        to_process: list[Path] = []
-        skip_actions: list[tuple[Path, SkipActionKind]] = []
-        for image in all_images:
-            pg_num, is_color = self.is_color_page(image, context=context, volume=volume, orchestrator=orchestrator)
-            if is_color:
-                # Colour pages are never posterized, exactly as the goresan path does.
-                skip_actions.append((image, SkipActionKind.COPY))
-                continue
-            if pg_num is not None and context.skip_action is not None and pg_num in context.skip_action.pages:
-                requested = context.skip_action.action
-                if requested != SkipActionKind.IGNORE:
-                    skip_actions.append((image, requested))
-                    continue
-            to_process.append(image)
-
-        context.terminal.info(f"Processing {context.current_dir} with posterizer (VapourSynth)...")
-
-        progress = context.terminal.make_progress()
-        task = progress.add_task("Posterizing images...", finished_text="Posterized images", total=total_images)
-
-        results: list[ThreadedResult] = []
-        for image, skip_action in skip_actions:
-            perform_skip_action(image, output_dir, skip_action, context.terminal)
-            results.append(ThreadedResult.COPIED)
-            progress.update(task, advance=1)
-
-        if to_process:
-            # `auto` has no VapourSynth equivalent: the plugin takes a fixed bit depth and the
-            # shade analysis that picks one is goresan work. Resolved once, up front, and only
-            # when a page is actually the subject of it.
-            bits = self._resolve_bpc(to_process, context)
-            gate = self.ssimulacra2
-
-            chain = vs_posterize_clip(
-                to_process,
-                bits=bits,
-                method=self.method.to_int(),
-                prefetch=self.prefetch,
-                debug=context.terminal.debugged,
-                cache_mb=self.cache_mb,
-                core=vs.core,
-            )
-
-            writer = vs_png_writer(chain.posterized, output_dir, overwrite=True, debug=context.terminal.debugged)
-
-            with PngWriteWindow(self.threads) as window:
-                for index, img_path in enumerate(to_process):
-                    dest_path = output_dir / f"{img_path.stem}.png"
-                    copy_instead = False
-                    with chain.posterized.get_frame(index) as frame:
-                        if gate is not None and gate.enabled:
-                            # The reference is the gray clip the posterize chain already
-                            # decoded, which VapourSynth serves from its frame cache, so the
-                            # second pull costs no extra decode and the score is about the
-                            # posterization alone rather than the decoder as well.
-                            with chain.gray.get_frame(index) as source_frame:
-                                score = vs_ssimulacra2(
-                                    vs_frame_to_grays(source_frame, core=vs.core),
-                                    vs_frame_to_grays(frame, core=vs.core),
-                                )
-                            context.terminal.log(f"SSIM score for {img_path.name}: {score}")
-                            copy_instead = score < gate.minimum
-
-                    if copy_instead:
-                        # A copy is not an encode, so it stays on this thread instead of opening
-                        # a write request for a page that is thrown away.
-                        copied = _posterize_copy_page(
-                            img_path, dest_path.with_suffix(img_path.suffix), context.terminal
-                        )
-                        results.append(_posterize_result(copied))
-                        progress.update(task, advance=1)
-                        continue
-
-                    # The writer asks `chain.posterized` for frame `index` again, which the gate
-                    # just decoded, so the encode is served from the frame cache.
-                    page = window.submit(writer, index, ThreadedResult.PROCESSED)
-                    if page is not None:
-                        results.append(page.result())
-                        progress.update(task, advance=1)
-
-                for page in window.pending():
-                    results.append(page.result())
-                    progress.update(task, advance=1)
-
-        context.terminal.stop_progress(progress, f"Posterized {total_images} images in {context.current_dir}")
-
-        posterized_count = sum(1 for result in results if result == ThreadedResult.PROCESSED)
-        copied_count = sum(1 for result in results if result == ThreadedResult.COPIED)
-        ignored_count = sum(1 for result in results if result == ThreadedResult.IGNORED)
-        if copied_count > 0:
-            context.terminal.info(f" Copied {copied_count} images without posterizing.")
-        if posterized_count > 0:
-            context.terminal.info(f" Posterized {posterized_count} images.")
-        if ignored_count > 0:
-            context.terminal.info(f" Ignored {ignored_count} images.")
-
-        context.update_cwd(output_dir)
-
-    def _resolve_bpc(self, images: list[Path], context: WorkerContext) -> int:
-        """
-        Turn :attr:`bpc` into a concrete bit depth for the VapourSynth clip.
-
-        ``auto`` is decided from the first page, because the plugin takes one bit depth for
-        the whole clip. The goresan path decides per page, so an ``auto`` volume can differ
-        between the two modes; the CLI has the same property.
-        """
-
-        if self.bpc != "auto":
-            return self.bpc
-        if not images:
-            return 8
-
-        first = images[0]
-        detected = _detect_auto_bpc(open_image(first).load(), threshold=self.threshold)
-        context.terminal.info(f"Auto detected bit depth {detected} from {first.name}")
-        return detected
-
     def get_tools(self, orchestrator: "OrchestratorConfig"):
         """
         Get the required tools for the action
@@ -475,20 +284,7 @@ class ActionPosterize(BaseAction, ActionColorMixin):
         :return: A dictionary of tool names and their kinds
         """
 
-        ssim = {}
         if self.ssimulacra2 is not None and self.ssimulacra2.enabled:
-            ssim = {"vapoursynth": ToolsKind.PACKAGE, "com.lumen.vship": ToolsKind.VAPOURSYNTH}
+            return {"lukisan": ToolsKind.PACKAGE, "numpy": ToolsKind.PACKAGE}
 
-        if self.mode == "magick":
-            return {
-                "magick": ToolsKind.BINARY,
-            }
-        elif self.mode == "vapoursynth":
-            base = {
-                "vapoursynth": ToolsKind.PACKAGE,
-                "xyz.n4o.nimages": ToolsKind.VAPOURSYNTH,
-                "xyz.n4o.imgseqs": ToolsKind.VAPOURSYNTH,
-            }
-            return {**base, **ssim}
-
-        return ssim
+        return {}

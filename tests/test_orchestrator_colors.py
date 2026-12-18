@@ -44,16 +44,8 @@ from nmanga.orchestrator.actions.colors import (
     _iter_ml_color_pages,
     _known_color_pages,
     _page_images,
-    _vapoursynth_method,
 )
 from nmanga.orchestrator.common import ColorDetectionKind
-
-VAPOURSYNTH_TOOLS = {
-    "vapoursynth": ToolsKind.PACKAGE,
-    "xyz.n4o.mangacolor": ToolsKind.VAPOURSYNTH,
-    "xyz.n4o.imgseqs": ToolsKind.VAPOURSYNTH,
-}
-
 
 NO_COLOR_MODEL = SimpleNamespace(metafields=SimpleNamespace(color_model=None))
 OGSOV_MODEL = SimpleNamespace(
@@ -62,11 +54,6 @@ OGSOV_MODEL = SimpleNamespace(
 OGSOX_MODEL = SimpleNamespace(
     metafields=SimpleNamespace(color_model=SimpleNamespace(kind=ColorDetectionKind.OGSOX, model=None))
 )
-
-
-def test_vapoursynth_mode_requests_the_mangacolor_plugins():
-    assert ActionColorDetect(mode="vapoursynth").get_tools(OGSOV_MODEL) == VAPOURSYNTH_TOOLS
-    assert ActionMoveColor(mode="vapoursynth").get_tools(OGSOV_MODEL) == VAPOURSYNTH_TOOLS
 
 
 def test_auto_mode_without_a_color_model_needs_nothing():
@@ -107,7 +94,6 @@ def test_threads_default_follows_the_machine_size(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr("nmanga.common.mp.cpu_count", lambda: 16)
 
     assert ActionColorDetect().threads == 12
-    assert ActionMoveColor().threads == 12
 
 
 def test_known_color_pages_prefers_the_volume_config():
@@ -129,12 +115,6 @@ def test_known_color_pages_detects_when_nothing_is_known():
     context = SimpleNamespace(detected_colors=None)
 
     assert _known_color_pages(volume, context) is None
-
-
-def test_vapoursynth_method_follows_the_configured_kernel():
-    assert _vapoursynth_method(OGSOX_MODEL) == "ogsox"
-    assert _vapoursynth_method(OGSOV_MODEL) == "ogsov"
-    assert _vapoursynth_method(NO_COLOR_MODEL) == "ogsov"
 
 
 def test_page_images_keeps_only_page_numbered_files(tmp_path: Path):

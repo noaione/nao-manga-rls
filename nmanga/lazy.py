@@ -40,7 +40,6 @@ __all__ = (
     "get_numpy",
     "get_onnxruntime",
     "get_torch",
-    "get_vapoursynth",
 )
 
 Tensor = TypeVar("Tensor")
@@ -84,13 +83,3 @@ def get_torch():
         return torch
     except ImportError as exc:
         raise ImportError("torch is required to do the following action. Please install pytorch.") from exc
-
-
-@functools.lru_cache(maxsize=1)
-def get_vapoursynth():
-    try:
-        import vapoursynth as vs  # type: ignore
-
-        return vs
-    except ImportError as exc:
-        raise ImportError("vapoursynth is required to do the following action. Please install vapoursynth.") from exc

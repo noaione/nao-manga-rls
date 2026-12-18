@@ -39,7 +39,6 @@ import rich_click as click
 from .. import file_handler, term
 from .._ntypes import VolumeNumberT
 from ..orchestrator import *
-from ..vapour import vs_find_missing_plugins
 from . import options
 from ._deco import check_config_first, time_program
 from .base import NMangaCommandHandler
@@ -62,7 +61,6 @@ def _detect_required_tools(
 
     toolsets: dict[str, str] = {}
     tested_pkg: set[str] = set()
-    tested_vs_pkg: set[str] = set()
     console.info("Detecting needed tools...")
     for action in actions:
         action_name = action.kind.name
@@ -82,19 +80,8 @@ def _detect_required_tools(
                     # ImageMagick and exiftool.
                     console.error(f"Unknown tool '{tool_name}' for action '{action_name}'!")
                     raise click.Abort()
-                case ToolsKind.VAPOURSYNTH:
-                    if tool_name in tested_vs_pkg:
-                        continue
-                    missing_plugins = vs_find_missing_plugins([tool_name])
-                    if missing_plugins:
-                        console.error(
-                            f"Required vapoursynth plugin '{tool_name}' for action '{action_name}' not found!"
-                        )
-                        raise click.Abort()
-                    tested_vs_pkg.add(tool_name)
     console.info(f"Detected tools: {', '.join(toolsets.keys()) if toolsets else 'None'}")
     console.info(f"Detected packages: {', '.join(tested_pkg) if tested_pkg else 'None'}")
-    console.info(f"Detected vapoursynth plugins: {', '.join(tested_vs_pkg) if tested_vs_pkg else 'None'}")
     return toolsets
 
 

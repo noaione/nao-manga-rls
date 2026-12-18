@@ -27,7 +27,7 @@ import nmanga.ml.winml
 import nmanga.winml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-HEAVY_MODULES = ("torch", "onnxruntime", "tensorrt", "windowsml", "umzi_native")
+HEAVY_MODULES = ("torch", "onnxruntime", "tensorrt", "windowsml", "pemulih_gambar")
 
 
 def _run_python(code: str) -> str:
@@ -87,9 +87,9 @@ def test_importing_the_ml_modules_does_not_load_the_heavy_stack():
         "nmanga.ml.onnx_cache",
         "nmanga.ml.onnx_backend",
         "nmanga.ml.tiler",
-        "nmanga.ml.umzi",
+        "nmanga.ml.pgrt",
         "nmanga.cli.torch",
-        "nmanga.cli.umzi",
+        "nmanga.cli.pgrt",
         "nmanga.ml.ort",
         "nmanga.ml.winml",
         "nmanga.denoiser",

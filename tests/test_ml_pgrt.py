@@ -1,7 +1,8 @@
-"""Tests for the Umzi native runtime wrapper and its commands.
+"""Tests for the pemulih-gambar-rt native runtime wrapper and its commands.
 
-Nothing here needs `umzi-native`, a CUDA device or a model file: the runtime is a fake module in
-`sys.modules`, so the checks stay about how nmanga inspects a package and opens a session.
+Nothing here needs `pemulih-gambar-rt`, a GPU device, or a model file: the runtime is a fake
+module in `sys.modules`, so the checks stay about how nmanga inspects a package, selects a
+backend, and opens a session.
 """
 
 from __future__ import annotations
@@ -15,23 +16,28 @@ from typing import cast
 
 import numpy as np
 import pytest
+from click.testing import CliRunner
 
-from nmanga.ml.umzi import (
+from nmanga.ml.pgrt import (
+    Dat2Details,
+    EsrganDetails,
+    FdatDetails,
     FiGSRDetails,
     GateRV3Details,
     MoSRDetails,
+    PgrtSessionPool,
     SMoSRDetails,
-    UmziSessionPool,
+    SpanDetails,
     build_kernel_options,
-    create_umzi_session,
+    create_pgrt_session,
     describe_package,
-    export_ummodel,
     fit_native_tile_size,
-    get_umzi_native,
+    get_pgrt,
     parse_kernel_options,
     read_ummodel,
     recommended_kernel_options,
     resolve_precision,
+    session_uses_fp32_inputs,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +63,9 @@ class FakeSession:
         self.closed = False
 
     def get_inputs(self) -> list[SimpleNamespace]:
-        return [SimpleNamespace(name="input", shape=("batch", 3, "height", "width"), type="tensor(float16)")]
+        backend = self.options.kwargs.get("backend", "auto")
+        tensor_type = "tensor(float)" if backend == "vulkan" else "tensor(float16)"
+        return [SimpleNamespace(name="input", shape=("batch", 3, "height", "width"), type=tensor_type)]
 
     def get_outputs(self) -> list[SimpleNamespace]:
         return [SimpleNamespace(name="output", shape=("batch", 3, "height", "width"), type="tensor(float16)")]
@@ -70,7 +78,7 @@ class FakeSession:
 
 
 def _payload(family: str | None) -> SimpleNamespace | None:
-    """Build the family payload `umzi_native.peek_model` attaches, named like the runtime dataclasses."""
+    """Build the family payload `pemulih_gambar.peek_model` attaches."""
     if family == "gaterv3":
         return SimpleNamespace(
             scale=1,
@@ -171,11 +179,68 @@ def _payload(family: str | None) -> SimpleNamespace | None:
             weight_bytes=9000,
             checkpoint="mosr.safetensors",
         )
+    if family == "esrgan":
+        return SimpleNamespace(
+            scale=4,
+            input_channels=3,
+            output_channels=3,
+            shuffle_factor=1,
+            num_blocks=23,
+            num_filters=64,
+            growth_channels=32,
+            upsample_stages=2,
+            flags=0,
+            weight_bytes=16000,
+            checkpoint="esrgan.pth",
+        )
+    if family == "dat2":
+        return SimpleNamespace(
+            scale=4,
+            input_channels=3,
+            output_channels=3,
+            alignment=8,
+            embed_dim=180,
+            residual_groups=6,
+            depth=6,
+            heads=6,
+            split_h=8,
+            split_w=32,
+            hidden_channels=128,
+            feature_channels=64,
+            weight_bytes=12000,
+            checkpoint="dat2.pth",
+        )
+    if family == "span":
+        return SimpleNamespace(
+            scale=2,
+            input_channels=3,
+            output_channels=3,
+            base_channels=48,
+            blocks=6,
+            weight_bytes=5000,
+            checkpoint="span.safetensors",
+        )
+    if family == "fdat":
+        return SimpleNamespace(
+            scale=4,
+            input_channels=3,
+            output_channels=3,
+            alignment=8,
+            unshuffle=2,
+            embed_dim=108,
+            heads=4,
+            groups=3,
+            depth=2,
+            ffn_dim=216,
+            aim_dim=108,
+            weight_bytes=9500,
+            checkpoint="fdat.safetensors",
+        )
     return None
 
 
 def _fake_info(*, family: str | None, problems: tuple[str, ...] = ()) -> SimpleNamespace:
-    """Build what `umzi_native.peek_model` returns for that family."""
+    """Build what `pemulih_gambar.peek_model` returns for that family."""
     sections = (
         SimpleNamespace(id=1, name="architecture", offset=0, length=64),
         SimpleNamespace(id=3, name="weights", offset=64, length=1984),
@@ -198,28 +263,50 @@ def _install_fake_runtime(
     monkeypatch: pytest.MonkeyPatch,
     *,
     info: SimpleNamespace | None = None,
+    providers: list[str] | None = None,
+    compiled: list[str] | None = None,
 ) -> SimpleNamespace:
-    """Put a fake `umzi_native` in `sys.modules` and reset the import cache."""
+    """Put a fake `pemulih_gambar` in `sys.modules` and reset the import cache."""
     installed = info if info is not None else _fake_info(family="gaterv3")
-    module = types.ModuleType("umzi_native")
+    avail = ["cuda", "vulkan"] if providers is None else providers
+    comp = ["cuda", "hip", "vulkan"] if compiled is None else compiled
+
+    module = types.ModuleType("pemulih_gambar")
+    module.__version__ = "0.2.0"  # type: ignore[attr-defined]
     module.peek_model = lambda path: installed  # type: ignore[attr-defined]
     module.SessionOptions = FakeSessionOptions  # type: ignore[attr-defined]
     module.InferenceSession = FakeSession  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "umzi_native", module)
-    get_umzi_native.cache_clear()
+    module.preload_dll_libraries = lambda paths=None: {"cublas64_13.dll": None}  # type: ignore[attr-defined]
+    module.get_providers = lambda: list(comp)  # type: ignore[attr-defined]
+    module.available_providers = lambda: list(avail)  # type: ignore[attr-defined]
+    module.provider_preference = lambda: "cuda" if "cuda" in avail else (avail[0] if avail else None)  # type: ignore[attr-defined]
+    module.vulkan_devices = lambda: [  # type: ignore[attr-defined]
+        {
+            "index": 0,
+            "device_name": "Fake GPU",
+            "device_type": "discrete",
+            "cooperative_matrix": True,
+            "shader_float16": True,
+            "storage_buffer16": True,
+        }
+    ]
+    module.hip_devices = lambda: []  # type: ignore[attr-defined]
+    module.set_dll_dir = lambda path: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pemulih_gambar", module)
+    get_pgrt.cache_clear()
     return installed
 
 
 @pytest.fixture(autouse=True)
 def _reset_runtime_cache():
     """Keep one test's fake runtime from leaking into the next one."""
-    get_umzi_native.cache_clear()
+    get_pgrt.cache_clear()
     yield
-    get_umzi_native.cache_clear()
+    get_pgrt.cache_clear()
 
 
 def test_importing_the_module_stays_lightweight():
-    script = "import sys, nmanga.ml.umzi, nmanga.cli.umzi; print('umzi_native' in sys.modules)"
+    script = "import sys, nmanga.ml.pgrt, nmanga.cli.pgrt; print('pemulih_gambar' in sys.modules)"
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -232,8 +319,8 @@ def test_importing_the_module_stays_lightweight():
 
 
 def test_a_missing_runtime_names_the_extra_to_install(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setitem(sys.modules, "umzi_native", None)
-    get_umzi_native.cache_clear()
+    monkeypatch.setitem(sys.modules, "pemulih_gambar", None)
+    get_pgrt.cache_clear()
 
     with pytest.raises(ImportError, match=r"nmanga\[denoiser\]"):
         read_ummodel("/models/page.ummodel")
@@ -247,48 +334,71 @@ def test_a_missing_runtime_names_the_extra_to_install(monkeypatch: pytest.Monkey
 @pytest.mark.parametrize(
     ("family", "precision", "switches"),
     [
-        ("gaterv3", "fp16", {"fuse_gate_pool": 1, "tune_projections": 1, "fuse_silu": 1}),
-        ("gaterv3", "mixed", {"fuse_gate_pool": 1, "tune_projections": 1, "fuse_silu": 1}),
+        ("gaterv3", "fp16", {"fuse_gate_pool": 1, "tune_projections": 1, "fuse_silu": 1, "fp16_conv_accum": 1}),
+        ("gaterv3", "mixed", {"fuse_gate_pool": 1, "tune_projections": 1, "fuse_silu": 1, "fp16_conv_accum": 1}),
         ("gaterv2", "fp16", {"tune_plans": 1}),
         ("moesr", "fp16", {"fused_gate": 1}),
         ("gfisrv2", "fp16", {"fused_conv": 1}),
         ("smosr", "fp16", {"tune_convolutions": 1, "fuse_silu": 1}),
         ("smosr", "mixed", {"tune_convolutions": 1, "fuse_silu": 1}),
         ("smosr", "fp32", {}),
-        ("figsr", "fp16", {"tune_convolutions": 1, "fuse_expand_gate": 1}),
-        ("figsr", "mixed", {"tune_convolutions": 1, "fuse_row_gate": 1, "fuse_expand_gate": 1}),
+        ("figsr", "fp16", {"tune_convolutions": 1, "fuse_expand_gate": 1, "fuse_spatial_branch": 1}),
+        (
+            "figsr",
+            "mixed",
+            {"tune_convolutions": 1, "fuse_row_gate": 1, "fuse_expand_gate": 1, "fuse_spatial_branch": 1},
+        ),
         ("figsr", "fp32", {"tune_convolutions": 1, "fp32_nchw": 1}),
         ("mosr", "fp16", {"fused_gate": 1, "dw_fp16": 1}),
         ("mosr", "mixed", {"fused_gate": 1}),
         ("mosr", "fp32", {}),
         ("gfisrv2", "fp32", {"fused_conv": 1}),
+        ("esrgan", "fp16", {}),
+        ("dat2", "fp16", {}),
+        ("span", "fp16", {}),
+        ("fdat", "fp16", {}),
     ],
 )
-def test_each_family_pins_its_recommended_switches(family: str, precision: str, switches: dict[str, int]):
-    assert recommended_kernel_options(family, precision) == switches
+def test_each_family_pins_its_recommended_switches_for_cuda(family: str, precision: str, switches: dict[str, int]):
+    assert recommended_kernel_options(family, precision, backend="cuda") == switches
+
+
+@pytest.mark.parametrize("backend", ["vulkan", "hip"])
+def test_non_cuda_backends_do_not_inject_cuda_kernel_options(backend: str):
+    assert recommended_kernel_options("gaterv3", "fp16", backend=backend) == {}  # type: ignore[arg-type]
+
+
+def test_auto_backend_omits_cuda_options_when_cuda_is_unavailable(monkeypatch: pytest.MonkeyPatch):
+    _install_fake_runtime(monkeypatch, providers=["vulkan"])
+    assert recommended_kernel_options("gaterv3", "fp16", backend="auto") == {}
 
 
 def test_recommended_switches_default_to_fp16():
-    assert recommended_kernel_options("smosr") == {"tune_convolutions": 1, "fuse_silu": 1}
-    assert recommended_kernel_options("figsr") == {"tune_convolutions": 1, "fuse_expand_gate": 1}
-    assert recommended_kernel_options("mosr") == {"fused_gate": 1, "dw_fp16": 1}
+    assert recommended_kernel_options("smosr", backend="cuda") == {"tune_convolutions": 1, "fuse_silu": 1}
+    assert recommended_kernel_options("figsr", backend="cuda") == {
+        "tune_convolutions": 1,
+        "fuse_expand_gate": 1,
+        "fuse_spatial_branch": 1,
+    }
+    assert recommended_kernel_options("mosr", backend="cuda") == {"fused_gate": 1, "dw_fp16": 1}
 
 
 def test_an_unknown_family_adds_no_switches():
-    assert recommended_kernel_options(None) == {}
+    assert recommended_kernel_options(None, backend="cuda") == {}
 
 
 def test_an_explicit_switch_overrides_a_recommended_one():
-    options = build_kernel_options("gaterv3", {"fuse_gate_pool": 0})
+    options = build_kernel_options("gaterv3", {"fuse_gate_pool": 0}, backend="cuda")
 
-    assert options == {"fuse_gate_pool": 0, "tune_projections": 1, "fuse_silu": 1}
+    assert options == {"fuse_gate_pool": 0, "tune_projections": 1, "fuse_silu": 1, "fp16_conv_accum": 1}
 
 
 def test_precision_scoped_overrides_merge_with_that_precisions_recommendations():
-    assert build_kernel_options("figsr", {"fuse_row_gate": 0}, precision="mixed") == {
+    assert build_kernel_options("figsr", {"fuse_row_gate": 0}, precision="mixed", backend="cuda") == {
         "tune_convolutions": 1,
         "fuse_row_gate": 0,
         "fuse_expand_gate": 1,
+        "fuse_spatial_branch": 1,
     }
 
 
@@ -318,15 +428,21 @@ def test_a_malformed_kernel_option_is_rejected(value: str, message: str):
 # --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("family", ["gaterv3", "gaterv2", "moesr"])
-def test_only_supported_families_have_an_fp32_path(family: str):
-    with pytest.raises(ValueError, match="only available for GFISRv2, SMoSR, FiGSR and MoSR"):
-        resolve_precision(family, "fp32")
+@pytest.mark.parametrize("family", ["gaterv2", "moesr"])
+def test_cuda_refuses_fp32_for_gaterv2_and_moesr(family: str):
+    with pytest.raises(ValueError, match="not available"):
+        resolve_precision(family, "fp32", backend="cuda")
 
 
-@pytest.mark.parametrize("family", ["gfisrv2", "smosr", "figsr", "mosr"])
+@pytest.mark.parametrize("family", ["gaterv2", "moesr"])
+@pytest.mark.parametrize("backend", ["vulkan", "hip", "auto"])
+def test_vulkan_hip_and_auto_allow_fp32_on_gaterv2_and_moesr(family: str, backend: str):
+    assert resolve_precision(family, "fp32", backend=backend) == "fp32"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("family", ["gfisrv2", "smosr", "figsr", "mosr", "gaterv3", "esrgan", "dat2", "span", "fdat"])
 def test_fp32_capable_families_accept_fp32(family: str):
-    assert resolve_precision(family, "FP32") == "fp32"
+    assert resolve_precision(family, "FP32", backend="cuda") == "fp32"
 
 
 def test_an_unknown_precision_is_rejected():
@@ -441,6 +557,38 @@ def test_a_gaterv3_report_covers_the_header_and_the_schedule(monkeypatch: pytest
                 "  dys upsampler using 4 DySample groups per axis, 8.79 KiB (9,000 bytes) of weights",
             ],
         ),
+        (
+            "esrgan",
+            [
+                "  3 -> 3 channels, x4 scale",
+                "  23 RRDB blocks, 64 filters, 32 growth channels, 2 upsample stages",
+                "  15.62 KiB (16,000 bytes) of weights",
+            ],
+        ),
+        (
+            "dat2",
+            [
+                "  3 -> 3 channels, x4 scale, 8-pixel padding",
+                "  embed 180, 6 groups x 6 blocks, 6 heads, 8x32 split",
+                "  128 hidden and 64 feature channels, 11.72 KiB (12,000 bytes) of weights",
+            ],
+        ),
+        (
+            "span",
+            [
+                "  3 -> 3 channels, x2 scale, 48 base channels",
+                "  6 blocks, 4.88 KiB (5,000 bytes) of weights",
+            ],
+        ),
+        (
+            "fdat",
+            [
+                "  3 -> 3 channels, x4 scale, 8-pixel padding",
+                "  x4 scale, 2x unshuffle",
+                "  embed 108, 3 groups x 2 blocks, 4 heads, ffn 216, aim 108",
+                "  9.28 KiB (9,500 bytes) of weights",
+            ],
+        ),
     ],
 )
 def test_every_family_reports_its_architecture(monkeypatch: pytest.MonkeyPatch, family: str, expected: list[str]):
@@ -450,6 +598,47 @@ def test_every_family_reports_its_architecture(monkeypatch: pytest.MonkeyPatch, 
 
     assert lines[0].startswith(f"{PAGE_MODEL}: {family} schema 1, ")
     assert lines[4:-1] == expected
+
+
+def test_newer_families_normalize_their_payload_details(monkeypatch: pytest.MonkeyPatch):
+    _install_fake_runtime(monkeypatch, info=_fake_info(family="esrgan"))
+    assert read_ummodel("/models/page.ummodel").details == EsrganDetails(
+        shuffle_factor=1,
+        num_blocks=23,
+        num_filters=64,
+        growth_channels=32,
+        upsample_stages=2,
+        flags=0,
+        weight_bytes=16000,
+    )
+
+    _install_fake_runtime(monkeypatch, info=_fake_info(family="dat2"))
+    assert read_ummodel("/models/page.ummodel").details == Dat2Details(
+        embed_dim=180,
+        residual_groups=6,
+        depth=6,
+        heads=6,
+        split_h=8,
+        split_w=32,
+        hidden_channels=128,
+        feature_channels=64,
+        weight_bytes=12000,
+    )
+
+    _install_fake_runtime(monkeypatch, info=_fake_info(family="span"))
+    assert read_ummodel("/models/page.ummodel").details == SpanDetails(blocks=6, weight_bytes=5000)
+
+    _install_fake_runtime(monkeypatch, info=_fake_info(family="fdat"))
+    assert read_ummodel("/models/page.ummodel").details == FdatDetails(
+        unshuffle=2,
+        embed_dim=108,
+        heads=4,
+        groups=3,
+        depth=2,
+        ffn_dim=216,
+        aim_dim=108,
+        weight_bytes=9500,
+    )
 
 
 def test_smosr_and_figsr_normalize_their_payload_details(monkeypatch: pytest.MonkeyPatch):
@@ -510,19 +699,18 @@ def test_an_unreadable_payload_still_reports_the_container(monkeypatch: pytest.M
 
 
 def _no_torch(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nmanga.ml.umzi._load_torch_cuda_libraries", lambda: None)
+    monkeypatch.setattr("nmanga.ml.pgrt._load_torch_cuda_libraries", lambda: None)
 
 
-def test_a_session_opens_with_the_family_switches_and_the_requested_precision(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+def test_a_session_opens_with_the_family_switches_and_backend(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     _install_fake_runtime(monkeypatch)
     _no_torch(monkeypatch)
-    cache_dir = tmp_path / "umzi-cache"
+    cache_dir = tmp_path / "pgrt-cache"
 
-    session = create_umzi_session(
+    session = create_pgrt_session(
         "/models/page.ummodel",
         family="gaterv3",
+        backend="cuda",
         device_id=1,
         precision="fp16",
         cache_dir=cache_dir,
@@ -533,22 +721,45 @@ def test_a_session_opens_with_the_family_switches_and_the_requested_precision(
     assert isinstance(session, FakeSession)
     assert session.model_path == Path("/models/page.ummodel")
     assert session.options.kwargs == {
+        "backend": "cuda",
         "precision": "fp16",
         "device_id": 1,
         "cache_dir": cache_dir,
         "enable_cuda_graph": False,
-        "kernel_options": {"fuse_gate_pool": 0, "tune_projections": 1, "fuse_silu": 1},
+        "dll_dirs": [],
+        "kernel_options": {
+            "fuse_gate_pool": 0,
+            "tune_projections": 1,
+            "fuse_silu": 1,
+            "fp16_conv_accum": 1,
+        },
     }
+
+
+def test_a_vulkan_session_reports_fp32_inputs_even_under_fp16(monkeypatch: pytest.MonkeyPatch):
+    _install_fake_runtime(monkeypatch)
+    _no_torch(monkeypatch)
+
+    session = create_pgrt_session(
+        "/models/page.ummodel",
+        family="gaterv3",
+        backend="vulkan",
+        precision="fp16",
+    )
+
+    assert session.options.kwargs["backend"] == "vulkan"  # type: ignore[attr-defined]
+    assert session.options.kwargs["kernel_options"] == {}  # type: ignore[attr-defined]
+    assert session_uses_fp32_inputs(session, precision="fp16") is True
 
 
 def test_a_session_can_disable_the_plan_cache(monkeypatch: pytest.MonkeyPatch):
     _install_fake_runtime(monkeypatch)
     _no_torch(monkeypatch)
 
-    session = create_umzi_session("/models/page.ummodel", family="moesr", cache_dir=None)
+    session = create_pgrt_session("/models/page.ummodel", family="moesr", backend="cuda", cache_dir=None)
 
-    assert session.options.kwargs["cache_dir"] is None
-    assert session.options.kwargs["kernel_options"] == {"fused_gate": 1}
+    assert session.options.kwargs["cache_dir"] is None  # type: ignore[attr-defined]
+    assert session.options.kwargs["kernel_options"] == {"fused_gate": 1}  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(
@@ -557,8 +768,12 @@ def test_a_session_can_disable_the_plan_cache(monkeypatch: pytest.MonkeyPatch):
         ("smosr", "fp16", {"tune_convolutions": 1, "fuse_silu": 1}),
         ("smosr", "mixed", {"tune_convolutions": 1, "fuse_silu": 1}),
         ("smosr", "fp32", {}),
-        ("figsr", "fp16", {"tune_convolutions": 1, "fuse_expand_gate": 1}),
-        ("figsr", "mixed", {"tune_convolutions": 1, "fuse_row_gate": 1, "fuse_expand_gate": 1}),
+        ("figsr", "fp16", {"tune_convolutions": 1, "fuse_expand_gate": 1, "fuse_spatial_branch": 1}),
+        (
+            "figsr",
+            "mixed",
+            {"tune_convolutions": 1, "fuse_row_gate": 1, "fuse_expand_gate": 1, "fuse_spatial_branch": 1},
+        ),
         ("figsr", "fp32", {"tune_convolutions": 1, "fp32_nchw": 1}),
     ],
 )
@@ -571,10 +786,10 @@ def test_a_session_picks_precision_scoped_recommended_options(
     _install_fake_runtime(monkeypatch, info=_fake_info(family=family))
     _no_torch(monkeypatch)
 
-    session = create_umzi_session("/models/page.ummodel", family=family, precision=precision)
+    session = create_pgrt_session("/models/page.ummodel", family=family, backend="cuda", precision=precision)
 
-    assert session.options.kwargs["precision"] == precision
-    assert session.options.kwargs["kernel_options"] == expected_options
+    assert session.options.kwargs["precision"] == precision  # type: ignore[attr-defined]
+    assert session.options.kwargs["kernel_options"] == expected_options  # type: ignore[attr-defined]
 
 
 # --------------------------------------------------------------------------------------
@@ -643,7 +858,7 @@ def test_the_session_pool_estimates_through_a_pooled_session(monkeypatch: pytest
     _install_fake_runtime(monkeypatch)
     _no_torch(monkeypatch)
 
-    with UmziSessionPool("/models/page.ummodel", family="mosr") as pool:
+    with PgrtSessionPool("/models/page.ummodel", family="mosr") as pool:
         fitted = fit_native_tile_size(
             pool,
             2480,
@@ -659,63 +874,84 @@ def test_the_session_pool_estimates_through_a_pooled_session(monkeypatch: pytest
 
 
 # --------------------------------------------------------------------------------------
-# Export
-# --------------------------------------------------------------------------------------
-
-
-def test_exporting_without_the_exporter_extra_says_how_to_add_it(monkeypatch: pytest.MonkeyPatch):
-    _install_fake_runtime(monkeypatch)
-    monkeypatch.setitem(sys.modules, "umzi_native.exporter", None)
-
-    with pytest.raises(ImportError, match=r"umzi-native\[exporter\]"):
-        export_ummodel("model.safetensors", "model.ummodel")
-
-
-def test_exporting_returns_the_written_package(monkeypatch: pytest.MonkeyPatch):
-    info = _fake_info(family="gaterv2")
-    _install_fake_runtime(monkeypatch, info=info)
-    exporter = types.ModuleType("umzi_native.exporter")
-    exporter.export_model = lambda checkpoint, output, kernel=None: info  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "umzi_native.exporter", exporter)
-
-    package = export_ummodel("model.safetensors", "model.ummodel", kernel="gaterv2")
-
-    assert package.family == "gaterv2"
-    assert package.path == Path("/models/page.ummodel")
-
-
-# --------------------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------------------
 
 
+def test_backends_command_lists_providers_and_devices(monkeypatch: pytest.MonkeyPatch):
+    from nmanga.cli.pgrt import pgrt_group
+
+    _install_fake_runtime(monkeypatch)
+    result = CliRunner().invoke(pgrt_group, ["backends"])
+
+    assert result.exit_code == 0
+    assert "CUDA" in result.output
+    assert "Vulkan" in result.output
+    assert "Fake GPU" in result.output
+
+
+def test_backends_raw_prints_preloaded_libraries(monkeypatch: pytest.MonkeyPatch):
+    from nmanga.cli.pgrt import pgrt_group
+
+    _install_fake_runtime(monkeypatch, providers=["vulkan"], compiled=["vulkan"])
+    result = CliRunner().invoke(pgrt_group, ["backends", "--raw"])
+
+    assert result.exit_code == 0
+    assert "Preloaded libraries:" in result.output
+    assert "cublas64_13.dll: ok" in result.output
+    assert "Fake GPU" in result.output
+
+
+def test_backends_raw_handles_probe_errors(monkeypatch: pytest.MonkeyPatch):
+    from nmanga.cli.pgrt import pgrt_group
+
+    _install_fake_runtime(monkeypatch, providers=[], compiled=["vulkan"])
+    monkeypatch.setattr(
+        sys.modules["pemulih_gambar"],
+        "vulkan_devices",
+        lambda: (_ for _ in ()).throw(RuntimeError("no vulkan")),
+    )
+    result = CliRunner().invoke(pgrt_group, ["backends", "--raw"])
+
+    assert result.exit_code == 0
+    assert "Vulkan device probe failed: no vulkan" in result.output
+
+
+def test_umzi_alias_invokes_pgrt_group(monkeypatch: pytest.MonkeyPatch):
+    from nmanga.cmd import main
+
+    _install_fake_runtime(monkeypatch, providers=["vulkan"], compiled=["vulkan"])
+    result = CliRunner().invoke(main, ["umzi", "backends"])
+
+    assert result.exit_code == 0
+    assert "Fake GPU" in result.output
+
+
 def test_peek_fails_on_an_unsupported_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    from nmanga.cli.umzi import umzi_group
+    from nmanga.cli.pgrt import pgrt_group
 
     model = tmp_path / "page.ummodel"
     model.write_bytes(b"not a package")
     _install_fake_runtime(monkeypatch, info=_fake_info(family=None, problems=("unknown kernel family 9",)))
 
-    peek = umzi_group.commands["peek"].callback
+    peek = pgrt_group.commands["peek"].callback
 
     assert peek((model,)) == 1
 
 
 def test_peek_accepts_a_folder_of_packages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    from nmanga.cli.umzi import umzi_group
+    from nmanga.cli.pgrt import pgrt_group
 
     (tmp_path / "page.ummodel").write_bytes(b"package")
     _install_fake_runtime(monkeypatch)
 
-    peek = umzi_group.commands["peek"].callback
+    peek = pgrt_group.commands["peek"].callback
 
     assert peek((tmp_path,)) == 0
 
 
 def test_infer_rejects_a_model_that_is_not_a_ummodel(tmp_path: Path):
-    from click.testing import CliRunner
-
-    from nmanga.cli.umzi import umzi_group
+    from nmanga.cli.pgrt import pgrt_group
 
     (tmp_path / "in").mkdir()
     model = tmp_path / "model.onnx"
@@ -723,18 +959,16 @@ def test_infer_rejects_a_model_that_is_not_a_ummodel(tmp_path: Path):
     out = tmp_path / "out"
 
     result = CliRunner().invoke(
-        umzi_group,
+        pgrt_group,
         ["infer", str(tmp_path / "in"), "-o", str(out), "-m", str(model)],
     )
 
     assert result.exit_code == 2
-    assert "nmanga umzi to-ummodel" in result.output
+    assert "pemulih-gambar-cli export" in result.output
 
 
 def test_infer_refuses_a_layout_or_flag_its_tiler_cannot_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    from click.testing import CliRunner
-
-    from nmanga.cli.umzi import umzi_group
+    from nmanga.cli.pgrt import pgrt_group
 
     (tmp_path / "in").mkdir()
     model = tmp_path / "page.ummodel"
@@ -742,8 +976,8 @@ def test_infer_refuses_a_layout_or_flag_its_tiler_cannot_run(monkeypatch: pytest
     _install_fake_runtime(monkeypatch)
     common = ["infer", str(tmp_path / "in"), "-o", str(tmp_path / "out"), "-m", str(model)]
 
-    default_layout = CliRunner().invoke(umzi_group, [*common, "--tta"])
-    fitted_tta = CliRunner().invoke(umzi_group, [*common, "--tta", "-tm", "fixed", "--fit-vram"])
+    default_layout = CliRunner().invoke(pgrt_group, [*common, "--tta"])
+    fitted_tta = CliRunner().invoke(pgrt_group, [*common, "--tta", "-tm", "fixed", "--fit-vram"])
 
     assert default_layout.exit_code == 2
     assert "shared CPU tiler" in default_layout.output
@@ -755,7 +989,6 @@ def test_infer_refuses_a_layout_or_flag_its_tiler_cannot_run(monkeypatch: pytest
 # The shared tiler
 # --------------------------------------------------------------------------------------
 
-# How `umzi_native.TensorInfo` names a dynamic dimension.
 DYNAMIC_SHAPE = ("batch", "channels", "height", "width")
 
 
@@ -782,7 +1015,7 @@ class _IdentityTilerSession:
 
 
 def test_the_shared_tiler_runs_a_native_session():
-    """The ONNX tiler only needs the surface `umzi_native.InferenceSession` offers."""
+    """The ONNX tiler only needs the surface `pemulih_gambar.InferenceSession` offers."""
     import gambaran
 
     from nmanga.ml.onnx_backend import denoise_single_image_with_overlap

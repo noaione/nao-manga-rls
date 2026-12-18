@@ -514,10 +514,7 @@ threads = click.option(
     type=POSITIVE_INT,
     default=CPU_THREADS,
     show_default=True,
-    help=(
-        "How many pages to process at once: worker threads for the Pillow paths, open PNG "
-        "write requests for the VapourSynth ones"
-    ),
+    help="How many pages to process at once",
     panel="Performance Options",
 )
 threads_alt = click.option(
@@ -527,20 +524,7 @@ threads_alt = click.option(
     type=POSITIVE_INT,
     default=CPU_THREADS,
     show_default=True,
-    help=(
-        "How many pages to process at once: worker threads for the Pillow paths, open PNG "
-        "write requests for the VapourSynth ones"
-    ),
-    panel="Performance Options",
-)
-prefetch = click.option(
-    "-p",
-    "--prefetch",
-    "prefetch",
-    type=ZERO_POSITIVE_INT,
-    default=16,
-    show_default=True,
-    help="How many VapourSynth frames to decode ahead of the one being processed, 0 disables it",
+    help="How many pages to process at once",
     panel="Performance Options",
 )
 

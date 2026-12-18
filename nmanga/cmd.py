@@ -39,7 +39,7 @@ from rich.box import MINIMAL_HEAVY_HEAD
 from ._metadata import __author__, __name__, __version__
 from .cli.archive import pack_releases, pack_releases_comment_archive, pack_releases_epub_mode
 from .cli.auto_split import auto_split
-from .cli.autolevel import analyze_level, autolevel2, autolevel3, force_gray
+from .cli.autolevel import analyze_level, autolevel2, force_gray
 from .cli.base import NMangaCommandHandler
 from .cli.calc import calc_group
 from .cli.config import cli_config
@@ -54,14 +54,14 @@ from .cli.merge_chapters import merge_chapters
 from .cli.orchestrator import orchestractor
 from .cli.ort import ort_group
 from .cli.pdf_stuff import pdf_group
-from .cli.posterize import analyze_shades, auto_posterize, posterize2, posterize_simple
+from .cli.pgrt import pgrt_group
+from .cli.posterize import analyze_shades, auto_posterize, posterize_simple
 from .cli.releases import prepare_releases, prepare_releases_chapter
 from .cli.renamer import shift_renamer
 from .cli.rescaler import rescale2, rescale_image
 from .cli.spreads_manager import spreads
 from .cli.timewizard import timewizard_modify
 from .cli.torch import torch_group
-from .cli.umzi import umzi_group
 from .term import detect_shell, get_console
 from .term.shell import (
     install_completion_for_bash,
@@ -174,12 +174,12 @@ signal.signal(signal.SIGTERM, exit_143)
 @click.command_panel(
     name="Auto Processing",
     help="Commands for automatically analyzing and processing images",
-    commands=["orchestra", "autolevel2", "autolevel3", "autoposterize"],
+    commands=["orchestra", "autolevel2", "autoposterize"],
 )
 @click.command_panel(
     name="ML Processing",
     help="Commands for processing images using Machine Learning models",
-    commands=["ort", "torch", "umzi"],
+    commands=["ort", "torch", "pgrt"],
 )
 @click.command_panel(
     name="Archive Processing",
@@ -219,7 +219,6 @@ signal.signal(signal.SIGTERM, exit_143)
     commands=[
         "forcegray",
         "posterize",
-        "posterize2",
         "rescale",
         "rescale2",
         "jpegify",
@@ -319,16 +318,14 @@ main.add_command(image_jxlify)
 main.add_command(image_mixmatch)
 main.add_command(timewizard_modify)
 main.add_command(autolevel2)
-main.add_command(autolevel3)
 main.add_command(force_gray)
 main.add_command(analyze_level)
 main.add_command(posterize_simple)
-main.add_command(posterize2)
 main.add_command(auto_posterize)
 main.add_command(analyze_shades)
 main.add_command(ort_group)
 main.add_command(torch_group)
-main.add_command(umzi_group)
+main.add_command(pgrt_group, aliases=["umzi"])
 main.add_command(shift_renamer)
 main.add_command(orchestractor)
 main.add_command(lookup_group)
