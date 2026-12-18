@@ -787,6 +787,33 @@ def test_macos_vulkan_loader_dirs_are_resolved_and_preloaded(monkeypatch: pytest
     assert seen_paths and str(sdk_lib) in (seen_paths[0] or [])
 
 
+def test_macos_icd_deduplication_suppresses_duplicate_moltenvk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    import json
+
+    from nmanga.ml.pgrt import _dedupe_macos_vulkan_icds
+
+    icd_a = tmp_path / "local" / "icd.d"
+    icd_b = tmp_path / "homebrew" / "icd.d"
+    icd_a.mkdir(parents=True)
+    icd_b.mkdir(parents=True)
+
+    (icd_a / "MoltenVK_icd.json").write_text(json.dumps({"ICD": {"library_path": "../../../lib/libMoltenVK.dylib"}}))
+    (icd_a / "libkosmickrisp_icd.json").write_text(
+        json.dumps({"ICD": {"library_path": "../../../lib/libvulkan_kosmickrisp.dylib"}})
+    )
+    (icd_b / "MoltenVK_icd.json").write_text(json.dumps({"ICD": {"library_path": "../../../lib/libMoltenVK.dylib"}}))
+
+    monkeypatch.setattr("nmanga.ml.pgrt.sys.platform", "darwin")
+    monkeypatch.delenv("VK_DRIVER_FILES", raising=False)
+    monkeypatch.delenv("VK_ICD_FILENAMES", raising=False)
+    monkeypatch.delenv("VK_ADD_DRIVER_FILES", raising=False)
+
+    joined = _dedupe_macos_vulkan_icds([icd_a, icd_b])
+    assert joined is not None
+    parts = joined.split(":")
+    assert parts == [str(icd_a / "MoltenVK_icd.json"), str(icd_a / "libkosmickrisp_icd.json")]
+
+
 def test_non_macos_library_dirs_stay_explicit(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("nmanga.ml.pgrt.sys.platform", "linux")
     assert resolve_pgrt_library_dirs() == []

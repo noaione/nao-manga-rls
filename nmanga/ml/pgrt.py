@@ -29,6 +29,7 @@ SOFTWARE.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import sys
 from collections import OrderedDict
@@ -815,8 +816,65 @@ def _macos_vulkan_library_dirs() -> list[Path]:
     vulkan_sdk = os.environ.get("VULKAN_SDK")
     if vulkan_sdk:
         candidates.append(Path(vulkan_sdk) / "lib")
-    candidates.extend((Path("/opt/homebrew/lib"), Path("/usr/local/lib")))
+    # Prefer the Vulkan SDK loader before Homebrew so MoltenVK is loaded once without duplicates.
+    candidates.extend((Path("/usr/local/lib"), Path("/opt/homebrew/lib")))
     return [path for path in candidates if (path / "libvulkan.dylib").is_file()]
+
+
+def _macos_vulkan_icd_dirs() -> list[Path]:
+    """Standard macOS directories where Vulkan ICD JSON manifests live."""
+    if sys.platform != "darwin":
+        return []
+    candidates: list[Path] = []
+    vulkan_sdk = os.environ.get("VULKAN_SDK")
+    if vulkan_sdk:
+        candidates.append(Path(vulkan_sdk) / "share" / "vulkan" / "icd.d")
+    candidates.extend((
+        Path("/usr/local/share/vulkan/icd.d"),
+        Path("/usr/local/etc/vulkan/icd.d"),
+        Path("/opt/homebrew/etc/vulkan/icd.d"),
+        Path("/opt/homebrew/share/vulkan/icd.d"),
+    ))
+    return [path for path in candidates if path.is_dir()]
+
+
+def _dedupe_macos_vulkan_icds(icd_dirs: Sequence[Path] | None = None) -> str | None:
+    """
+    Set `VK_DRIVER_FILES` when multiple macOS ICD manifests point at the same driver dylib.
+
+    Homebrew's `vulkan-loader` scans both `/opt/homebrew` and `/usr/local`, loading two copies of
+    `libMoltenVK.dylib` into one process (`objc: Class MVKBlockObserver is implemented in both`).
+    """
+    if sys.platform != "darwin":
+        return None
+    if any(os.environ.get(var) for var in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES")):
+        return None
+
+    selected: list[Path] = []
+    seen_libs: set[str] = set()
+    had_duplicate = False
+    for directory in icd_dirs if icd_dirs is not None else _macos_vulkan_icd_dirs():
+        for manifest in sorted(directory.glob("*.json")):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            icd = data.get("ICD") if isinstance(data, dict) else None
+            lib_raw = icd.get("library_path") if isinstance(icd, dict) else None
+            if not isinstance(lib_raw, str) or not lib_raw:
+                continue
+            lib_name = Path(lib_raw).name
+            if lib_name in seen_libs:
+                had_duplicate = True
+                continue
+            seen_libs.add(lib_name)
+            selected.append(manifest)
+
+    if not had_duplicate or not selected:
+        return None
+    joined = ":".join(str(path) for path in selected)
+    os.environ["VK_DRIVER_FILES"] = joined
+    return joined
 
 
 def resolve_pgrt_library_dirs(dll_dirs: Sequence[str | Path] = ()) -> list[Path]:
@@ -824,7 +882,7 @@ def resolve_pgrt_library_dirs(dll_dirs: Sequence[str | Path] = ()) -> list[Path]
     Combine explicit library directories with macOS Vulkan loader search paths.
 
     Windows and Linux drivers install the Vulkan loader onto standard OS library paths; macOS does
-    not, so Python processes need `$VULKAN_SDK/lib`, `/opt/homebrew/lib`, and `/usr/local/lib` passed
+    not, so Python processes need `$VULKAN_SDK/lib`, `/usr/local/lib`, and `/opt/homebrew/lib` passed
     to `pemulih_gambar.preload_dll_libraries`.
 
     :param dll_dirs: User-supplied directories to check first
@@ -856,6 +914,9 @@ def preload_pgrt_libraries(dll_dirs: Sequence[str | Path] = ()) -> dict[str, str
     if not callable(preload):
         return {}
     resolved = resolve_pgrt_library_dirs(dll_dirs)
+    loader_dir = next((path for path in resolved if (path / "libvulkan.dylib").is_file()), None)
+    if sys.platform == "darwin" and (loader_dir is None or str(loader_dir).startswith("/opt/homebrew")):
+        _dedupe_macos_vulkan_icds()
     return dict(preload(paths=[str(path) for path in resolved] if resolved else None))
 
 
