@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Nothing yet!
+
+## [0.35.0] (2026-12-18)
+
 **New Features**
 - `nmanga pgrt` (aliased as `nmanga umzi`) - Replace `umzi-native` with `pemulih-gambar-rt` (0.2.1+), adding CUDA, AMD HIP and Vulkan backends across Linux, Windows and macOS, native Rust `.ummodel` export in `to-ummodel`, and the `esrgan`, `dat2`, `span` and `fdat` `.ummodel` families
 - `nmanga pgrt backends` - Inspect compiled/available `pemulih-gambar-rt` providers, `auto` fallback order and detected Vulkan/HIP devices
