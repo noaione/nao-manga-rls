@@ -30,9 +30,9 @@ dependencies = [
     "rich-click==1.9.9",
     "inquirer==3.4.1",
     # Images
-    "gambaran==0.0.2",
-    "lukisan==0.0.7",
-    "goresan==0.0.3",
+    "gambaran==0.0.3",
+    "lukisan==0.0.8",
+    "goresan==0.0.4",
     "prasasti-gambar==0.0.2",
     # Archive and files
     "ftfy==6.3.1",
@@ -44,7 +44,7 @@ dependencies = [
     "defusedxml==0.7.1",
     "beautifulsoup4>=4.15.0",
     # PDF
-    "pikepdf==10.18.4",
+    "pikepdf==10.18.5",
     # Numbers
     "numpy>=2.5.5",
     # Config+validation
@@ -56,7 +56,7 @@ dependencies = [
 dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "pyrefly==1.5.3",
     "types-defusedxml==0.7.0.20260504"
 ]
@@ -74,8 +74,8 @@ denoiser = [
     "triton==3.9.0; sys_platform == 'linux'",
     "triton-windows==3.9.0.post30; sys_platform == 'win32'",
     "windowsml==2.5.96; sys_platform == 'win32'",
-    # Umzi native, used on some of the model
-    "umzi-native>=0.0.10; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')"
+    # pgrt, native runtime used on some of the model
+    "pemulih-gambar-rt>=0.2.0",
 ]
 denoiser-ort = [
     # The stock ONNX Runtime wheel: CoreML on macOS, a CPU provider everywhere else. This is the
@@ -102,12 +102,6 @@ denoiser-wgpu = [
 denoiser-mlx = [
     # Apple Silicon MLX plugin EP (macOS 14+) on top of denoiser-ort.
     "onnxruntime-ep-mlx==0.31.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
-]
-vapoursynth = [
-    "vapoursynth==82",
-    "vapoursynth-imageseqs==0.4.2",
-    "vapoursynth-nimages==0.4.0",
-    "vsrepo"
 ]
 epub-render = ["playwright~=1.66.0"]
 
@@ -147,7 +141,7 @@ conflicts = [
     [{ extra = "denoiser-nvidia" }, { extra = "denoiser-ort" }],
     [{ extra = "denoiser-nvidia" }, { extra = "denoiser-mlx" }],
 ]
-no-build-package = ["umzi-native"]
+no-build-package = ["pemulih-gambar-rt", "goresan", "gambaran", "lukisan"]
 
 [tool.uv.sources]
 # Only the NVIDIA extra switches the torch wheel: an extra gated source has to be declared by that
@@ -161,8 +155,7 @@ gambaran = { index = "serikat-pypi" }
 lukisan = { index = "serikat-pypi" }
 goresan = { index = "serikat-pypi" }
 prasasti-gambar = { index = "serikat-pypi" }
-umzi-native = { index = "serikat-pypi" }
-vapoursynth-nimages = { index = "serikat-pypi" }
+pemulih-gambar-rt = { index = "serikat-pypi" }
 
 [[tool.uv.index]]
 name = "pytorch-cu132"
