@@ -75,7 +75,7 @@ denoiser = [
     "triton-windows==3.9.0.post30; sys_platform == 'win32'",
     "windowsml==2.5.96; sys_platform == 'win32'",
     # pgrt, native runtime used on some of the model
-    "pemulih-gambar-rt>=0.2.0",
+    "pemulih-gambar-rt>=0.2.1",
 ]
 denoiser-ort = [
     # The stock ONNX Runtime wheel: CoreML on macOS, a CPU provider everywhere else. This is the

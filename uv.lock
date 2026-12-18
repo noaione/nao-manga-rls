@@ -910,7 +910,7 @@ requires-dist = [
     { name = "onnxruntime-ep-webgpu", marker = "extra == 'denoiser-wgpu'", specifier = "==0.5.0" },
     { name = "onnxruntime-gpu", marker = "(sys_platform == 'linux' and extra == 'denoiser-nvidia') or (sys_platform == 'win32' and extra == 'denoiser-nvidia')", specifier = "~=1.31.1" },
     { name = "onnxscript", marker = "extra == 'denoiser'", specifier = ">=0.7.2" },
-    { name = "pemulih-gambar-rt", marker = "extra == 'denoiser'", specifier = ">=0.2.0", index = "https://pypi.serik.at/simple/" },
+    { name = "pemulih-gambar-rt", marker = "extra == 'denoiser'", specifier = ">=0.2.1", index = "https://pypi.serik.at/simple/" },
     { name = "pikepdf", specifier = "==10.18.5" },
     { name = "playwright", marker = "extra == 'epub-render'", specifier = "~=1.66.0" },
     { name = "prasasti-gambar", specifier = "==0.0.2", index = "https://pypi.serik.at/simple/" },
@@ -1311,15 +1311,15 @@ wheels = [
 
 [[package]]
 name = "pemulih-gambar-rt"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.serik.at/simple/" }
 dependencies = [
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://pypi.serik.at/files/4ef6fce09ec7d370b2861d3cd8e88de1cdc485f76c6da9528c9abe423c865d7d/pemulih_gambar_rt-0.2.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:4ef6fce09ec7d370b2861d3cd8e88de1cdc485f76c6da9528c9abe423c865d7d", size = 2807489 },
-    { url = "https://pypi.serik.at/files/6726f02687d3b1149f7d180fd570ac3870d6b810eed3e92668100aa8583d7747/pemulih_gambar_rt-0.2.0-cp312-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:6726f02687d3b1149f7d180fd570ac3870d6b810eed3e92668100aa8583d7747", size = 21809666 },
-    { url = "https://pypi.serik.at/files/7b3e70cac120efac5219cf2a9cb22300d5c68fdb2e53f5f5a961383e5a5e949d/pemulih_gambar_rt-0.2.0-cp312-abi3-win_amd64.whl", hash = "sha256:7b3e70cac120efac5219cf2a9cb22300d5c68fdb2e53f5f5a961383e5a5e949d", size = 21631039 },
+    { url = "https://pypi.serik.at/files/983367ae0988182def504b217be26c21fc7c1ad6605a41f59515f0f8ed87dcc1/pemulih_gambar_rt-0.2.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:983367ae0988182def504b217be26c21fc7c1ad6605a41f59515f0f8ed87dcc1", size = 3833485 },
+    { url = "https://pypi.serik.at/files/5202c8aed59dae29a88b22ee8a61920e41409708332547cd1c68bafe95581ef4/pemulih_gambar_rt-0.2.1-cp312-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:5202c8aed59dae29a88b22ee8a61920e41409708332547cd1c68bafe95581ef4", size = 23212526 },
+    { url = "https://pypi.serik.at/files/8f229589d4c0b9d70ad50b496934aac172a4bf07ecbd83f73fb20510a30fccbe/pemulih_gambar_rt-0.2.1-cp312-abi3-win_amd64.whl", hash = "sha256:8f229589d4c0b9d70ad50b496934aac172a4bf07ecbd83f73fb20510a30fccbe", size = 22787872 },
 ]
 
 [[package]]

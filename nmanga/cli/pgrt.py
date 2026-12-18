@@ -40,6 +40,8 @@ from ..ml.onnx_backend import denoise_single_image_with_overlap
 from ..ml.onnx_cache import get_data_dir
 from ..ml.pgrt import (
     PGRT_BACKENDS,
+    PGRT_CHECKPOINT_SUFFIXES,
+    PGRT_FAMILIES,
     PGRT_OVERLAP_METHODS,
     PGRT_PRECISIONS,
     PGRT_TILINGS,
@@ -51,6 +53,7 @@ from ..ml.pgrt import (
     PgrtTiling,
     create_pgrt_session,
     describe_package,
+    export_ummodel,
     fit_native_tile_size,
     get_pgrt,
     parse_kernel_options,
@@ -267,6 +270,78 @@ def peek(models: tuple[Path, ...]):
 
 
 @pgrt_group.command(
+    name="to-ummodel",
+    help="Pack safetensors or PyTorch checkpoints into `.ummodel` packages.",
+    cls=NMangaCommandHandler,
+)
+@options.path_or_archive(disable_archive=False, disable_folder=False)
+@click.option(
+    "-k",
+    "--kernel",
+    "kernel",
+    type=click.Choice(list(PGRT_FAMILIES)),
+    default=None,
+    help="Fail unless the checkpoint detects as this kernel family",
+)
+@click.option(
+    "-o",
+    "--output",
+    "output_dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Where to write the packages, defaults to each checkpoint's own folder",
+)
+@time_program
+def to_ummodel(path_or_archive: Path, kernel: str | None, output_dir: Path | None):
+    """Pack safetensors or PyTorch checkpoints into `.ummodel` packages."""
+
+    accepted = ", ".join(PGRT_CHECKPOINT_SUFFIXES)
+    candidates: list[Path] = []
+    if path_or_archive.is_file():
+        if path_or_archive.suffix.lower() not in PGRT_CHECKPOINT_SUFFIXES:
+            raise click.BadParameter(
+                f"{path_or_archive.name} is not one of: {accepted}",
+                param_hint="path_or_archive",
+            )
+        candidates.append(path_or_archive)
+    else:
+        candidates.extend(
+            sorted(
+                file
+                for file in path_or_archive.iterdir()
+                if file.is_file() and file.suffix.lower() in PGRT_CHECKPOINT_SUFFIXES
+            )
+        )
+
+    if not candidates:
+        raise click.ClickException(f"No {accepted} checkpoints found in {path_or_archive}.")
+
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    failed = False
+    for checkpoint in candidates:
+        destination = (output_dir or checkpoint.parent) / f"{checkpoint.stem}.ummodel"
+        if destination.exists():
+            console.info(f"{destination.name} already exists, skipping.")
+            continue
+
+        console.info(f"Packing {checkpoint.name} into {destination.name}...")
+        try:
+            info = export_ummodel(checkpoint, destination, kernel=kernel)
+        except ImportError as exc:
+            raise click.ClickException(str(exc)) from exc
+        except (OSError, RuntimeError, ValueError) as exc:
+            console.error(f"{checkpoint.name}: {exc}")
+            failed = True
+            continue
+
+        _print_package(info)
+
+    return 1 if failed else 0
+
+
+@pgrt_group.command(
     name="infer",
     help="Denoise or upscale images by running a `.ummodel` package over them.",
     cls=NMangaCommandHandler,
@@ -466,8 +541,7 @@ def infer(
 
     if model_path.suffix.lower() != ".ummodel":
         raise click.BadParameter(
-            f"{model_path.name} is not a `.ummodel` package. "
-            "Export a checkpoint with `pemulih-gambar-cli export` first.",
+            f"{model_path.name} is not a `.ummodel` package. Pack it first with `nmanga pgrt to-ummodel`.",
             param_hint="model_path",
         )
 

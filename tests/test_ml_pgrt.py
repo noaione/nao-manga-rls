@@ -31,6 +31,7 @@ from nmanga.ml.pgrt import (
     build_kernel_options,
     create_pgrt_session,
     describe_package,
+    export_ummodel,
     fit_native_tile_size,
     get_pgrt,
     parse_kernel_options,
@@ -298,6 +299,7 @@ def _install_fake_runtime(
     ]
     module.hip_devices = lambda: []  # type: ignore[attr-defined]
     module.set_dll_dir = lambda path: None  # type: ignore[attr-defined]
+    module.export_model = lambda checkpoint, output, kernel=None: installed  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "pemulih_gambar", module)
     get_pgrt.cache_clear()
     return installed
@@ -965,6 +967,54 @@ def test_the_session_pool_estimates_through_a_pooled_session(monkeypatch: pytest
 
 
 # --------------------------------------------------------------------------------------
+# Export
+# --------------------------------------------------------------------------------------
+
+
+def test_exporting_requires_runtime_with_export_model(monkeypatch: pytest.MonkeyPatch):
+    _install_fake_runtime(monkeypatch)
+    monkeypatch.delattr(sys.modules["pemulih_gambar"], "export_model")
+
+    with pytest.raises(ImportError, match=r"pemulih-gambar-rt>=0\.2\.1"):
+        export_ummodel("model.safetensors", "model.ummodel")
+
+
+def test_exporting_returns_the_written_package(monkeypatch: pytest.MonkeyPatch):
+    info = _fake_info(family="gaterv2")
+    _install_fake_runtime(monkeypatch, info=info)
+    captured: list[tuple[Path, Path, str | None]] = []
+
+    def fake_export(checkpoint: Path, output: Path, kernel: str | None = None):
+        captured.append((checkpoint, output, kernel))
+        return info
+
+    monkeypatch.setattr(sys.modules["pemulih_gambar"], "export_model", fake_export)
+
+    package = export_ummodel("model.safetensors", "model.ummodel", kernel="gaterv2")
+
+    assert captured == [(Path("model.safetensors"), Path("model.ummodel"), "gaterv2")]
+    assert package.family == "gaterv2"
+    assert package.path == Path("/models/page.ummodel")
+
+
+def test_to_ummodel_cli_packs_checkpoint_into_output_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from nmanga.cli.pgrt import pgrt_group
+
+    ckpt = tmp_path / "model.safetensors"
+    ckpt.write_bytes(b"weights")
+    out_dir = tmp_path / "out"
+
+    info = _fake_info(family="span")
+    _install_fake_runtime(monkeypatch, info=info)
+    monkeypatch.setattr(sys.modules["pemulih_gambar"], "export_model", lambda c, o, kernel=None: info)
+
+    result = CliRunner().invoke(pgrt_group, ["to-ummodel", str(ckpt), "-o", str(out_dir), "-k", "span"])
+
+    assert result.exit_code == 0
+    assert "Packing model.safetensors into model.ummodel" in result.output
+
+
+# --------------------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------------------
 
@@ -1056,7 +1106,7 @@ def test_infer_rejects_a_model_that_is_not_a_ummodel(tmp_path: Path):
     )
 
     assert result.exit_code == 2
-    assert "pemulih-gambar-cli export" in result.output
+    assert "nmanga pgrt to-ummodel" in result.output
 
 
 def test_infer_refuses_a_layout_or_flag_its_tiler_cannot_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

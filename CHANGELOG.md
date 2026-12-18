@@ -3,7 +3,7 @@
 ## Unreleased
 
 **New Features**
-- `nmanga pgrt` (aliased as `nmanga umzi`) - Replace `umzi-native` with `pemulih-gambar-rt` (0.2.0+), adding CUDA, AMD HIP and Vulkan backends across Linux, Windows and macOS along with the `esrgan`, `dat2`, `span` and `fdat` `.ummodel` families
+- `nmanga pgrt` (aliased as `nmanga umzi`) - Replace `umzi-native` with `pemulih-gambar-rt` (0.2.1+), adding CUDA, AMD HIP and Vulkan backends across Linux, Windows and macOS, native Rust `.ummodel` export in `to-ummodel`, and the `esrgan`, `dat2`, `span` and `fdat` `.ummodel` families
 - `nmanga pgrt backends` - Inspect compiled/available `pemulih-gambar-rt` providers, `auto` fallback order and detected Vulkan/HIP devices
 - `nmanga pgrt infer` and orchestrator `denoise`/`upscale` actions - Add `-be`/`--backend` (`auto`, `cuda`, `hip`, `vulkan`) and `--dll-dir` selection, automatically using FP32 input tensors for Vulkan and HIP where needed
 - `nmanga lookup webp-quality`, `nmanga lookup avif-quality` and `nmanga lookup unsize` - Inspect WebP/AVIF quality parameters via `lukisan` 0.0.8 and estimate pre-downscale dimensions via `goresan` 0.0.4
@@ -13,7 +13,7 @@
 - `nmanga lookup colorama --gpu` - Switch GPU acceleration from VapourSynth to `goresan`'s Vulkan device for `.mclrpack` models
 - `nmanga lookup jpeg-quality` - Pass paths directly to `lukisan.estimate_jpeg_quality` so headers are read natively without buffering files into Python
 - `nmanga posterize` and orchestrator `posterize` - Run SSIMULACRA2 verification directly with `lukisan.ssimulacra2` instead of VapourSynth
-- **Breaking:** Remove VapourSynth support (`nmanga[vapoursynth]`, `autolevel3`, `posterize2`, `imops deblur2`, `lookup colorama -m vs-*`), `nmanga pgrt to-ummodel` (moved to `pemulih-gambar-cli export`), and removed orchestrator fields (`mode`/`prefetch`/`threads` on `color_detect`/`move_color`, `v3`/`cache_mb`/`prefetch` on `leveling`, and `cache_mb`/`prefetch`/`vapoursynth` on `posterize`, which fail schema validation under `extra="forbid"`)
+- **Breaking:** Remove VapourSynth support (`nmanga[vapoursynth]`, `autolevel3`, `posterize2`, `imops deblur2`, `lookup colorama -m vs-*`), and removed orchestrator fields (`mode`/`prefetch`/`threads` on `color_detect`/`move_color`, `v3`/`cache_mb`/`prefetch` on `leveling`, and `cache_mb`/`prefetch`/`vapoursynth` on `posterize`, which fail schema validation under `extra="forbid"`)
 
 ## [0.34.0] (2026-12-08)
 

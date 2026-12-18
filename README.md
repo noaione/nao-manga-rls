@@ -60,9 +60,9 @@ Which command needs what:
 - `nmanga ort backends` prints what the installed runtime can actually use
 - `nmanga torch infer` and `nmanga torch to-onnx` need only `denoiser`. They load the checkpoint with
   `resselt` and run it on PyTorch, so no execution provider is involved
-- `nmanga pgrt infer` and `nmanga pgrt peek` (aliased as `nmanga umzi`) run `.ummodel` packages on
-  the native `pemulih-gambar-rt` runtime over CUDA, AMD HIP or Vulkan; `nmanga pgrt backends` lists
-  what this machine can actually run. Model export moved to `pemulih-gambar-cli export`.
+- `nmanga pgrt infer`, `pgrt peek`, and `pgrt to-ummodel` (aliased as `nmanga umzi`) run and pack
+  `.ummodel` packages on the native `pemulih-gambar-rt` runtime over CUDA, AMD HIP, or Vulkan;
+  `nmanga pgrt backends` lists what this machine can actually run.
 
 Which extras combine:
 

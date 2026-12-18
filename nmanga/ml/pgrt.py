@@ -41,6 +41,7 @@ from typing import Any, Literal, Protocol, cast
 
 __all__ = (
     "PGRT_BACKENDS",
+    "PGRT_CHECKPOINT_SUFFIXES",
     "PGRT_FAMILIES",
     "PGRT_OVERLAP_METHODS",
     "PGRT_PRECISIONS",
@@ -68,6 +69,7 @@ __all__ = (
     "build_kernel_options",
     "create_pgrt_session",
     "describe_package",
+    "export_ummodel",
     "fit_native_tile_size",
     "get_pgrt",
     "parse_kernel_options",
@@ -119,6 +121,9 @@ PGRT_FAMILIES: tuple[str, ...] = (
     "fdat",
 )
 """The kernel families a `.ummodel` package can declare."""
+
+PGRT_CHECKPOINT_SUFFIXES: tuple[str, ...] = (".safetensors", ".pth", ".pt", ".ckpt")
+"""Every checkpoint format the exporter reads."""
 
 _RECOMMENDED_CUDA_KERNEL_OPTIONS: dict[str, dict[str, int]] = {
     # Every family spells its CUDA switches out instead of relying on runtime defaults so a
@@ -1313,3 +1318,30 @@ class PgrtSessionPool:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+def export_ummodel(
+    checkpoint: str | Path,
+    destination: str | Path,
+    *,
+    kernel: str | None = None,
+) -> PgrtPackageInfo:
+    """
+    Pack a SafeTensors or PyTorch checkpoint into a `.ummodel` package.
+
+    :param checkpoint: The `.safetensors`, `.pth`, `.pt`, or `.ckpt` state dictionary
+    :param destination: Where to write the package (`.ummodel`)
+    :param kernel: When given, fail unless the checkpoint detects as that family
+    :return: The normalized description of the written package
+    :raises ImportError: If `pemulih-gambar-rt>=0.2.1` is not installed
+    :raises ValueError: If the checkpoint has no native packer or mismatches `kernel`
+    """
+    pgrt = get_pgrt()
+    export_fn = getattr(pgrt, "export_model", None)
+    if not callable(export_fn):
+        raise ImportError(
+            "pemulih-gambar-rt>=0.2.1 is required for `.ummodel` export. "
+            "Upgrade it with `pip install -U pemulih-gambar-rt`."
+        )
+    info = export_fn(Path(checkpoint).expanduser(), Path(destination).expanduser(), kernel=kernel)
+    return _normalize_package(info)
