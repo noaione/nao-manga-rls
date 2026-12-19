@@ -91,8 +91,8 @@ def test_lookup_unsize(monkeypatch, tmp_path: Path):
     result = CliRunner().invoke(lookup_group, ["unsize", str(tmp_path), "-m", "sign", "--range", "8"])
 
     assert result.exit_code == 0
-    assert "Found 1 images (0 without downscale)" in result.output
-    assert "p01.png (16x24): width 12 (0.91), height 18 (0.87)" in result.output
+    assert "Found 1 upscaled image (0 at native size)" in result.output
+    assert "p01.png (16x24): 12x18 (width 0.91, height 0.87)" in result.output
     assert "14 (0.62)" not in result.output
 
 
@@ -118,20 +118,20 @@ def test_lookup_unsize_verbose_lists_all_candidates(monkeypatch, tmp_path: Path)
     assert "heights: 18 (0.87), 20 (0.61)" in result.output
 
 
-def test_lookup_unsize_without_detection(monkeypatch, tmp_path: Path):
+def test_lookup_unsize_rejects_native_size_false_positives(monkeypatch, tmp_path: Path):
     img = gambaran.new("L", (16, 24), 128)
     save_image(img, tmp_path / "p01.png", "png")
 
     fake_detection = SimpleNamespace(
-        widths=[SimpleNamespace(size=16, confidence=-1.0)],
-        heights=[SimpleNamespace(size=24, confidence=-1.0)],
+        widths=[SimpleNamespace(size=6, confidence=0.60), SimpleNamespace(size=1, confidence=0.59)],
+        heights=[SimpleNamespace(size=5, confidence=0.63), SimpleNamespace(size=2, confidence=0.62)],
     )
     monkeypatch.setattr("nmanga.cli.lookup.goresan_unsize.detect", lambda *a, **kw: fake_detection)
 
     result = CliRunner().invoke(lookup_group, ["unsize", str(tmp_path), "-m", "sign", "--range", "8"])
 
     assert result.exit_code == 0
-    assert "Found 0 images (1 without downscale)" in result.output
+    assert "No upscaled images detected in 1 image." in result.output
     assert "p01.png (16x24)" not in result.output
 
 

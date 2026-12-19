@@ -697,14 +697,46 @@ def lookup_avif_quality(
     )
 
 
-def _format_unsize_candidate(candidate: goresan_unsize.Resolution) -> str:
-    return f"{candidate.size} ({candidate.confidence:.2f})"
+_UNSIZE_MIN_SCALE = 0.1
+_UNSIZE_SCALE_TOLERANCE = 0.05
 
 
 def _format_unsize_candidates(candidates: Sequence[goresan_unsize.Resolution]) -> str:
     if not candidates:
         return "none"
-    return ", ".join(_format_unsize_candidate(candidate) for candidate in candidates)
+    return ", ".join(f"{candidate.size} ({candidate.confidence:.2f})" for candidate in candidates)
+
+
+def _find_unsize_estimate(
+    width: int,
+    height: int,
+    detection: goresan_unsize.Detection,
+) -> tuple[goresan_unsize.Resolution, goresan_unsize.Resolution] | None:
+    # An upscale keeps the aspect ratio, so both axes must imply the same scale factor.
+    # Dropping candidates under 10% also ignores unrealistic >10x upscales from page content.
+    width_cands = [
+        candidate
+        for candidate in detection.widths
+        if candidate.confidence >= 0 and candidate.size / width >= _UNSIZE_MIN_SCALE
+    ]
+    height_cands = [
+        candidate
+        for candidate in detection.heights
+        if candidate.confidence >= 0 and candidate.size / height >= _UNSIZE_MIN_SCALE
+    ]
+    best: tuple[float, goresan_unsize.Resolution, goresan_unsize.Resolution] | None = None
+    for width_cand in width_cands:
+        width_scale = width_cand.size / width
+        for height_cand in height_cands:
+            height_scale = height_cand.size / height
+            if abs(width_scale - height_scale) / max(width_scale, height_scale) > _UNSIZE_SCALE_TOLERANCE:
+                continue
+            score = (width_cand.confidence + height_cand.confidence) / 2
+            if best is None or score > best[0]:
+                best = (score, width_cand, height_cand)
+    if best is None:
+        return None
+    return best[1], best[2]
 
 
 @lookup_group.command(
@@ -782,20 +814,24 @@ def lookup_unsize(
         console.stop_progress(progress, f"Completed processing {path_real}")
         detected = []
         for img_path, width, height, detection in results:
-            width_cands = [r for r in detection.widths if r.confidence >= 0]
-            height_cands = [r for r in detection.heights if r.confidence >= 0]
-            if width_cands or height_cands:
-                detected.append((img_path, width, height, width_cands, height_cands))
+            estimate = _find_unsize_estimate(width, height, detection)
+            if estimate is not None:
+                detected.append((img_path, width, height, estimate, detection))
 
-        console.warning(f"Found {len(detected)} images ({len(results) - len(detected)} without downscale):")
-        for img_path, width, height, width_cands, height_cands in detected:
-            axes: list[str] = []
-            if width_cands:
-                axes.append(f"width {_format_unsize_candidate(width_cands[0])}")
-            if height_cands:
-                axes.append(f"height {_format_unsize_candidate(height_cands[0])}")
-            console.info(f"- {img_path.name} ({width}x{height}): {', '.join(axes)}")
+        if not detected:
+            label = "image" if len(results) == 1 else "images"
+            console.success(f"No upscaled images detected in {len(results)} {label}.")
+            continue
+        label = "image" if len(detected) == 1 else "images"
+        console.warning(f"Found {len(detected)} upscaled {label} ({len(results) - len(detected)} at native size):")
+        for img_path, width, height, (width_est, height_est), detection in detected:
+            console.info(
+                f"- {img_path.name} ({width}x{height}): {width_est.size}x{height_est.size} "
+                f"(width {width_est.confidence:.2f}, height {height_est.confidence:.2f})"
+            )
             if console.debugged:
+                width_cands = [r for r in detection.widths if r.confidence >= 0]
+                height_cands = [r for r in detection.heights if r.confidence >= 0]
                 console.log(f"    widths: {_format_unsize_candidates(width_cands)}")
                 console.log(f"    heights: {_format_unsize_candidates(height_cands)}")
 
