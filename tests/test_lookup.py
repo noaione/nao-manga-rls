@@ -10,6 +10,7 @@ import lukisan
 import numpy as np
 from click.testing import CliRunner
 
+from nmanga import term
 from nmanga.cli.lookup import lookup_group
 from nmanga.encoder import save_image
 
@@ -74,15 +75,64 @@ def test_lookup_unsize(monkeypatch, tmp_path: Path):
     save_image(img, tmp_path / "p01.png", "png")
 
     fake_detection = SimpleNamespace(
-        widths=[SimpleNamespace(size=12, confidence=0.91), SimpleNamespace(size=16, confidence=-1.0)],
-        heights=[SimpleNamespace(size=18, confidence=0.87), SimpleNamespace(size=24, confidence=-1.0)],
+        widths=[
+            SimpleNamespace(size=12, confidence=0.91),
+            SimpleNamespace(size=14, confidence=0.62),
+            SimpleNamespace(size=16, confidence=-1.0),
+        ],
+        heights=[
+            SimpleNamespace(size=18, confidence=0.87),
+            SimpleNamespace(size=20, confidence=0.61),
+            SimpleNamespace(size=24, confidence=-1.0),
+        ],
     )
     monkeypatch.setattr("nmanga.cli.lookup.goresan_unsize.detect", lambda *a, **kw: fake_detection)
 
     result = CliRunner().invoke(lookup_group, ["unsize", str(tmp_path), "-m", "sign", "--range", "8"])
 
     assert result.exit_code == 0
-    assert "p01.png (16x24): widths [12 (0.91)], heights [18 (0.87)]" in result.output
+    assert "Found 1 images (0 without downscale)" in result.output
+    assert "p01.png (16x24): width 12 (0.91), height 18 (0.87)" in result.output
+    assert "14 (0.62)" not in result.output
+
+
+def test_lookup_unsize_verbose_lists_all_candidates(monkeypatch, tmp_path: Path):
+    img = gambaran.new("L", (16, 24), 128)
+    save_image(img, tmp_path / "p01.png", "png")
+
+    fake_detection = SimpleNamespace(
+        widths=[SimpleNamespace(size=12, confidence=0.91), SimpleNamespace(size=14, confidence=0.62)],
+        heights=[SimpleNamespace(size=18, confidence=0.87), SimpleNamespace(size=20, confidence=0.61)],
+    )
+    monkeypatch.setattr("nmanga.cli.lookup.goresan_unsize.detect", lambda *a, **kw: fake_detection)
+
+    lookup_console = term.get_console()
+    lookup_console.enable_debug()
+    try:
+        result = CliRunner().invoke(lookup_group, ["unsize", str(tmp_path), "-m", "sign", "--range", "8"])
+    finally:
+        lookup_console.disable_debug()
+
+    assert result.exit_code == 0
+    assert "widths: 12 (0.91), 14 (0.62)" in result.output
+    assert "heights: 18 (0.87), 20 (0.61)" in result.output
+
+
+def test_lookup_unsize_without_detection(monkeypatch, tmp_path: Path):
+    img = gambaran.new("L", (16, 24), 128)
+    save_image(img, tmp_path / "p01.png", "png")
+
+    fake_detection = SimpleNamespace(
+        widths=[SimpleNamespace(size=16, confidence=-1.0)],
+        heights=[SimpleNamespace(size=24, confidence=-1.0)],
+    )
+    monkeypatch.setattr("nmanga.cli.lookup.goresan_unsize.detect", lambda *a, **kw: fake_detection)
+
+    result = CliRunner().invoke(lookup_group, ["unsize", str(tmp_path), "-m", "sign", "--range", "8"])
+
+    assert result.exit_code == 0
+    assert "Found 0 images (1 without downscale)" in result.output
+    assert "p01.png (16x24)" not in result.output
 
 
 def test_colorama_gpu_requires_mclrpack_model(tmp_path: Path):

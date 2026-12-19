@@ -697,6 +697,16 @@ def lookup_avif_quality(
     )
 
 
+def _format_unsize_candidate(candidate: goresan_unsize.Resolution) -> str:
+    return f"{candidate.size} ({candidate.confidence:.2f})"
+
+
+def _format_unsize_candidates(candidates: Sequence[goresan_unsize.Resolution]) -> str:
+    if not candidates:
+        return "none"
+    return ", ".join(_format_unsize_candidate(candidate) for candidate in candidates)
+
+
 @lookup_group.command(
     name="unsize",
     help="Estimate pre-downscale resolutions for images inside a folder",
@@ -770,15 +780,24 @@ def lookup_unsize(
             progress.update(task_collect, advance=1)
 
         console.stop_progress(progress, f"Completed processing {path_real}")
+        detected = []
         for img_path, width, height, detection in results:
             width_cands = [r for r in detection.widths if r.confidence >= 0]
             height_cands = [r for r in detection.heights if r.confidence >= 0]
-            if not width_cands and not height_cands:
-                console.info(f"- {img_path.name} ({width}x{height}): no downscale detected")
-                continue
-            w_str = ", ".join(f"{r.size} ({r.confidence:.2f})" for r in width_cands) or "none"
-            h_str = ", ".join(f"{r.size} ({r.confidence:.2f})" for r in height_cands) or "none"
-            console.info(f"- {img_path.name} ({width}x{height}): widths [{w_str}], heights [{h_str}]")
+            if width_cands or height_cands:
+                detected.append((img_path, width, height, width_cands, height_cands))
+
+        console.warning(f"Found {len(detected)} images ({len(results) - len(detected)} without downscale):")
+        for img_path, width, height, width_cands, height_cands in detected:
+            axes: list[str] = []
+            if width_cands:
+                axes.append(f"width {_format_unsize_candidate(width_cands[0])}")
+            if height_cands:
+                axes.append(f"height {_format_unsize_candidate(height_cands[0])}")
+            console.info(f"- {img_path.name} ({width}x{height}): {', '.join(axes)}")
+            if console.debugged:
+                console.log(f"    widths: {_format_unsize_candidates(width_cands)}")
+                console.log(f"    heights: {_format_unsize_candidates(height_cands)}")
 
     if recursive:
         console.info("Completed processing all folders.")
